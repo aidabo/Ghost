@@ -1026,7 +1026,7 @@ describe('Video jobs and avatar consents', function () {
             assert.equal(silent.status, 'queued');
             assert.equal(silent.estimate.video_seconds, 20);
             assert.equal(silent.estimate.cost_usd, 0);
-            const spoken = await jobs.add.query(addFrame(USER, {payload: clipPayload({fit: 'cover', trim_start: 1, trim_end: 19, original_audio: 'duck'}, {
+            const spoken = await jobs.add.query(addFrame(USER, {payload: clipPayload({fit: 'cover', trim_start: 1, trim_end: 19, original_audio_volume: 0.3}, {
                 lines: [line('l1', 70), line('l2', 105)],
                 captions: 'narration',
                 avatar: {photo_asset_id: OWN_PHOTO, placement: 'bottom-left', lipsync: false}
@@ -1113,11 +1113,30 @@ describe('Video jobs and avatar consents', function () {
             await rejects(jobs.add.query(addFrame(USER, {payload: clipPayload({}, {lines: lines.slice(0, 3)})})), {code: 'VIDEO_JOB_TOO_LARGE'});
         });
 
+        it('the original sound is one level 0..1; left out it is 0 with lines and 1 without (decided 2026-11-29)', function () {
+            const volume = payload => validateVideoJobPayload(payload).payload.clip.original_audio_volume;
+            assert.equal(volume(clipPayload()), 1);
+            assert.equal(volume(clipPayload({original_audio_volume: null})), 1);
+            assert.equal(volume(clipPayload({}, {lines: [line('l1', 7)]})), 0);
+            assert.equal(volume(clipPayload({original_audio_volume: 0.25}, {lines: [line('l1', 7)]})), 0.25);
+            assert.equal(volume(clipPayload({original_audio_volume: 0})), 0);
+            assert.equal(volume(clipPayload({original_audio_volume: 1}, {lines: [line('l1', 7)]})), 1);
+        });
+
+        it('a video over 60 s is accepted when the trimmed part is within 60 s', function () {
+            const result = validateVideoJobPayload(clipPayload({duration_seconds: 90, trim_start: 0, trim_end: 60}));
+            assert.equal(result.estimate.video_seconds, 60);
+            assert.throws(() => validateVideoJobPayload(clipPayload({duration_seconds: 90})), {code: 'VIDEO_JOB_TOO_LONG'});
+        });
+
         it('takes only the allowed clip fields and values', async function () {
             const bad = [
                 clipPayload({url: 'https://evil.test/x.mp4'}),
                 clipPayload({fit: 'stretch'}),
-                clipPayload({original_audio: 'loud'}),
+                clipPayload({original_audio: 'duck'}),
+                clipPayload({original_audio_volume: -0.1}),
+                clipPayload({original_audio_volume: 1.1}),
+                clipPayload({original_audio_volume: '0.5'}),
                 clipPayload({duration_seconds: 0}),
                 clipPayload({duration_seconds: '20'}),
                 clipPayload({trim_start: -1}),
