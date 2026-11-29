@@ -12,7 +12,7 @@ const ENV = ['VIDEO_JOB_I2V_ENABLED', 'VIDEO_JOB_T2V_ENABLED', 'VIDEO_JOB_I2V_SE
 const i2vPayload = (extra = {}) => ({
     template_id: 'memories',
     kind: 'image_to_video',
-    i2v: {model: 'wan2.7-i2v', prompt: 'camera slowly pushes in', max_seconds: 10, resolution: '720P'},
+    i2v: {model: 'wan2.7-i2v', prompt: 'camera slowly pushes in', max_seconds: 10, resolution: '720P', people_consent: true},
     scenes: [
         {key: 's1', image_asset_id: PHOTO, title: 'a', i2v_prompt: 'leaves move'},
         {key: 's2', image_asset_id: PHOTO2}
@@ -51,11 +51,12 @@ describe('video job payload: i2v / t2v (video-i2v-plan PR 1)', function () {
     it('accepts an image_to_video job, writes duck_model_audio, and estimates seconds x 0.10 USD', function () {
         const {payload, estimate: est} = validateVideoJobPayload(i2vPayload());
         assert.equal(payload.i2v.duck_model_audio, true);
-        // Each scene is 3 s (no lines, short title) -> clamp(3, 2, 10) = 3 s per clip.
+        // No narration: each clip is exactly the chosen seconds (10), and the scene lasts as long (2026-11-29 decision).
         assert.equal(est.i2v_clips, 2);
-        assert.equal(est.i2v_seconds, 6);
+        assert.equal(est.i2v_seconds, 20);
         assert.equal(est.t2v_seconds, 0);
-        assert.equal(est.cost_usd, 0.6);
+        assert.equal(est.cost_usd, 2);
+        assert.equal(est.video_seconds, 20);
     });
 
     it('caps a clip at input.i2v.max_seconds (not a worker env) and never below 2 s', function () {
@@ -64,22 +65,23 @@ describe('video job payload: i2v / t2v (video-i2v-plan PR 1)', function () {
             lines: [{key: 'l1', scene_key: 's1', text: long}],
             i2v: {model: 'wan2.7-i2v', max_seconds: 4, resolution: '720P'}
         });
+        // s1 follows its narration up to the cap; s2 has none, so it is the chosen seconds.
         const est = estimate(p);
-        assert.equal(est.i2v_seconds, 4 + 3);
+        assert.equal(est.i2v_seconds, 4 + 4);
         const p15 = i2vPayload({lines: [{key: 'l1', scene_key: 's1', text: long}], i2v: {max_seconds: 15}});
-        assert.equal(estimate(p15).i2v_seconds, 15 + 3);
+        assert.equal(estimate(p15).i2v_seconds, 15 + 15);
     });
 
     it('defaults max_seconds to 5 and resolution 1080P costs 1.5x', function () {
         const long = 'あ'.repeat(200);
         const est = estimate(i2vPayload({lines: [{key: 'l1', scene_key: 's1', text: long}], i2v: {resolution: '1080P'}}));
-        assert.equal(est.i2v_seconds, 5 + 3);
-        assert.equal(est.cost_usd, 1.202);
+        assert.equal(est.i2v_seconds, 5 + 5);
+        assert.equal(est.cost_usd, 1.502);
     });
 
     it('reads the per-second rate from VIDEO_JOB_I2V_SECOND_COST_USD', function () {
         process.env.VIDEO_JOB_I2V_SECOND_COST_USD = '0.2';
-        assert.equal(estimate(i2vPayload()).cost_usd, 1.2);
+        assert.equal(estimate(i2vPayload()).cost_usd, 4);
     });
 
     it('refuses an i2v job whose estimate is over VIDEO_JOB_MAX_COST_USD', function () {
@@ -94,18 +96,19 @@ describe('video job payload: i2v / t2v (video-i2v-plan PR 1)', function () {
             i2v: {model: 'wan2.7-t2v', prompt: '一台起重机在工地上缓缓吊起钢梁'},
             scenes: [{key: 's1', kind: 't2v'}]
         });
+        // no narration: the chosen seconds (default 5); no people consent is needed (no photo is sent)
         assert.equal(est.t2v_clips, 1);
-        assert.equal(est.t2v_seconds, 3);
+        assert.equal(est.t2v_seconds, 5);
         assert.equal(est.i2v_seconds, 0);
-        assert.equal(est.cost_usd, 0.3);
+        assert.equal(est.cost_usd, 0.5);
     });
 
     it('mixes: a t2v scene inside an image_to_video job', function () {
         const est = validateVideoJobPayload(i2vPayload({
             scenes: [{key: 's1', image_asset_id: PHOTO}, {key: 's2', kind: 't2v', i2v_prompt: 'sunset over the sea'}]
         })).estimate;
-        assert.equal(est.i2v_seconds, 3);
-        assert.equal(est.t2v_seconds, 3);
+        assert.equal(est.i2v_seconds, 10);
+        assert.equal(est.t2v_seconds, 10);
     });
 
     it('refuses when i2v / t2v are not enabled', function () {
@@ -122,15 +125,23 @@ describe('video job payload: i2v / t2v (video-i2v-plan PR 1)', function () {
     });
 
     it('review: writes the defaults it estimated with (resolution 720P, max_seconds 5) into payload.i2v', function () {
-        const {payload} = validateVideoJobPayload(i2vPayload({i2v: {prompt: 'x'}}));
+        const {payload} = validateVideoJobPayload(i2vPayload({i2v: {prompt: 'x', people_consent: true}}));
         assert.equal(payload.i2v.resolution, '720P');
         assert.equal(payload.i2v.max_seconds, 5);
     });
 
-    it('review: rounds a clip truly up (a 4.02 s scene is a 5 s clip)', function () {
-        // 21 characters of title: 21 x 0.12 + 1.5 = 4.02 s
-        const est = estimate(i2vPayload({scenes: [{key: 's1', image_asset_id: PHOTO, title: 'x'.repeat(21)}]}));
-        assert.equal(est.i2v_seconds, 5);
+    it('a scene without narration is the chosen seconds, whatever its title (2026-11-29 decision)', function () {
+        const est = estimate(i2vPayload({scenes: [{key: 's1', image_asset_id: PHOTO, title: 'x'.repeat(200)}]}));
+        assert.equal(est.i2v_seconds, 10);
+        assert.equal(estimate(i2vPayload({i2v: {max_seconds: 15}, scenes: [{key: 's1', image_asset_id: PHOTO}]})).video_seconds, 15);
+    });
+
+    it('a photo video needs i2v.people_consent true (recorded on the job); text_to_video does not', function () {
+        failsWith(() => validateVideoJobPayload(i2vPayload({i2v: {prompt: 'x'}})), 'VIDEO_JOB_PEOPLE_CONSENT_REQUIRED');
+        failsWith(() => validateVideoJobPayload(i2vPayload({i2v: {prompt: 'x', people_consent: false}})), 'VIDEO_JOB_PEOPLE_CONSENT_REQUIRED');
+        assert.throws(() => validateVideoJobPayload(i2vPayload({i2v: {people_consent: 'yes'}})), err => err.errorType === 'ValidationError');
+        assert.equal(validateVideoJobPayload(i2vPayload()).payload.i2v.people_consent, true);
+        assert.ok(validateVideoJobPayload({template_id: 'memories', kind: 'text_to_video', i2v: {prompt: 'x'}, scenes: [{key: 's1', kind: 't2v'}]}));
     });
 
     it('review: a scene just over a whole second still rounds up (5.0000000005 s is a 6 s clip)', function () {
