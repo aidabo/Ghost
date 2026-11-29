@@ -62,8 +62,29 @@ const limits = () => ({
     faceEnabled: String(process.env.VIDEO_JOB_FACE_ENABLED || '').toLowerCase() === 'true',
     // The phone video's size limit, read at run time by Ghost here and by the
     // worker (same env name), so it changes without a release.
-    clipMaxBytes: envNumber('VIDEO_JOB_CLIP_MAX_MB', 500) * MIB
+    clipMaxBytes: envNumber('VIDEO_JOB_CLIP_MAX_MB', 500) * MIB,
+    // Photo / text to video (front docs/planning/video-i2v-plan.md §2, §5). Off
+    // until the worker can make them. One rate for i2v and t2v (720P); 1080P is
+    // 1.5x (the provider's price ratio).
+    i2vEnabled: String(process.env.VIDEO_JOB_I2V_ENABLED || '').toLowerCase() === 'true',
+    t2vEnabled: String(process.env.VIDEO_JOB_T2V_ENABLED || '').toLowerCase() === 'true',
+    i2vSecondCostUsd: envNumber('VIDEO_JOB_I2V_SECOND_COST_USD', 0.10)
 });
+
+// i2v / t2v (video-i2v-plan §2). The host decides model, resolution and the
+// clip cap and writes them into `payload.i2v`; the worker uses only those
+// values. Ghost checks the shape and counts the seconds.
+const KINDS = ['image_to_video', 'text_to_video'];
+const SCENE_KINDS = ['t2v'];
+const I2V_FIELDS = new Set(['model', 'prompt', 'max_seconds', 'resolution', 'duck_model_audio']);
+const RESOLUTIONS = ['720P', '1080P'];
+const RESOLUTION_RATE = {'720P': 1, '1080P': 1.5};
+const MODEL = /^[A-Za-z0-9._-]{1,64}$/;
+const I2V_MIN_SECONDS = 2;
+const I2V_API_MAX_SECONDS = 15;
+const I2V_DEFAULT_MAX_SECONDS = 5;
+const I2V_PROMPT_MAX = 5000;
+const SCENE_PROMPT_MAX = 1000;
 
 const fail = (message, code = 'VIDEO_JOB_INVALID_PAYLOAD') => {
     throw new errors.ValidationError({message, code});
@@ -169,6 +190,18 @@ const clipVideoSeconds = (payload) => {
     return base * stretch(payload);
 };
 
+// Each scene's length, as the worker lays it out (see videoSeconds).
+const sceneSecondsList = (payload) => {
+    const rate = speechRate(payload);
+    const lines = Array.isArray(payload.lines) ? payload.lines : [];
+    return payload.scenes.filter(isObject).map((scene) => {
+        const spoken = lines.filter(line => isObject(line) && line.scene_key === scene.key)
+            .reduce((acc, line) => acc + lineSeconds(line, rate), 0);
+        const seconds = Math.max(spoken > 0 ? spoken + SCENE_GAP_SECONDS : 0, readingSeconds(scene), MIN_SCENE_SECONDS);
+        return {scene, seconds: Math.min(MAX_SCENE_SECONDS, seconds)};
+    });
+};
+
 /**
  * Estimated length of the video in whole seconds (rounded up).
  * @param {object} payload
@@ -180,18 +213,46 @@ const videoSeconds = (payload) => {
     if (!isObject(payload) || !Array.isArray(payload.scenes)) {
         return 0;
     }
-    const rate = speechRate(payload);
-    const lines = Array.isArray(payload.lines) ? payload.lines : [];
-    const total = payload.scenes.reduce((sum, scene) => {
-        if (!isObject(scene)) {
-            return sum;
-        }
-        const spoken = lines.filter(line => isObject(line) && line.scene_key === scene.key)
-            .reduce((acc, line) => acc + lineSeconds(line, rate), 0);
-        const seconds = Math.max(spoken > 0 ? spoken + SCENE_GAP_SECONDS : 0, readingSeconds(scene), MIN_SCENE_SECONDS);
-        return sum + Math.min(MAX_SCENE_SECONDS, seconds);
-    }, 0);
+    const total = sceneSecondsList(payload).reduce((sum, entry) => sum + entry.seconds, 0);
     return wholeSeconds(total);
+};
+
+const hasKind = payload => isObject(payload) && KINDS.includes(payload.kind);
+
+// The clip length of one i2v / t2v scene (plan §2):
+// clamp(ceil(sceneSeconds), 2, min(input.i2v.max_seconds, 15)).
+const clipCap = (payload) => {
+    const max = isObject(payload.i2v) && Number.isSafeInteger(payload.i2v.max_seconds)
+        ? payload.i2v.max_seconds
+        : I2V_DEFAULT_MAX_SECONDS;
+    return Math.min(max, I2V_API_MAX_SECONDS);
+};
+
+/**
+ * Seconds of AI video the job would ask for (cache ignored, an upper bound).
+ * A scene with kind 't2v' is text to video; in an image_to_video job a scene
+ * with a photo is image to video. Jobs without `kind` ask for none.
+ * @param {object} payload
+ */
+const genSeconds = (payload) => {
+    const out = {i2v_clips: 0, i2v_seconds: 0, t2v_clips: 0, t2v_seconds: 0};
+    if (!hasKind(payload)) {
+        return out;
+    }
+    const cap = clipCap(payload);
+    sceneSecondsList(payload).forEach(({scene, seconds}) => {
+        // True round-up: the estimate is an upper bound, so float noise may add a
+        // second but never take one away.
+        const clip = Math.max(I2V_MIN_SECONDS, Math.min(cap, Math.ceil(seconds)));
+        if (scene.kind === 't2v') {
+            out.t2v_clips += 1;
+            out.t2v_seconds += clip;
+        } else if (payload.kind === 'image_to_video' && scene.image_asset_id) {
+            out.i2v_clips += 1;
+            out.i2v_seconds += clip;
+        }
+    });
+    return out;
 };
 
 /**
@@ -215,11 +276,17 @@ const estimate = (payload) => {
     const lines = isObject(payload) && Array.isArray(payload.lines) ? payload.lines.length : 0;
     const faceLines = isObject(payload) ? lipsyncLines(payload).length : 0;
     const seconds = isObject(payload) ? faceSeconds(payload) : 0;
-    const cost = (lines * cfg.voiceLineCostUsd) + (seconds * cfg.faceSecondCostUsd);
+    const gen = isObject(payload) && Array.isArray(payload.scenes) ? genSeconds(payload) : genSeconds(null);
+    const resolution = isObject(payload) && isObject(payload.i2v) && RESOLUTION_RATE[payload.i2v.resolution]
+        ? payload.i2v.resolution
+        : '720P';
+    const genCost = (gen.i2v_seconds + gen.t2v_seconds) * cfg.i2vSecondCostUsd * RESOLUTION_RATE[resolution];
+    const cost = (lines * cfg.voiceLineCostUsd) + (seconds * cfg.faceSecondCostUsd) + genCost;
     return {
         voice_lines: lines,
         face_lines: faceLines,
         face_seconds: seconds,
+        ...gen,
         video_seconds: videoSeconds(payload),
         cost_usd: Math.round(cost * 10000) / 10000,
         max_cost_usd: cfg.maxCostUsd
@@ -229,6 +296,82 @@ const estimate = (payload) => {
 const optionalChoice = (value, field, choices) => {
     if (value !== undefined && value !== null && !choices.includes(value)) {
         fail(`${field} must be one of ${choices.join(', ')}.`);
+    }
+};
+
+// kind / i2v / scenes[].kind / scenes[].i2v_prompt (plan §2, §3, §10).
+const validateGen = (payload, cfg) => {
+    const usesGen = payload.kind !== undefined || payload.i2v !== undefined
+        || payload.scenes.some(scene => scene.kind !== undefined || scene.i2v_prompt !== undefined);
+    if (!usesGen) {
+        return;
+    }
+    if (!KINDS.includes(payload.kind)) {
+        fail(`kind must be one of ${KINDS.join(', ')}.`);
+    }
+    if (payload.template_id === CLIP_TEMPLATE) {
+        fail('kind is not for clip-presenter.');
+    }
+    const i2v = payload.i2v === undefined || payload.i2v === null ? {} : payload.i2v;
+    if (!isObject(i2v)) {
+        fail('i2v must be an object.');
+    }
+    Object.keys(i2v).forEach((field) => {
+        if (!I2V_FIELDS.has(field)) {
+            fail(`i2v.${field} is not allowed.`);
+        }
+    });
+    if (i2v.model !== undefined && (typeof i2v.model !== 'string' || !MODEL.test(i2v.model))) {
+        fail('i2v.model must be a model name.');
+    }
+    const jobPrompt = optionalText(i2v.prompt, 'i2v.prompt', I2V_PROMPT_MAX);
+    if (i2v.max_seconds !== undefined
+        && (!Number.isSafeInteger(i2v.max_seconds) || i2v.max_seconds < I2V_MIN_SECONDS || i2v.max_seconds > I2V_API_MAX_SECONDS)) {
+        fail(`i2v.max_seconds must be a whole number from ${I2V_MIN_SECONDS} to ${I2V_API_MAX_SECONDS}.`);
+    }
+    optionalChoice(i2v.resolution, 'i2v.resolution', RESOLUTIONS);
+    // Write the values the estimate assumed, so the worker cannot pick others.
+    if (i2v.resolution === undefined || i2v.resolution === null) {
+        i2v.resolution = '720P';
+    }
+    if (i2v.max_seconds === undefined) {
+        i2v.max_seconds = I2V_DEFAULT_MAX_SECONDS;
+    }
+    if (i2v.duck_model_audio === undefined) {
+        i2v.duck_model_audio = true;
+    } else if (typeof i2v.duck_model_audio !== 'boolean') {
+        fail('i2v.duck_model_audio must be true or false.');
+    }
+    payload.i2v = i2v;
+
+    let photos = 0;
+    let t2vScenes = 0;
+    payload.scenes.forEach((scene, index) => {
+        optionalChoice(scene.kind, `scenes[${index}].kind`, SCENE_KINDS);
+        const scenePrompt = optionalText(scene.i2v_prompt, `scenes[${index}].i2v_prompt`, SCENE_PROMPT_MAX);
+        if (scene.kind === 't2v') {
+            t2vScenes += 1;
+            if (scene.image_asset_id) {
+                fail(`scenes[${index}] is t2v and takes no image.`);
+            }
+            if (!(jobPrompt && jobPrompt.trim()) && !(scenePrompt && scenePrompt.trim())) {
+                fail(`scenes[${index}] is t2v and needs i2v.prompt or its own i2v_prompt.`);
+            }
+        } else if (scene.image_asset_id) {
+            photos += 1;
+        }
+    });
+    if (payload.kind === 'image_to_video' && photos < 1) {
+        fail('image_to_video needs at least one scene with a photo.');
+    }
+    if (payload.kind === 'text_to_video' && t2vScenes !== payload.scenes.length) {
+        fail('text_to_video takes only t2v scenes (no photos).');
+    }
+    if (photos > 0 && !cfg.i2vEnabled) {
+        fail('Image-to-video is not enabled.', 'VIDEO_JOB_I2V_DISABLED');
+    }
+    if (t2vScenes > 0 && !cfg.t2vEnabled) {
+        fail('Text-to-video is not enabled.', 'VIDEO_JOB_T2V_DISABLED');
     }
 };
 
@@ -361,6 +504,7 @@ const validateVideoJobPayload = (payload) => {
         fail('clip is only for clip-presenter.');
     }
     const clipAssetId = isClip ? validateClip(payload, lines, cfg) : null;
+    validateGen(payload, cfg);
 
     if (payload.voice !== undefined && payload.voice !== null) {
         if (!isObject(payload.voice)) {
@@ -452,5 +596,6 @@ module.exports = {
     estimate,
     faceSeconds,
     videoSeconds,
+    genSeconds,
     limits
 };
