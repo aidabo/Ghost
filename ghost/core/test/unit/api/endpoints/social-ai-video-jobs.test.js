@@ -60,7 +60,8 @@ describe('Video jobs and avatar consents', function () {
     const savedEnv = {};
     const ENV = ['VIDEO_JOB_FACE_ENABLED', 'VIDEO_JOB_MAX_COST_USD', 'VIDEO_JOB_TEMPLATE_IDS', 'VIDEO_JOB_MAX_LINES',
         'VIDEO_JOB_MONTHLY_MAX_COST_USD', 'VIDEO_JOB_VOICE_LINE_COST_USD', 'VIDEO_JOB_FACE_SECOND_COST_USD',
-        'VIDEO_JOB_MAX_SECONDS', 'VIDEO_JOB_MONTHLY_MAX_JOBS', 'VIDEO_JOB_CLIP_MAX_MB', 'VIDEO_JOB_MAX_CLIP_LINES'];
+        'VIDEO_JOB_MAX_SECONDS', 'VIDEO_JOB_MONTHLY_MAX_JOBS', 'VIDEO_JOB_CLIP_MAX_MB', 'VIDEO_JOB_MAX_CLIP_LINES',
+        'VIDEO_JOB_I2V_ENABLED', 'VIDEO_JOB_T2V_ENABLED', 'VIDEO_JOB_I2V_SECOND_COST_USD'];
     // The site timezone (settings `timezone`) the budget month is counted in.
     let siteTimezone = 'Asia/Tokyo';
 
@@ -611,6 +612,22 @@ describe('Video jobs and avatar consents', function () {
             process.env.VIDEO_JOB_MAX_COST_USD = '';
             process.env.VIDEO_JOB_MAX_LINES = ' ';
             assert.equal((await jobs.add.query(addFrame(USER, {payload: basePayload()}))).status, 'queued');
+        });
+
+        it('holds an image_to_video job\'s seconds in the month (video-i2v-plan PR 1) and refuses it over the monthly cap', async function () {
+            process.env.VIDEO_JOB_I2V_ENABLED = 'true';
+            const i2v = basePayload({kind: 'image_to_video', i2v: {model: 'wan2.7-i2v', prompt: 'camera pushes in', max_seconds: 10, resolution: '720P'}});
+            await rejects(jobs.add.query(addFrame(USER, {payload: {...i2v, kind: undefined}})), {errorType: 'ValidationError'});
+            const job = await jobs.add.query(addFrame(USER, {payload: i2v}));
+            const row = await database('social_ai_video_jobs').where({id: job.id}).first();
+            // one line (0.002) + one 4-second clip (19 chars at 7 x tempo 0.85 + 0.6 s) x 0.10
+            assert.equal(Number(row.cost_estimate_micros), 402000);
+            assert.equal(JSON.parse(row.payload).i2v.duck_model_audio, true);
+            process.env.VIDEO_JOB_MONTHLY_MAX_COST_USD = '0.5';
+            await rejects(jobs.add.query(addFrame(USER, {payload: i2v})), {code: 'VIDEO_JOB_MONTHLY_BUDGET_EXCEEDED'});
+            delete process.env.VIDEO_JOB_I2V_ENABLED;
+            delete process.env.VIDEO_JOB_MONTHLY_MAX_COST_USD;
+            await rejects(jobs.add.query(addFrame(USER, {payload: i2v})), {code: 'VIDEO_JOB_I2V_DISABLED'});
         });
 
         it('accepts an avatar-less job and a still avatar without lipsync', async function () {

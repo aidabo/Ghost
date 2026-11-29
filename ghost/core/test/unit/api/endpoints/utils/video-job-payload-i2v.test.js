@@ -1,0 +1,149 @@
+const assert = require('assert/strict');
+const {validateVideoJobPayload, estimate} = require('../../../../../core/server/api/endpoints/utils/video-job-payload');
+
+// front docs/planning/video-i2v-plan.md PR 1: Ghost accepts image-to-video and
+// text-to-video jobs and counts their seconds in the estimate and the budget.
+
+const PHOTO = 'a'.repeat(24);
+const PHOTO2 = 'b'.repeat(24);
+const ENV = ['VIDEO_JOB_I2V_ENABLED', 'VIDEO_JOB_T2V_ENABLED', 'VIDEO_JOB_I2V_SECOND_COST_USD',
+    'VIDEO_JOB_MAX_COST_USD', 'VIDEO_JOB_VOICE_LINE_COST_USD'];
+
+const i2vPayload = (extra = {}) => ({
+    template_id: 'memories',
+    kind: 'image_to_video',
+    i2v: {model: 'wan2.7-i2v', prompt: 'camera slowly pushes in', max_seconds: 10, resolution: '720P'},
+    scenes: [
+        {key: 's1', image_asset_id: PHOTO, title: 'a', i2v_prompt: 'leaves move'},
+        {key: 's2', image_asset_id: PHOTO2}
+    ],
+    ...extra
+});
+
+const failsWith = (fn, expected) => assert.throws(fn, err => err.code === expected);
+
+describe('video job payload: i2v / t2v (video-i2v-plan PR 1)', function () {
+    const saved = {};
+    beforeEach(function () {
+        ENV.forEach((name) => {
+            saved[name] = process.env[name];
+            delete process.env[name];
+        });
+        process.env.VIDEO_JOB_I2V_ENABLED = 'true';
+        process.env.VIDEO_JOB_T2V_ENABLED = 'true';
+    });
+    afterEach(function () {
+        ENV.forEach((name) => {
+            if (saved[name] === undefined) {
+                delete process.env[name];
+            } else {
+                process.env[name] = saved[name];
+            }
+        });
+    });
+
+    it('leaves an old job (no kind) as it was: no i2v seconds', function () {
+        const est = estimate({template_id: 'memories', scenes: [{key: 's1', image_asset_id: PHOTO}]});
+        assert.equal(est.i2v_seconds, 0);
+        assert.equal(est.t2v_seconds, 0);
+    });
+
+    it('accepts an image_to_video job, writes duck_model_audio, and estimates seconds x 0.10 USD', function () {
+        const {payload, estimate: est} = validateVideoJobPayload(i2vPayload());
+        assert.equal(payload.i2v.duck_model_audio, true);
+        // Each scene is 3 s (no lines, short title) -> clamp(3, 2, 10) = 3 s per clip.
+        assert.equal(est.i2v_clips, 2);
+        assert.equal(est.i2v_seconds, 6);
+        assert.equal(est.t2v_seconds, 0);
+        assert.equal(est.cost_usd, 0.6);
+    });
+
+    it('caps a clip at input.i2v.max_seconds (not a worker env) and never below 2 s', function () {
+        const long = 'あ'.repeat(200);
+        const p = i2vPayload({
+            lines: [{key: 'l1', scene_key: 's1', text: long}],
+            i2v: {model: 'wan2.7-i2v', max_seconds: 4, resolution: '720P'}
+        });
+        const est = estimate(p);
+        assert.equal(est.i2v_seconds, 4 + 3);
+        const p15 = i2vPayload({lines: [{key: 'l1', scene_key: 's1', text: long}], i2v: {max_seconds: 15}});
+        assert.equal(estimate(p15).i2v_seconds, 15 + 3);
+    });
+
+    it('defaults max_seconds to 10 and resolution 1080P costs 1.5x', function () {
+        const long = 'あ'.repeat(200);
+        const est = estimate(i2vPayload({lines: [{key: 'l1', scene_key: 's1', text: long}], i2v: {resolution: '1080P'}}));
+        assert.equal(est.i2v_seconds, 10 + 3);
+        assert.equal(est.cost_usd, 1.952);
+    });
+
+    it('reads the per-second rate from VIDEO_JOB_I2V_SECOND_COST_USD', function () {
+        process.env.VIDEO_JOB_I2V_SECOND_COST_USD = '0.2';
+        assert.equal(estimate(i2vPayload()).cost_usd, 1.2);
+    });
+
+    it('refuses an i2v job whose estimate is over VIDEO_JOB_MAX_COST_USD', function () {
+        process.env.VIDEO_JOB_MAX_COST_USD = '0.5';
+        failsWith(() => validateVideoJobPayload(i2vPayload()), 'VIDEO_JOB_BUDGET_EXCEEDED');
+    });
+
+    it('accepts a text_to_video job of t2v scenes (prompt only) and counts t2v seconds', function () {
+        const {estimate: est} = validateVideoJobPayload({
+            template_id: 'memories',
+            kind: 'text_to_video',
+            i2v: {model: 'wan2.7-t2v', prompt: '一台起重机在工地上缓缓吊起钢梁'},
+            scenes: [{key: 's1', kind: 't2v'}]
+        });
+        assert.equal(est.t2v_clips, 1);
+        assert.equal(est.t2v_seconds, 3);
+        assert.equal(est.i2v_seconds, 0);
+        assert.equal(est.cost_usd, 0.3);
+    });
+
+    it('mixes: a t2v scene inside an image_to_video job', function () {
+        const est = validateVideoJobPayload(i2vPayload({
+            scenes: [{key: 's1', image_asset_id: PHOTO}, {key: 's2', kind: 't2v', i2v_prompt: 'sunset over the sea'}]
+        })).estimate;
+        assert.equal(est.i2v_seconds, 3);
+        assert.equal(est.t2v_seconds, 3);
+    });
+
+    it('refuses when i2v / t2v are not enabled', function () {
+        delete process.env.VIDEO_JOB_I2V_ENABLED;
+        failsWith(() => validateVideoJobPayload(i2vPayload()), 'VIDEO_JOB_I2V_DISABLED');
+        delete process.env.VIDEO_JOB_T2V_ENABLED;
+        process.env.VIDEO_JOB_I2V_ENABLED = 'true';
+        failsWith(() => validateVideoJobPayload({template_id: 'memories', kind: 'text_to_video', i2v: {prompt: 'x'}, scenes: [{key: 's1', kind: 't2v'}]}), 'VIDEO_JOB_T2V_DISABLED');
+    });
+
+    it('refuses bad shapes', function () {
+        const bad = [
+            i2vPayload({kind: 'video_to_video'}),
+            i2vPayload({i2v: {model: 'wan 2.7/../x'}}),
+            i2vPayload({i2v: {prompt: 'x'.repeat(5001)}}),
+            i2vPayload({i2v: {max_seconds: 1}}),
+            i2vPayload({i2v: {max_seconds: 16}}),
+            i2vPayload({i2v: {max_seconds: 5.5}}),
+            i2vPayload({i2v: {resolution: '4K'}}),
+            i2vPayload({i2v: {duck_model_audio: 'yes'}}),
+            i2vPayload({i2v: {api_key: 'x'}}),
+            i2vPayload({i2v: 'x'}),
+            i2vPayload({scenes: [{key: 's1', image_asset_id: PHOTO, i2v_prompt: 'x'.repeat(1001)}]}),
+            i2vPayload({scenes: [{key: 's1', kind: 'video'}]}),
+            // a t2v scene draws no photo, and needs some prompt
+            i2vPayload({scenes: [{key: 's1', kind: 't2v', image_asset_id: PHOTO}]}),
+            i2vPayload({i2v: {}, scenes: [{key: 's1', kind: 't2v'}]}),
+            // image_to_video needs at least one photo; text_to_video takes none
+            i2vPayload({scenes: [{key: 's1', title: 'no photo'}]}),
+            {template_id: 'memories', kind: 'text_to_video', i2v: {prompt: 'x'}, scenes: [{key: 's1', image_asset_id: PHOTO}]},
+            // i2v fields without a kind, and not for clip-presenter
+            {template_id: 'memories', i2v: {prompt: 'x'}, scenes: [{key: 's1', image_asset_id: PHOTO}]},
+            {template_id: 'memories', scenes: [{key: 's1', image_asset_id: PHOTO, i2v_prompt: 'x'}]},
+            i2vPayload({template_id: 'clip-presenter'})
+        ];
+        bad.forEach((payload, index) => {
+            assert.throws(() => validateVideoJobPayload(payload), err => err.errorType === 'ValidationError', `case ${index}`);
+        });
+        failsWith(() => validateVideoJobPayload(i2vPayload({kind: 'x'})), 'VIDEO_JOB_INVALID_PAYLOAD');
+    });
+});
