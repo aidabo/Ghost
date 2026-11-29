@@ -82,7 +82,7 @@ const RESOLUTION_RATE = {'720P': 1, '1080P': 1.5};
 const MODEL = /^[A-Za-z0-9._-]{1,64}$/;
 const I2V_MIN_SECONDS = 2;
 const I2V_API_MAX_SECONDS = 15;
-const I2V_DEFAULT_MAX_SECONDS = 10;
+const I2V_DEFAULT_MAX_SECONDS = 5;
 const I2V_PROMPT_MAX = 5000;
 const SCENE_PROMPT_MAX = 1000;
 

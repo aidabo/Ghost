@@ -70,11 +70,11 @@ describe('video job payload: i2v / t2v (video-i2v-plan PR 1)', function () {
         assert.equal(estimate(p15).i2v_seconds, 15 + 3);
     });
 
-    it('defaults max_seconds to 10 and resolution 1080P costs 1.5x', function () {
+    it('defaults max_seconds to 5 and resolution 1080P costs 1.5x', function () {
         const long = 'あ'.repeat(200);
         const est = estimate(i2vPayload({lines: [{key: 'l1', scene_key: 's1', text: long}], i2v: {resolution: '1080P'}}));
-        assert.equal(est.i2v_seconds, 10 + 3);
-        assert.equal(est.cost_usd, 1.952);
+        assert.equal(est.i2v_seconds, 5 + 3);
+        assert.equal(est.cost_usd, 1.202);
     });
 
     it('reads the per-second rate from VIDEO_JOB_I2V_SECOND_COST_USD', function () {
