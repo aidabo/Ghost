@@ -15,7 +15,7 @@ Ghost 1 つが 1 テナントなので、「テナントの月の合計」はこ
 | `VIDEO_JOB_CLIP_MAX_MB` | 500 | `clip-presenter` の携帯の動画（`clip.size_bytes`）。受け付けで 422 `clip_too_large`（worker も同じ名前で読む） |
 | `VIDEO_JOB_MAX_CLIP_LINES` | 20 | `clip-presenter` の行の数。受け付けで 422 `VIDEO_JOB_TOO_LARGE` |
 
-`clip-presenter`（携帯の動画に案内役。front `docs/planning/phone-video-avatar-plan.md`）の長さは別の式: max（切った後の動画, 一言の見積もり＋0.3 秒）、口を動かすときは ×1.2。動画だけで長すぎる（切った後の長さ、口を動かすときは ×1.2）→ 422 `VIDEO_JOB_TOO_LONG`、動画だけなら収まるのに一言で長すぎる → 422 `narration_too_long`。動画の長さは費用に入れない。
+`clip-presenter`（携帯の動画に案内役。front `docs/planning/phone-video-avatar-plan.md`）の長さは別の式: max（切った後の動画, 一言の見積もり＋0.3 秒）（口の動きの ×1.2 は顔と一緒に外した）。動画だけで長すぎる（切った後の長さ）→ 422 `VIDEO_JOB_TOO_LONG`、動画だけなら収まるのに一言で長すぎる → 422 `narration_too_long`。動画の長さは費用に入れない。
 
 - **1 本の長さ**は worker の並べ方（front `tools/video-worker/src/templates.js` の `sceneSeconds`）と同じ式で見積もる:
   場面ごとに max（その場面の行の声の秒＋0.6 秒, 見出しと説明を読む秒〔字数×0.12＋1.5〕, 3 秒）、場面の上限 60 秒、その合計を切り上げ。
@@ -63,9 +63,14 @@ Ghost 1 つが 1 テナントなので、「テナントの月の合計」はこ
 ## 見込み（受け付けのとき）
 
 - 声: 行の数 × `VIDEO_JOB_VOICE_LINE_COST_USD`（既定 0.002、仮）
-- 顔（`avatar.lipsync: true`）: **口を動かす声の秒数** × `VIDEO_JOB_FACE_SECOND_COST_USD`（既定 0.02、仮。worker と同じ名前）。
-  worker は声を 12〜15 秒のかたまりにして Wan3 に送るので、行ではなく秒で数える。
-- 受け付けのときは声がまだ無いので、秒は字数から見積もる（多めに、切り上げ）:
+- 顔（話す顔、`avatar.lipsync: true`）: **外した**（front の video-i2v-plan.md 7 章、Ghost #108）。front・API を使う側の変わる所:
+  - `avatar.lipsync: true` は 422 `VIDEO_JOB_LIPSYNC_REMOVED`（止まった案内役はそのまま）。
+  - `estimate.face_lines`・`estimate.face_seconds` は無くなった。
+  - 止まった案内役に consent を付けるとき、consent の `uses` に `lipsync` は要らない。
+  `VIDEO_JOB_FACE_ENABLED`・`VIDEO_JOB_FACE_SECOND_COST_USD`・`VIDEO_JOB_MAX_FACE_LINES` は読まない（配備の env に残っていれば手で消す）。
+  配る前に、受け付け済みの lipsync の job が queued・running で残っていないか確かめる（残っていれば `estimate` の表示だけ顔の費用が消え、保存した `cost_estimate_usd` と食い違って見える）:
+  `SELECT id, status FROM social_ai_video_jobs WHERE status IN ('queued','running') AND JSON_EXTRACT(payload, '$.avatar.lipsync') = true;`
+- 受け付けのときは声がまだ無いので、声の秒は字数から見積もる（多めに、切り上げ。1 本の長さに使う）:
 
 | `lang` | 1 秒の字数（tempo 1） |
 |---|---|
@@ -80,7 +85,7 @@ Ghost 1 つが 1 テナントなので、「テナントの月の合計」はこ
   - 1 場面の秒（2026-11-29 決め）: **語りが無い場面の動画はちょうど選んだ秒**（min（`payload.i2v.max_seconds`〔既定 5〕, 15））。場面の長さは選んだ秒**以上**（見出し・説明の読む時間や最小 3 秒の方が長ければその長さ。動画は最後のコマで止める）。`video_seconds` は場面の合計。語りがある場面は clamp（切り上げた場面の長さ〔0.1 秒に丸めず本当に切り上げる〕, 2, 選んだ秒）＝声の長さに合わせ、選んだ秒まで。上限は worker の env ではなく job の `payload.i2v.max_seconds`（host が env と config から決めて入れる）。
   - 写っている人の了解: `image_to_video` で写真がある job は `payload.i2v.people_consent: true` が要る（無ければ 422 `VIDEO_JOB_PEOPLE_CONSENT_REQUIRED`）。job の payload に残り、worker（front の i2v の続きの PR）は写真を送る直前に確かめる。`text_to_video` には要らない。配る順は worker（了解を確かめる版）を先か同時に。
   - 既定の値での目安: 0.10 USD/秒・1 本の上限 3 USD なら AI の動画は合わせて 30 秒まで。語りの無い 5 秒の場面は 6 つで上限、7 つ目で `VIDEO_JOB_BUDGET_EXCEEDED`。1 本の長さの上限 60 秒（`VIDEO_JOB_MAX_SECONDS`）は 5 秒の場面 12 個で当たる。
-  - job の `estimate` に `i2v_clips`・`i2v_seconds`・`t2v_clips`・`t2v_seconds` が出る。見込みは月の予算にそのまま足す（顔の行は計画の PR 4 で外す）。
+  - job の `estimate` に `i2v_clips`・`i2v_seconds`・`t2v_clips`・`t2v_seconds` が出る。見込みは月の予算にそのまま足す。
   - 受け付けの検査: `kind`（`image_to_video`・`text_to_video`）、`i2v` は `model`・`prompt`（5000 字）・`max_seconds`（2〜15 の整数、既定 5。画面のプルダウンで選ぶ）・`resolution`（`720P`・`1080P`）・`duck_model_audio`（既定 true）・`people_consent`（true/false）だけ。無い `resolution`・`max_seconds`・`duck_model_audio` は見込みに使った既定を書き込む。`scenes[].i2v_prompt`（1000 字）、`scenes[].kind: 't2v'`（写真なし・job か場面の prompt が要る）。`image_to_video` は写真が 1 枚以上、`text_to_video` は全部の場面が t2v。`clip-presenter` には使えない。
   - env `VIDEO_JOB_I2V_ENABLED`・`VIDEO_JOB_T2V_ENABLED`（既定 false）。切なら 422 `VIDEO_JOB_I2V_DISABLED`・`VIDEO_JOB_T2V_DISABLED`。
 
@@ -93,7 +98,7 @@ Ghost 1 つが 1 テナントなので、「テナントの月の合計」はこ
 | `POST .../complete`・`.../fail` | worker | `cost_usd`（それまでの実際の合計）を付けられる |
 | `GET /social/ai/video/budget` | スタッフ・worker | `{month, max_video_seconds, monthly_max_jobs, month_jobs, remaining_jobs, monthly_max_usd, month_total_usd, remaining_usd}` |
 
-`reserve-cost` は有料の段（とくに顔）を送る前に呼ぶ。`total_usd` は「この段を終えたときの job の費用の合計」
+`reserve-cost` は有料の段（i2v・t2v）を送る前に呼ぶ。`total_usd` は「この段を終えたときの job の費用の合計」
 （使った分＋この段、作り置きの行は 0）。同じ値で何度呼んでも同じ答え。
 
 - 1 job の上限を超える → 422 `VIDEO_JOB_BUDGET_EXCEEDED`

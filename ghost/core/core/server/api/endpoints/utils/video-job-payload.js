@@ -4,7 +4,7 @@ const {serviceLimits} = require('./video-job-budget');
 // Minimal validation of a video job's `payload` (front repo
 // docs/planning/video-job-runner-plan.md §4, §7). Ghost only refuses what must
 // never reach the worker: an unknown template, oversized input, a talking face
-// without consent, and a job whose cost estimate is over the cap. The worker
+// (removed), and a job whose cost estimate is over the cap. The worker
 // re-validates each template's props with its own schema before rendering.
 //
 // Every limit is an env value so it can be tuned per tenant without a release.
@@ -19,7 +19,7 @@ const MAX_PAYLOAD_BYTES = 200000;
 
 // clip-presenter: a phone video with the presenter on top (front repo
 // docs/planning/phone-video-avatar-plan.md §6.1, §9). The whole video is ONE
-// scene keyed 'clip' (no image), so the worker's script, voice and face stages
+// scene keyed 'clip' (no image), so the worker's script and voice stages
 // stay as they are.
 const CLIP_TEMPLATE = 'clip-presenter';
 const CLIP_SCENE_KEY = 'clip';
@@ -27,9 +27,8 @@ const CLIP_FIELDS = new Set(['video_asset_id', 'duration_seconds', 'size_bytes',
 const CLIP_FITS = ['contain-blur', 'cover'];
 const CAPTIONS = ['none', 'narration'];
 // The worker starts the first line 0.3 s into the scene (timeline.js
-// VOICE_LEAD_SECONDS) and stretches a lip-synced video by up to 1.2 (stretchOf).
+// VOICE_LEAD_SECONDS).
 const VOICE_LEAD_SECONDS = 0.3;
-const LIPSYNC_STRETCH = 1.2;
 const MIB = 1024 * 1024;
 
 // An unset OR empty variable (`VIDEO_JOB_MAX_COST_USD=` in an env file) means the
@@ -48,18 +47,13 @@ const limits = () => ({
         .split(',').map(id => id.trim()).filter(Boolean),
     maxScenes: envNumber('VIDEO_JOB_MAX_SCENES', 30),
     maxLines: envNumber('VIDEO_JOB_MAX_LINES', 40),
-    maxFaceLines: envNumber('VIDEO_JOB_MAX_FACE_LINES', 20),
     maxClipLines: envNumber('VIDEO_JOB_MAX_CLIP_LINES', 20),
     maxLineChars: envNumber('VIDEO_JOB_MAX_LINE_CHARS', 300),
-    // Cost estimate (USD). The rates are placeholders until a real Wan3 call is
-    // measured (plan §9.2); the cap is the plan's recommended 3 USD. The face is
-    // billed by the SECOND of speech it lip-syncs (the worker sends the voice in
-    // 12-15 second chunks, not line by line), so its rate is per second — the
-    // same env name as the worker's.
+    // Cost estimate (USD); the cap is the plan's recommended 3 USD. The talking
+    // face (Wan3 lip-sync) was removed (front video-i2v-plan.md §7), so there is
+    // no face cost any more.
     maxCostUsd: envNumber('VIDEO_JOB_MAX_COST_USD', 3),
     voiceLineCostUsd: envNumber('VIDEO_JOB_VOICE_LINE_COST_USD', 0.002),
-    faceSecondCostUsd: envNumber('VIDEO_JOB_FACE_SECOND_COST_USD', 0.02),
-    faceEnabled: String(process.env.VIDEO_JOB_FACE_ENABLED || '').toLowerCase() === 'true',
     // The phone video's size limit, read at run time by Ghost here and by the
     // worker (same env name), so it changes without a release.
     clipMaxBytes: envNumber('VIDEO_JOB_CLIP_MAX_MB', 500) * MIB,
@@ -131,14 +125,6 @@ const uniqueKeys = (list, field) => {
     return keys;
 };
 
-const lipsyncLines = (payload) => {
-    const avatar = payload.avatar;
-    if (!isObject(avatar) || avatar.lipsync !== true || !Array.isArray(payload.lines)) {
-        return [];
-    }
-    return payload.lines;
-};
-
 // At add time the voice is not made yet, so its length is estimated from the
 // text: characters per second of speech at tempo 1, by language (rough, on the
 // generous side so the estimate stays an upper bound). Japanese ~7 (kana and
@@ -180,16 +166,13 @@ const clipSeconds = (clip) => {
     return typeof end === 'number' ? Math.max(0, end - start) : 0;
 };
 
-const stretch = payload => (lipsyncLines(payload).length ? LIPSYNC_STRETCH : 1);
-
-// clip-presenter (plan §4): max(the trimmed video, the lines' speech + 0.3 s),
-// times 1.2 when the face is lip-synced (the worker's stretch at most).
+// clip-presenter (plan §4): max(the trimmed video, the lines' speech + 0.3 s).
 const clipVideoSeconds = (payload) => {
     const rate = speechRate(payload);
     const lines = Array.isArray(payload.lines) ? payload.lines : [];
     const spoken = lines.reduce((acc, line) => acc + lineSeconds(line, rate), 0);
     const base = Math.max(clipSeconds(payload.clip), spoken > 0 ? spoken + VOICE_LEAD_SECONDS : 0);
-    return base * stretch(payload);
+    return base;
 };
 
 // Which AI video a scene asks for: 't2v', 'i2v' or null (front video-i2v-plan §2, §10).
@@ -272,37 +255,19 @@ const genSeconds = (payload) => {
     return out;
 };
 
-/**
- * Estimated seconds of speech to lip-sync (whole seconds, rounded up).
- * @param {object} payload
- */
-const faceSeconds = (payload) => {
-    const lines = lipsyncLines(payload);
-    if (!lines.length) {
-        return 0;
-    }
-    const rate = speechRate(payload);
-    const chars = lines.reduce((sum, line) => sum + (isObject(line) && typeof line.text === 'string' ? [...line.text.trim()].length : 0), 0);
-    return Math.ceil(chars / rate);
-};
-
 // The estimate is what the job WOULD cost if nothing were cached (the worker
 // skips cached lines, so the real cost is at most this).
 const estimate = (payload) => {
     const cfg = limits();
     const lines = isObject(payload) && Array.isArray(payload.lines) ? payload.lines.length : 0;
-    const faceLines = isObject(payload) ? lipsyncLines(payload).length : 0;
-    const seconds = isObject(payload) ? faceSeconds(payload) : 0;
     const gen = isObject(payload) && Array.isArray(payload.scenes) ? genSeconds(payload) : genSeconds(null);
     const resolution = isObject(payload) && isObject(payload.i2v) && RESOLUTION_RATE[payload.i2v.resolution]
         ? payload.i2v.resolution
         : '720P';
     const genCost = (gen.i2v_seconds + gen.t2v_seconds) * cfg.i2vSecondCostUsd * RESOLUTION_RATE[resolution];
-    const cost = (lines * cfg.voiceLineCostUsd) + (seconds * cfg.faceSecondCostUsd) + genCost;
+    const cost = (lines * cfg.voiceLineCostUsd) + genCost;
     return {
         voice_lines: lines,
-        face_lines: faceLines,
-        face_seconds: seconds,
         ...gen,
         video_seconds: videoSeconds(payload),
         cost_usd: Math.round(cost * 10000) / 10000,
@@ -465,7 +430,7 @@ const validateClip = (payload, lines, cfg) => {
  * the endpoint with the ids this returns.
  *
  * @param {unknown} payload
- * @returns {{payload: object, consentId: string|null, photoAssetId: string|null, lipsync: boolean, baseJobId: string|null, assetIds: string[], clipAssetId: string|null, estimate: object}}
+ * @returns {{payload: object, consentId: string|null, photoAssetId: string|null, baseJobId: string|null, assetIds: string[], clipAssetId: string|null, estimate: object}}
  */
 const validateVideoJobPayload = (payload) => {
     const cfg = limits();
@@ -516,7 +481,7 @@ const validateVideoJobPayload = (payload) => {
             fail(`lines[${index}].scene_key must name a scene.`);
         }
         if (typeof line.text !== 'string' || !line.text.trim() || line.text.length > cfg.maxLineChars) {
-            // A line is one voice clip and at most one 15-second face clip; long
+            // A line is one voice clip; long
             // text is refused so the person splits it (the runner never cuts it).
             fail(`lines[${index}].text must be 1-${cfg.maxLineChars} characters. Split long lines.`, 'VIDEO_JOB_LINE_TOO_LONG');
         }
@@ -544,11 +509,10 @@ const validateVideoJobPayload = (payload) => {
     }
 
     // avatar: absent / null = no presenter at all. With a photo it may be a still
-    // presenter (lipsync false) or a talking face (lipsync true). `motion` is the
+    // presenter (lipsync false; a talking face is refused). `motion` is the
     // presenter's movement preset, chosen by the screen (a slug, not free code).
     let consentId = null;
     let photoAssetId = null;
-    let lipsync = false;
     if (payload.avatar !== undefined && payload.avatar !== null) {
         const avatar = payload.avatar;
         if (!isObject(avatar)) {
@@ -566,23 +530,11 @@ const validateVideoJobPayload = (payload) => {
         if (avatar.lipsync !== undefined && typeof avatar.lipsync !== 'boolean') {
             fail('avatar.lipsync must be true or false.');
         }
-        lipsync = avatar.lipsync === true;
-        if (lipsync) {
-            if (!cfg.faceEnabled) {
-                fail('Talking-face video is not enabled.', 'VIDEO_JOB_FACE_DISABLED');
-            }
-            if (!photoAssetId) {
-                fail('avatar.photo_asset_id is required for lipsync.');
-            }
-            if (!consentId) {
-                fail('avatar.consent_id is required for lipsync.', 'VIDEO_JOB_CONSENT_REQUIRED');
-            }
-            if (lines.length < 1) {
-                fail('lipsync needs at least one line.');
-            }
-            if (lines.length > cfg.maxFaceLines) {
-                fail(`A talking-face job may have at most ${cfg.maxFaceLines} lines.`, 'VIDEO_JOB_TOO_LARGE');
-            }
+        // The talking face (Wan3 lip-sync) was removed from the video worker
+        // (front video-i2v-plan.md §7); it comes back as a media job. A still
+        // presenter (lipsync false or absent) is still allowed.
+        if (avatar.lipsync === true) {
+            fail('Talking-face video was removed. Use a still presenter (lipsync false).', 'VIDEO_JOB_LIPSYNC_REMOVED');
         }
     }
 
@@ -590,12 +542,11 @@ const validateVideoJobPayload = (payload) => {
 
     const cost = estimate(payload);
     const maxVideoSeconds = serviceLimits().maxVideoSeconds;
-    // The video alone (trimmed, stretched when lip-synced) over the limit is
-    // the video's fault; only when the lines push it over is it narration_too_long.
-    const clipOnly = isClip ? wholeSeconds(clipSeconds(payload.clip) * stretch(payload)) : 0;
+    // The video alone (trimmed) over the limit is the video's fault; only when
+    // the lines push it over is it narration_too_long.
+    const clipOnly = isClip ? wholeSeconds(clipSeconds(payload.clip)) : 0;
     if (clipOnly > maxVideoSeconds) {
-        const why = stretch(payload) > 1 ? ' (with the lip-sync stretch)' : '';
-        fail(`The video is about ${clipOnly} seconds after the trim${why}; at most ${maxVideoSeconds} seconds are allowed.`, 'VIDEO_JOB_TOO_LONG');
+        fail(`The video is about ${clipOnly} seconds after the trim; at most ${maxVideoSeconds} seconds are allowed.`, 'VIDEO_JOB_TOO_LONG');
     }
     if (isClip && cost.video_seconds > maxVideoSeconds) {
         fail(`With the lines the video would be about ${cost.video_seconds} seconds; at most ${maxVideoSeconds} seconds are allowed.`, 'narration_too_long');
@@ -608,16 +559,15 @@ const validateVideoJobPayload = (payload) => {
     }
 
     // Every gallery asset the worker will read. The endpoint checks that the
-    // creator may use each one (utils/video-asset-access.js), lipsync or not.
+    // creator may use each one (utils/video-asset-access.js).
     const assetIds = [...new Set([...sceneAssetIds, photoAssetId].filter(Boolean))];
 
-    return {payload, consentId, photoAssetId, lipsync, baseJobId, assetIds, clipAssetId, estimate: cost};
+    return {payload, consentId, photoAssetId, baseJobId, assetIds, clipAssetId, estimate: cost};
 };
 
 module.exports = {
     validateVideoJobPayload,
     estimate,
-    faceSeconds,
     videoSeconds,
     genSeconds,
     limits
