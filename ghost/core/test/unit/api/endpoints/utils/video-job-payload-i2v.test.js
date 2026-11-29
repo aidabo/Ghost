@@ -133,6 +133,19 @@ describe('video job payload: i2v / t2v (video-i2v-plan PR 1)', function () {
         assert.equal(est.i2v_seconds, 5);
     });
 
+    it('review: a scene just over a whole second still rounds up (5.0000000005 s is a 6 s clip)', function () {
+        // 28 characters of speech lasting 4.4000000005 s, + 0.6 s gap = 5.0000000005 s
+        const tempo = 28 / 4.4000000005 / 7;
+        const est = estimate(i2vPayload({
+            lang: 'ja',
+            voice: {tempo},
+            i2v: {max_seconds: 15},
+            lines: [{key: 'l1', scene_key: 's1', text: 'あ'.repeat(28)}],
+            scenes: [{key: 's1', image_asset_id: PHOTO}]
+        }));
+        assert.equal(est.i2v_seconds, 6);
+    });
+
     it('refuses bad shapes', function () {
         const bad = [
             i2vPayload({kind: 'video_to_video'}),

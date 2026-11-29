@@ -241,8 +241,9 @@ const genSeconds = (payload) => {
     }
     const cap = clipCap(payload);
     sceneSecondsList(payload).forEach(({scene, seconds}) => {
-        // True round-up (the estimate is an upper bound); 1e-9 only absorbs float noise.
-        const clip = Math.max(I2V_MIN_SECONDS, Math.min(cap, Math.ceil(seconds - 1e-9)));
+        // True round-up: the estimate is an upper bound, so float noise may add a
+        // second but never take one away.
+        const clip = Math.max(I2V_MIN_SECONDS, Math.min(cap, Math.ceil(seconds)));
         if (scene.kind === 't2v') {
             out.t2v_clips += 1;
             out.t2v_seconds += clip;
@@ -333,7 +334,7 @@ const validateGen = (payload, cfg) => {
     if (i2v.resolution === undefined || i2v.resolution === null) {
         i2v.resolution = '720P';
     }
-    if (i2v.max_seconds === undefined || i2v.max_seconds === null) {
+    if (i2v.max_seconds === undefined) {
         i2v.max_seconds = I2V_DEFAULT_MAX_SECONDS;
     }
     if (i2v.duck_model_audio === undefined) {
