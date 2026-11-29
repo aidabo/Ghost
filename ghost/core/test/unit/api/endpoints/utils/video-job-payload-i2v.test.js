@@ -116,6 +116,23 @@ describe('video job payload: i2v / t2v (video-i2v-plan PR 1)', function () {
         failsWith(() => validateVideoJobPayload({template_id: 'memories', kind: 'text_to_video', i2v: {prompt: 'x'}, scenes: [{key: 's1', kind: 't2v'}]}), 'VIDEO_JOB_T2V_DISABLED');
     });
 
+    it('review: text_to_video refuses a scene that is not t2v', function () {
+        assert.throws(() => validateVideoJobPayload({template_id: 'memories', kind: 'text_to_video', i2v: {prompt: 'x'},
+            scenes: [{key: 's1', kind: 't2v'}, {key: 's2', title: 'x'}]}), err => err.errorType === 'ValidationError');
+    });
+
+    it('review: writes the defaults it estimated with (resolution 720P, max_seconds 5) into payload.i2v', function () {
+        const {payload} = validateVideoJobPayload(i2vPayload({i2v: {prompt: 'x'}}));
+        assert.equal(payload.i2v.resolution, '720P');
+        assert.equal(payload.i2v.max_seconds, 5);
+    });
+
+    it('review: rounds a clip truly up (a 4.02 s scene is a 5 s clip)', function () {
+        // 21 characters of title: 21 x 0.12 + 1.5 = 4.02 s
+        const est = estimate(i2vPayload({scenes: [{key: 's1', image_asset_id: PHOTO, title: 'x'.repeat(21)}]}));
+        assert.equal(est.i2v_seconds, 5);
+    });
+
     it('refuses bad shapes', function () {
         const bad = [
             i2vPayload({kind: 'video_to_video'}),

@@ -241,7 +241,8 @@ const genSeconds = (payload) => {
     }
     const cap = clipCap(payload);
     sceneSecondsList(payload).forEach(({scene, seconds}) => {
-        const clip = Math.max(I2V_MIN_SECONDS, Math.min(cap, wholeSeconds(seconds)));
+        // True round-up (the estimate is an upper bound); 1e-9 only absorbs float noise.
+        const clip = Math.max(I2V_MIN_SECONDS, Math.min(cap, Math.ceil(seconds - 1e-9)));
         if (scene.kind === 't2v') {
             out.t2v_clips += 1;
             out.t2v_seconds += clip;
@@ -328,6 +329,13 @@ const validateGen = (payload, cfg) => {
         fail(`i2v.max_seconds must be a whole number from ${I2V_MIN_SECONDS} to ${I2V_API_MAX_SECONDS}.`);
     }
     optionalChoice(i2v.resolution, 'i2v.resolution', RESOLUTIONS);
+    // Write the values the estimate assumed, so the worker cannot pick others.
+    if (i2v.resolution === undefined || i2v.resolution === null) {
+        i2v.resolution = '720P';
+    }
+    if (i2v.max_seconds === undefined || i2v.max_seconds === null) {
+        i2v.max_seconds = I2V_DEFAULT_MAX_SECONDS;
+    }
     if (i2v.duck_model_audio === undefined) {
         i2v.duck_model_audio = true;
     } else if (typeof i2v.duck_model_audio !== 'boolean') {
@@ -355,7 +363,7 @@ const validateGen = (payload, cfg) => {
     if (payload.kind === 'image_to_video' && photos < 1) {
         fail('image_to_video needs at least one scene with a photo.');
     }
-    if (payload.kind === 'text_to_video' && (photos > 0 || t2vScenes < 1)) {
+    if (payload.kind === 'text_to_video' && t2vScenes !== payload.scenes.length) {
         fail('text_to_video takes only t2v scenes (no photos).');
     }
     if (photos > 0 && !cfg.i2vEnabled) {

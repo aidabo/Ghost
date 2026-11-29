@@ -77,9 +77,9 @@ Ghost 1 つが 1 テナントなので、「テナントの月の合計」はこ
   tempo が遅いほど秒が増える（字数 ÷（目安 × tempo））。
 - 写真 → 動画（i2v）・文字 → 動画（t2v）（front `docs/planning/video-i2v-plan.md` PR 1）: **AI に頼む動画の秒数** × `VIDEO_JOB_I2V_SECOND_COST_USD`（既定 0.10、i2v・t2v 共通、worker と同じ名前）。`payload.i2v.resolution` が `1080P` なら 1.5 倍。
   - 頼む場面: `payload.kind` が `image_to_video` なら写真のある場面、どちらの kind でも `scenes[].kind: 't2v'` の場面。`kind` の無い job（今までの job）は 0 秒。
-  - 1 場面の秒 = clamp（切り上げた場面の長さ, 2, min（`payload.i2v.max_seconds`〔既定 5〕, 15））。場面の長さは下の「1 本の長さ」と同じ式。上限は worker の env ではなく job の `payload.i2v.max_seconds`（host が env と config から決めて入れる）。
+  - 1 場面の秒 = clamp（切り上げた場面の長さ〔0.1 秒に丸めず本当に切り上げる〕, 2, min（`payload.i2v.max_seconds`〔既定 5〕, 15））。場面の長さは下の「1 本の長さ」と同じ式。上限は worker の env ではなく job の `payload.i2v.max_seconds`（host が env と config から決めて入れる）。
   - job の `estimate` に `i2v_clips`・`i2v_seconds`・`t2v_clips`・`t2v_seconds` が出る。見込みは月の予算にそのまま足す（顔の行は計画の PR 4 で外す）。
-  - 受け付けの検査: `kind`（`image_to_video`・`text_to_video`）、`i2v` は `model`・`prompt`（5000 字）・`max_seconds`（2〜15 の整数、既定 5。画面のプルダウンで選ぶ）・`resolution`（`720P`・`1080P`）・`duck_model_audio`（既定 true を書き込む）だけ。`scenes[].i2v_prompt`（1000 字）、`scenes[].kind: 't2v'`（写真なし・job か場面の prompt が要る）。`image_to_video` は写真が 1 枚以上、`text_to_video` は t2v の場面だけ。`clip-presenter` には使えない。
+  - 受け付けの検査: `kind`（`image_to_video`・`text_to_video`）、`i2v` は `model`・`prompt`（5000 字）・`max_seconds`（2〜15 の整数、既定 5。画面のプルダウンで選ぶ）・`resolution`（`720P`・`1080P`）・`duck_model_audio`（既定 true）だけ。無い `resolution`・`max_seconds`・`duck_model_audio` は見込みに使った既定を書き込む。`scenes[].i2v_prompt`（1000 字）、`scenes[].kind: 't2v'`（写真なし・job か場面の prompt が要る）。`image_to_video` は写真が 1 枚以上、`text_to_video` は全部の場面が t2v。`clip-presenter` には使えない。
   - env `VIDEO_JOB_I2V_ENABLED`・`VIDEO_JOB_T2V_ENABLED`（既定 false）。切なら 422 `VIDEO_JOB_I2V_DISABLED`・`VIDEO_JOB_T2V_DISABLED`。
 
 ## API
