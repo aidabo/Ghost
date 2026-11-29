@@ -377,8 +377,9 @@ const updateJob = async (frame, row, patch, knex = models.Base.knex) => {
     }
 };
 
-// A talking face needs an active consent of the creator for this very photo, and
-// the consent must allow lip-sync (sending the photo to the external AI).
+// A consent named on a (still) presenter must be an active consent of the
+// creator for this very photo. The talking face was removed (front
+// video-i2v-plan.md §7), so the 'lipsync' use is no longer required.
 // Runs inside the add transaction and locks the consent row (FOR UPDATE), so it
 // is serialized with a revoke (social-ai-avatar-consents revoke locks the same
 // row): either the revoke commits first and this sees revoked_at, or the job is
@@ -396,10 +397,6 @@ const assertConsent = async (trx, actor, validated) => {
     }
     if (consent.photo_asset_id !== validated.photoAssetId) {
         throw new errors.ValidationError({message: 'The avatar consent is for a different photo.', code: 'VIDEO_JOB_CONSENT_REQUIRED'});
-    }
-    const uses = parseJson(consent.uses, []);
-    if (validated.lipsync && !uses.includes('lipsync')) {
-        throw new errors.ValidationError({message: 'The avatar consent does not allow lip-sync.', code: 'VIDEO_JOB_CONSENT_REQUIRED'});
     }
 };
 

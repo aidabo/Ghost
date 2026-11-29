@@ -19,7 +19,7 @@ const MAX_PAYLOAD_BYTES = 200000;
 
 // clip-presenter: a phone video with the presenter on top (front repo
 // docs/planning/phone-video-avatar-plan.md §6.1, §9). The whole video is ONE
-// scene keyed 'clip' (no image), so the worker's script, voice and face stages
+// scene keyed 'clip' (no image), so the worker's script and voice stages
 // stay as they are.
 const CLIP_TEMPLATE = 'clip-presenter';
 const CLIP_SCENE_KEY = 'clip';
@@ -407,7 +407,7 @@ const validateClip = (payload, lines, cfg) => {
  * the endpoint with the ids this returns.
  *
  * @param {unknown} payload
- * @returns {{payload: object, consentId: string|null, photoAssetId: string|null, lipsync: boolean, baseJobId: string|null, assetIds: string[], clipAssetId: string|null, estimate: object}}
+ * @returns {{payload: object, consentId: string|null, photoAssetId: string|null, baseJobId: string|null, assetIds: string[], clipAssetId: string|null, estimate: object}}
  */
 const validateVideoJobPayload = (payload) => {
     const cfg = limits();
@@ -458,7 +458,7 @@ const validateVideoJobPayload = (payload) => {
             fail(`lines[${index}].scene_key must name a scene.`);
         }
         if (typeof line.text !== 'string' || !line.text.trim() || line.text.length > cfg.maxLineChars) {
-            // A line is one voice clip and at most one 15-second face clip; long
+            // A line is one voice clip; long
             // text is refused so the person splits it (the runner never cuts it).
             fail(`lines[${index}].text must be 1-${cfg.maxLineChars} characters. Split long lines.`, 'VIDEO_JOB_LINE_TOO_LONG');
         }
@@ -536,10 +536,10 @@ const validateVideoJobPayload = (payload) => {
     }
 
     // Every gallery asset the worker will read. The endpoint checks that the
-    // creator may use each one (utils/video-asset-access.js), lipsync or not.
+    // creator may use each one (utils/video-asset-access.js).
     const assetIds = [...new Set([...sceneAssetIds, photoAssetId].filter(Boolean))];
 
-    return {payload, consentId, photoAssetId, lipsync: false, baseJobId, assetIds, clipAssetId, estimate: cost};
+    return {payload, consentId, photoAssetId, baseJobId, assetIds, clipAssetId, estimate: cost};
 };
 
 module.exports = {

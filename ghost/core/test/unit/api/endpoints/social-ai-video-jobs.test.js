@@ -1009,6 +1009,14 @@ describe('Video jobs and avatar consents', function () {
             assert.equal(result.face_seconds, undefined);
             assert.equal(result.cost_usd, 0.002);
         });
+
+        it('refuses avatar.lipsync true at the add endpoint (422 VIDEO_JOB_LIPSYNC_REMOVED), and the job estimate has no face keys', async function () {
+            process.env.VIDEO_JOB_FACE_ENABLED = 'true';
+            await rejects(jobs.add.query(addFrame(USER, {payload: basePayload({avatar: {photo_asset_id: OWN_PHOTO, lipsync: true}})})), {code: 'VIDEO_JOB_LIPSYNC_REMOVED'});
+            const job = await jobs.add.query(addFrame(USER, {payload: basePayload({avatar: {photo_asset_id: OWN_PHOTO, lipsync: false}})}));
+            assert.equal('face_lines' in job.estimate, false);
+            assert.equal('face_seconds' in job.estimate, false);
+        });
     });
 
     describe('clip-presenter (a phone video with a presenter)', function () {
