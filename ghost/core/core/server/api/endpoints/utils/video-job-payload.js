@@ -23,9 +23,8 @@ const MAX_PAYLOAD_BYTES = 200000;
 // stay as they are.
 const CLIP_TEMPLATE = 'clip-presenter';
 const CLIP_SCENE_KEY = 'clip';
-const CLIP_FIELDS = new Set(['video_asset_id', 'duration_seconds', 'size_bytes', 'fit', 'trim_start', 'trim_end', 'original_audio']);
+const CLIP_FIELDS = new Set(['video_asset_id', 'duration_seconds', 'size_bytes', 'fit', 'trim_start', 'trim_end', 'original_audio_volume']);
 const CLIP_FITS = ['contain-blur', 'cover'];
-const CLIP_AUDIO = ['keep', 'duck', 'mute'];
 const CAPTIONS = ['none', 'narration'];
 // The worker starts the first line 0.3 s into the scene (timeline.js
 // VOICE_LEAD_SECONDS) and stretches a lip-synced video by up to 1.2 (stretchOf).
@@ -261,7 +260,14 @@ const validateClip = (payload, lines, cfg) => {
         fail(`The video is over ${Math.floor(cfg.clipMaxBytes / MIB)} MB.`, 'clip_too_large');
     }
     optionalChoice(clip.fit, 'clip.fit', CLIP_FITS);
-    optionalChoice(clip.original_audio, 'clip.original_audio', CLIP_AUDIO);
+    // The original sound is one level, 0 (muted) to 1 (as it is), like the media
+    // job's original audio level. Left out: 0 when the guide talks, 1 when not
+    // (front plan §5.1, decided 2026-11-29), written here so the worker gets it.
+    if (clip.original_audio_volume === undefined || clip.original_audio_volume === null) {
+        clip.original_audio_volume = lines.length ? 0 : 1;
+    } else if (!nonNegativeNumber(clip.original_audio_volume) || clip.original_audio_volume > 1) {
+        fail('clip.original_audio_volume must be a number from 0 to 1.');
+    }
     if (clip.trim_start !== undefined && clip.trim_start !== null && !nonNegativeNumber(clip.trim_start)) {
         fail('clip.trim_start must be a number of seconds, 0 or more.');
     }
