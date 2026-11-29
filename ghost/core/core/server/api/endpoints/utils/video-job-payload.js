@@ -70,7 +70,9 @@ const limits = () => ({
 // values. Ghost checks the shape and counts the seconds.
 const KINDS = ['image_to_video', 'text_to_video'];
 const SCENE_KINDS = ['t2v'];
-const I2V_FIELDS = new Set(['model', 'prompt', 'max_seconds', 'resolution', 'duck_model_audio']);
+// people_consent: the creator ticked "the people in the photos agreed" (plan §5);
+// recorded on the job and checked by the worker right before it sends a photo.
+const I2V_FIELDS = new Set(['model', 'prompt', 'max_seconds', 'resolution', 'duck_model_audio', 'people_consent']);
 const RESOLUTIONS = ['720P', '1080P'];
 const RESOLUTION_RATE = {'720P': 1, '1080P': 1.5};
 const MODEL = /^[A-Za-z0-9._-]{1,64}$/;
@@ -173,15 +175,30 @@ const clipVideoSeconds = (payload) => {
     return base;
 };
 
-// Each scene's length, as the worker lays it out (see videoSeconds).
+// Which AI video a scene asks for: 't2v', 'i2v' or null (front video-i2v-plan §2, §10).
+const genModeOf = (payload, scene) => {
+    if (!hasKind(payload)) {
+        return null;
+    }
+    if (scene.kind === 't2v') {
+        return 't2v';
+    }
+    return payload.kind === 'image_to_video' && scene.image_asset_id ? 'i2v' : null;
+};
+
+// Each scene's length, as the worker lays it out (see videoSeconds). An i2v /
+// t2v scene without narration lasts at least the chosen seconds (2026-11-29
+// decision: the clip is exactly payload.i2v.max_seconds; the scene is longer
+// only when its title and body take longer to read, or the 3 s minimum).
 const sceneSecondsList = (payload) => {
     const rate = speechRate(payload);
     const lines = Array.isArray(payload.lines) ? payload.lines : [];
     return payload.scenes.filter(isObject).map((scene) => {
         const spoken = lines.filter(line => isObject(line) && line.scene_key === scene.key)
             .reduce((acc, line) => acc + lineSeconds(line, rate), 0);
-        const seconds = Math.max(spoken > 0 ? spoken + SCENE_GAP_SECONDS : 0, readingSeconds(scene), MIN_SCENE_SECONDS);
-        return {scene, seconds: Math.min(MAX_SCENE_SECONDS, seconds)};
+        const silentGen = spoken <= 0 && genModeOf(payload, scene) ? clipCap(payload) : 0;
+        const seconds = Math.max(spoken > 0 ? spoken + SCENE_GAP_SECONDS : 0, readingSeconds(scene), MIN_SCENE_SECONDS, silentGen);
+        return {scene, seconds: Math.min(MAX_SCENE_SECONDS, seconds), spoken: spoken > 0};
     });
 };
 
@@ -202,8 +219,9 @@ const videoSeconds = (payload) => {
 
 const hasKind = payload => isObject(payload) && KINDS.includes(payload.kind);
 
-// The clip length of one i2v / t2v scene (plan §2):
-// clamp(ceil(sceneSeconds), 2, min(input.i2v.max_seconds, 15)).
+// The clip length of one i2v / t2v scene (plan §2, 2026-11-29 decision): with
+// narration, clamp(ceil(sceneSeconds), 2, min(input.i2v.max_seconds, 15)); without
+// narration, exactly min(input.i2v.max_seconds, 15).
 const clipCap = (payload) => {
     const max = isObject(payload.i2v) && Number.isSafeInteger(payload.i2v.max_seconds)
         ? payload.i2v.max_seconds
@@ -223,17 +241,16 @@ const genSeconds = (payload) => {
         return out;
     }
     const cap = clipCap(payload);
-    sceneSecondsList(payload).forEach(({scene, seconds}) => {
+    sceneSecondsList(payload).forEach(({scene, seconds, spoken}) => {
+        const mode = genModeOf(payload, scene);
+        if (!mode) {
+            return;
+        }
         // True round-up: the estimate is an upper bound, so float noise may add a
         // second but never take one away.
-        const clip = Math.max(I2V_MIN_SECONDS, Math.min(cap, Math.ceil(seconds)));
-        if (scene.kind === 't2v') {
-            out.t2v_clips += 1;
-            out.t2v_seconds += clip;
-        } else if (payload.kind === 'image_to_video' && scene.image_asset_id) {
-            out.i2v_clips += 1;
-            out.i2v_seconds += clip;
-        }
+        const clip = spoken ? Math.max(I2V_MIN_SECONDS, Math.min(cap, Math.ceil(seconds))) : cap;
+        out[`${mode}_clips`] += 1;
+        out[`${mode}_seconds`] += clip;
     });
     return out;
 };
@@ -334,6 +351,12 @@ const validateGen = (payload, cfg) => {
     }
     if (photos > 0 && !cfg.i2vEnabled) {
         fail('Image-to-video is not enabled.', 'VIDEO_JOB_I2V_DISABLED');
+    }
+    if (i2v.people_consent !== undefined && typeof i2v.people_consent !== 'boolean') {
+        fail('i2v.people_consent must be true or false.');
+    }
+    if (payload.kind === 'image_to_video' && photos > 0 && i2v.people_consent !== true) {
+        fail('A photo video needs the creator to confirm that the people in the photos agreed (i2v.people_consent).', 'VIDEO_JOB_PEOPLE_CONSENT_REQUIRED');
     }
     if (t2vScenes > 0 && !cfg.t2vEnabled) {
         fail('Text-to-video is not enabled.', 'VIDEO_JOB_T2V_DISABLED');
