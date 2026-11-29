@@ -204,8 +204,9 @@ const genModeOf = (payload, scene) => {
 };
 
 // Each scene's length, as the worker lays it out (see videoSeconds). An i2v /
-// t2v scene without narration lasts the chosen seconds (2026-11-29 decision:
-// the clip is exactly payload.i2v.max_seconds, and the scene is as long).
+// t2v scene without narration lasts at least the chosen seconds (2026-11-29
+// decision: the clip is exactly payload.i2v.max_seconds; the scene is longer
+// only when its title and body take longer to read, or the 3 s minimum).
 const sceneSecondsList = (payload) => {
     const rate = speechRate(payload);
     const lines = Array.isArray(payload.lines) ? payload.lines : [];

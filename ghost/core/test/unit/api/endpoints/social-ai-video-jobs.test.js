@@ -618,6 +618,8 @@ describe('Video jobs and avatar consents', function () {
             process.env.VIDEO_JOB_I2V_ENABLED = 'true';
             const i2v = basePayload({kind: 'image_to_video', i2v: {model: 'wan2.7-i2v', prompt: 'camera pushes in', max_seconds: 10, resolution: '720P', people_consent: true}});
             await rejects(jobs.add.query(addFrame(USER, {payload: {...i2v, kind: undefined}})), {errorType: 'ValidationError'});
+            // the add endpoint refuses a photo video without the people's consent
+            await rejects(jobs.add.query(addFrame(USER, {payload: {...i2v, i2v: {...i2v.i2v, people_consent: undefined}}})), {errorType: 'ValidationError', code: 'VIDEO_JOB_PEOPLE_CONSENT_REQUIRED'});
             const job = await jobs.add.query(addFrame(USER, {payload: i2v}));
             const row = await database('social_ai_video_jobs').where({id: job.id}).first();
             // one line (0.002) + one 4-second clip (19 chars at 7 x tempo 0.85 + 0.6 s) x 0.10

@@ -134,6 +134,11 @@ describe('video job payload: i2v / t2v (video-i2v-plan PR 1)', function () {
         const est = estimate(i2vPayload({scenes: [{key: 's1', image_asset_id: PHOTO, title: 'x'.repeat(200)}]}));
         assert.equal(est.i2v_seconds, 10);
         assert.equal(estimate(i2vPayload({i2v: {max_seconds: 15}, scenes: [{key: 's1', image_asset_id: PHOTO}]})).video_seconds, 15);
+        // the scene lasts at least the chosen seconds: a long title (200 x 0.12 + 1.5 = 25.5 s) or the 3 s minimum is longer
+        assert.equal(estimate(i2vPayload({scenes: [{key: 's1', image_asset_id: PHOTO, title: 'x'.repeat(200)}]})).video_seconds, 26);
+        const two = estimate(i2vPayload({i2v: {max_seconds: 2}, scenes: [{key: 's1', image_asset_id: PHOTO}]}));
+        assert.equal(two.i2v_seconds, 2);
+        assert.equal(two.video_seconds, 3);
     });
 
     it('a photo video needs i2v.people_consent true (recorded on the job); text_to_video does not', function () {
