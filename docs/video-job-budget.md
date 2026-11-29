@@ -63,7 +63,7 @@ Ghost 1 つが 1 テナントなので、「テナントの月の合計」はこ
 ## 見込み（受け付けのとき）
 
 - 声: 行の数 × `VIDEO_JOB_VOICE_LINE_COST_USD`（既定 0.002、仮）
-- 顔（`avatar.lipsync: true`）: **口を動かす声の秒数** × `VIDEO_JOB_FACE_SECOND_COST_USD`（既定 0.02、仮。worker と同じ名前）。
+- 顔（`avatar.lipsync: true`）: **外した**（front の video-i2v-plan.md 7 章）。受け付けは `VIDEO_JOB_LIPSYNC_REMOVED` で断る。`VIDEO_JOB_FACE_ENABLED`・`VIDEO_JOB_FACE_SECOND_COST_USD`・`VIDEO_JOB_MAX_FACE_LINES` は読まない（配備の env に残っていれば手で消す）。代わりに i2v・t2v の秒 × `VIDEO_JOB_I2V_SECOND_COST_USD`（Ghost #107）。
   worker は声を 12〜15 秒のかたまりにして Wan3 に送るので、行ではなく秒で数える。
 - 受け付けのときは声がまだ無いので、秒は字数から見積もる（多めに、切り上げ）:
 
