@@ -228,7 +228,7 @@ describe('Video jobs and avatar consents', function () {
             assert.equal(job.type, 'video-render');
             assert.equal(job.scope_type, 'user');
             assert.deepEqual(job.items.map(item => item.key), ['l1']);
-            assert.equal(job.estimate.face_lines, 0);
+            assert.equal(job.estimate.face_lines, undefined);
 
             const claim = await jobs.claim.query(worker({worker_id: 'video-1'}));
             assert.equal(claim.id, job.id);
@@ -995,31 +995,27 @@ describe('Video jobs and avatar consents', function () {
         });
     });
 
-    describe('face cost by the second', function () {
-        const {faceSeconds, estimate} = require('../../../../core/server/api/endpoints/utils/video-job-payload');
-        const face = (lang, text, tempo) => ({
-            lang, voice: tempo === undefined ? undefined : {tempo},
-            lines: [{key: 'l1', scene_key: 's1', text}],
-            avatar: {photo_asset_id: OWN_PHOTO, lipsync: true}
+    describe('the talking-face stage was removed (front video-i2v-plan.md §7)', function () {
+        const {estimate, validateVideoJobPayload} = require('../../../../core/server/api/endpoints/utils/video-job-payload');
+
+        it('refuses avatar.lipsync true even with VIDEO_JOB_FACE_ENABLED, and the estimate has no face cost', function () {
+            process.env.VIDEO_JOB_FACE_ENABLED = 'true';
+            const talking = basePayload({avatar: {photo_asset_id: OWN_PHOTO, consent_id: OTHER_PRIVATE, lipsync: true}});
+            assert.throws(() => validateVideoJobPayload(talking), {code: 'VIDEO_JOB_LIPSYNC_REMOVED'});
+            const still = basePayload({avatar: {photo_asset_id: OWN_PHOTO, lipsync: false}});
+            assert.ok(validateVideoJobPayload(still));
+            const result = estimate({...still, avatar: {photo_asset_id: OWN_PHOTO, lipsync: true}});
+            assert.equal(result.face_lines, undefined);
+            assert.equal(result.face_seconds, undefined);
+            assert.equal(result.cost_usd, 0.002);
         });
 
-        it('estimates the seconds of speech from the text, by language and tempo', function () {
-            assert.equal(faceSeconds(face('ja', 'あ'.repeat(70))), 10);
-            assert.equal(faceSeconds(face('ja-JP', 'あ'.repeat(70), 0.5)), 20);
-            assert.equal(faceSeconds(face('zh', '好'.repeat(45))), 10);
-            assert.equal(faceSeconds(face('en', 'a'.repeat(140))), 10);
-            // Unknown or missing language: the Latin-script rate.
-            assert.equal(faceSeconds(face(undefined, 'a'.repeat(141))), 11);
-            // No lip-sync, no face seconds.
-            assert.equal(faceSeconds({...face('ja', 'あ'.repeat(70)), avatar: {photo_asset_id: OWN_PHOTO, lipsync: false}}), 0);
-        });
-
-        it('prices the face per second with VIDEO_JOB_FACE_SECOND_COST_USD', function () {
-            process.env.VIDEO_JOB_FACE_SECOND_COST_USD = '0.1';
-            process.env.VIDEO_JOB_VOICE_LINE_COST_USD = '0';
-            const result = estimate(face('ja', 'あ'.repeat(70)));
-            assert.equal(result.face_seconds, 10);
-            assert.equal(result.cost_usd, 1);
+        it('refuses avatar.lipsync true at the add endpoint (422 VIDEO_JOB_LIPSYNC_REMOVED), and the job estimate has no face keys', async function () {
+            process.env.VIDEO_JOB_FACE_ENABLED = 'true';
+            await rejects(jobs.add.query(addFrame(USER, {payload: basePayload({avatar: {photo_asset_id: OWN_PHOTO, lipsync: true}})})), {code: 'VIDEO_JOB_LIPSYNC_REMOVED'});
+            const job = await jobs.add.query(addFrame(USER, {payload: basePayload({avatar: {photo_asset_id: OWN_PHOTO, lipsync: false}})}));
+            assert.equal('face_lines' in job.estimate, false);
+            assert.equal('face_seconds' in job.estimate, false);
         });
     });
 
@@ -1095,21 +1091,16 @@ describe('Video jobs and avatar consents', function () {
             assert.ok(await jobs.add.query(addFrame(USER, {payload: clipPayload({duration_seconds: 90, trim_end: 55})})));
         });
 
-        it('refuses lines that make the video over 60 seconds as narration_too_long, with x1.2 for lipsync', function () {
+        it('refuses lines that make the video over 60 seconds as narration_too_long', function () {
             // 2 x 30 s + 0.3 s on a 20 s video
             assert.throws(() => validateVideoJobPayload(clipPayload({}, {lines: [line('l1', 210), line('l2', 210)]})), {code: 'narration_too_long'});
             assert.equal(validateVideoJobPayload(clipPayload({}, {lines: [line('l1', 210), line('l2', 207)]})).estimate.video_seconds, 60);
 
-            process.env.VIDEO_JOB_FACE_ENABLED = 'true';
-            const talking = {photo_asset_id: OWN_PHOTO, consent_id: OTHER_PRIVATE, lipsync: true};
+            // no lip-sync stretch any more (the face stage was removed)
             const lines = [line('l1', 7)];
-            // the video alone: 52 s x 1.2 = 62.4 s — the video is too long, not the line
-            assert.throws(() => validateVideoJobPayload(clipPayload({duration_seconds: 52}, {lines, avatar: talking})), {code: 'VIDEO_JOB_TOO_LONG', message: /video/});
-            // the lines push it over: (355 / 7 + 0.3) x 1.2 = 61.2 s on a 40 s video (48 s alone)
-            assert.throws(() => validateVideoJobPayload(clipPayload({duration_seconds: 40}, {lines: [line('l1', 300), line('l2', 55)], avatar: talking})), {code: 'narration_too_long'});
-            assert.equal(validateVideoJobPayload(clipPayload({duration_seconds: 50}, {lines, avatar: talking})).estimate.video_seconds, 60);
-            // without lipsync, no stretch
             assert.equal(validateVideoJobPayload(clipPayload({duration_seconds: 52}, {lines})).estimate.video_seconds, 52);
+            // the video alone over 60 s is the video's fault
+            assert.throws(() => validateVideoJobPayload(clipPayload({duration_seconds: 61}, {lines})), {code: 'VIDEO_JOB_TOO_LONG', message: /video/});
         });
 
         it('takes one scene "clip" without an image, lines only on it, 9:16 only, at most 20 lines', async function () {
@@ -1177,39 +1168,24 @@ describe('Video jobs and avatar consents', function () {
         });
     });
 
-    describe('talking face and consent', function () {
-        const lipsyncPayload = consentId => basePayload({avatar: {photo_asset_id: OWN_PHOTO, consent_id: consentId, lipsync: true}});
+    describe('presenter consent (still face)', function () {
+        const consentPayload = consentId => basePayload({avatar: {photo_asset_id: OWN_PHOTO, consent_id: consentId, lipsync: false}});
         const addConsent = (uses = ['video_avatar', 'lipsync'], user = USER, photo = OWN_PHOTO) => consents.add.query(staff(user, {
             socialaiavatarconsents: [{photo_asset_id: photo, subject_name: '本人', consented_by_name: '本人', uses}]
         }));
 
-        it('is off unless VIDEO_JOB_FACE_ENABLED is true', async function () {
-            const consent = await addConsent();
-            await rejects(jobs.add.query(addFrame(USER, {payload: lipsyncPayload(consent.id)})), {code: 'VIDEO_JOB_FACE_DISABLED'});
-        });
-
-        it('needs an active consent of the creator for this photo that allows lipsync', async function () {
-            process.env.VIDEO_JOB_FACE_ENABLED = 'true';
-            await rejects(jobs.add.query(addFrame(USER, {payload: basePayload({avatar: {photo_asset_id: OWN_PHOTO, lipsync: true}})})), {code: 'VIDEO_JOB_CONSENT_REQUIRED'});
-            const stillOnly = await addConsent(['video_avatar']);
-            await rejects(jobs.add.query(addFrame(USER, {payload: lipsyncPayload(stillOnly.id)})), {code: 'VIDEO_JOB_CONSENT_REQUIRED'});
-            const otherPhoto = await addConsent(['lipsync'], USER, OTHER_IN_GROUP);
-            await rejects(jobs.add.query(addFrame(USER, {payload: lipsyncPayload(otherPhoto.id)})), {code: 'VIDEO_JOB_CONSENT_REQUIRED'});
-
-            const consent = await addConsent();
-            const job = await jobs.add.query(addFrame(USER, {payload: lipsyncPayload(consent.id)}));
+        it('a consent given with a still presenter must be the creator\'s, active and for this photo', async function () {
+            const otherPhoto = await addConsent(['video_avatar'], USER, OTHER_IN_GROUP);
+            await rejects(jobs.add.query(addFrame(USER, {payload: consentPayload(otherPhoto.id)})), {code: 'VIDEO_JOB_CONSENT_REQUIRED'});
+            const consent = await addConsent(['video_avatar']);
+            const job = await jobs.add.query(addFrame(USER, {payload: consentPayload(consent.id)}));
             assert.equal(job.avatar_consent_id, consent.id);
-            assert.equal(job.estimate.face_lines, 1);
-            // 19 characters of Japanese at 7 a second, tempo 0.85: 3.2 → 4 seconds.
-            assert.equal(job.estimate.face_seconds, 4);
-            assert.equal(job.estimate.cost_usd, 0.002 + (4 * 0.02));
-            assert.equal(job.cost_estimate_usd, job.estimate.cost_usd);
+            assert.equal(job.estimate.cost_usd, 0.002);
         });
 
         it('revoking a consent refuses new jobs and cancels open ones (idempotent)', async function () {
-            process.env.VIDEO_JOB_FACE_ENABLED = 'true';
             const consent = await addConsent();
-            const job = await jobs.add.query(addFrame(USER, {payload: lipsyncPayload(consent.id)}));
+            const job = await jobs.add.query(addFrame(USER, {payload: consentPayload(consent.id)}));
             await rejects(consents.revoke.query(staff(OTHER, {}, {id: consent.id})), {errorType: 'NoPermissionError'});
 
             const revoked = await consents.revoke.query(staff(USER, {reason: '本人の希望'}, {id: consent.id}));
@@ -1221,13 +1197,12 @@ describe('Video jobs and avatar consents', function () {
 
             const again = await consents.revoke.query(staff(USER, {}, {id: consent.id}));
             assert.equal(again.revoked_at, revoked.revoked_at);
-            await rejects(jobs.add.query(addFrame(USER, {payload: lipsyncPayload(consent.id)})), {code: 'VIDEO_JOB_CONSENT_REQUIRED'});
+            await rejects(jobs.add.query(addFrame(USER, {payload: consentPayload(consent.id)})), {code: 'VIDEO_JOB_CONSENT_REQUIRED'});
         });
 
         it('lets a system admin revoke another user\'s consent', async function () {
-            process.env.VIDEO_JOB_FACE_ENABLED = 'true';
             const consent = await addConsent();
-            const job = await jobs.add.query(addFrame(USER, {payload: lipsyncPayload(consent.id)}));
+            const job = await jobs.add.query(addFrame(USER, {payload: consentPayload(consent.id)}));
             const revoked = await consents.revoke.query(staff(ADMIN, {}, {id: consent.id}));
             assert.equal(revoked.active, false);
             assert.equal(revoked.revoked_by, ADMIN);
