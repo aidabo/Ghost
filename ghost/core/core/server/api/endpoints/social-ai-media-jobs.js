@@ -5,6 +5,10 @@ const models = require('../../models');
 const storage = require('../../adapters/storage');
 const socialMediaAssets = require('./utils/social-media-assets');
 const staffScope = require('./utils/staff-scope');
+const budget = require('./utils/video-job-budget');
+const avatarPayload = require('./utils/media-avatar-payload');
+const {assertAssetsUsable} = require('./utils/video-asset-access');
+const settingsCache = require('../../../shared/settings-cache');
 // @ts-ignore
 //const logging = require('@tryghost/logging');
 
@@ -18,7 +22,100 @@ const messages = {
     invalidJobId: '`id` is required.',
     invalidTransition: 'The requested job transition is not allowed.',
     invalidCorrectedTranscript: '`corrected_transcript_json` must be valid JSON with a segments array.',
-    invalidPriority: '`priority` must be a non-negative number.'
+    invalidPriority: '`priority` must be a non-negative number.',
+    avatarRetry: 'A media_avatar job is not retried: make a new one with base_job_id (it reuses what was made).',
+    profileNotUsable: 'The presenter must be an active avatar profile with approved rights and an image.',
+    baseJobNotUsable: 'base_job_id must be a media_avatar job you can read.'
+};
+
+// media_avatar (front repo docs/planning/video-i2v-plan.md §8.1, PR 6a-G):
+// the cost is held in the tenant's monthly video budget (utils/video-job-budget.js),
+// under the per-job cap of video jobs (VIDEO_JOB_MAX_COST_USD).
+const currentCostMonth = () => budget.monthOf(new Date(), settingsCache.get('timezone'));
+
+const costFields = row => (row.cost_month ? {
+    cost_month: row.cost_month,
+    cost_estimate_usd: budget.toUsd(row.cost_estimate_micros),
+    cost_reserved_usd: budget.toUsd(row.cost_reserved_micros),
+    cost_actual_usd: row.cost_actual_micros === null || row.cost_actual_micros === undefined
+        ? null
+        : budget.toUsd(row.cost_actual_micros)
+} : {cost_month: null});
+
+// Fields only the server or the runner may set: never taken from a create
+// request (they would let a request write the shared monthly budget or skip
+// the queue).
+const PROTECTED_FIELDS = ['id', 'status', 'progress', 'cost_month', 'cost_estimate_micros', 'cost_reserved_micros', 'cost_actual_micros',
+    'claim_worker_id', 'claim_expires_at', 'started_at', 'completed_at', 'canceled_at', 'retry_count', 'error_code', 'error_message',
+    'artifacts_json', 'artifact_manifest_json', 'settings_json', 'created_at', 'created_by', 'updated_at', 'updated_by'];
+const withoutProtected = (payload) => {
+    const clean = {...payload};
+    PROTECTED_FIELDS.forEach(field => delete clean[field]);
+    return clean;
+};
+
+// The worker's real spend (`cost_usd`, USD) on complete / fail: only from a
+// worker integration on a job a runner claimed (a staff session cannot write
+// the shared budget). Never refused (what was paid was paid) and never lowered.
+const actualPatch = (payloadInput, row, frame) => (payloadInput.cost_usd === undefined || payloadInput.cost_usd === null || !row.cost_month
+    || !getCurrentIntegrationId(frame) || !row.claim_worker_id
+    ? {}
+    : {cost_actual_micros: Math.max(budget.parseUsd(payloadInput.cost_usd, 'cost_usd'), Number(row.cost_actual_micros || 0))});
+
+// Written under the month lock, so no budget check of that month sums an
+// older view (same as video jobs).
+const withCostLock = (cost, row, write) => {
+    if (cost.cost_actual_micros === undefined) {
+        return write(models.Base.knex);
+    }
+    return models.Base.knex.transaction(async (trx) => {
+        await budget.lockMonth(trx, row.cost_month);
+        await write(trx);
+    });
+};
+
+// The presenter's face: an active news avatar profile whose rights are
+// approved and whose active version has an image (the same rule as the news
+// presenter list), or a gallery photo the creator may use. The image URL is
+// resolved here, never taken from the request.
+const resolvePresenter = async ({knex, actor, validated}) => {
+    if (validated.profileId) {
+        const profile = await knex('social_ai_avatar_profiles').where({id: validated.profileId}).first();
+        const version = profile && await knex('social_ai_avatar_profile_versions')
+            .leftJoin('social_media_assets', 'social_ai_avatar_profile_versions.image_asset_id', 'social_media_assets.id')
+            .where({'social_ai_avatar_profile_versions.profile_id': profile.id, 'social_ai_avatar_profile_versions.status': 'active'})
+            .orderBy('social_ai_avatar_profile_versions.version', 'desc')
+            .first('social_media_assets.storage_url as image_url');
+        if (!profile || profile.status !== 'active' || profile.rights_status !== 'approved' || !version?.image_url) {
+            throw new errors.ValidationError({message: tpl(messages.profileNotUsable), code: 'MEDIA_AVATAR_PROFILE_NOT_USABLE'});
+        }
+        return {
+            image_url: version.image_url,
+            display_name: profile.display_name,
+            voice_name: profile.voice_name || null
+        };
+    }
+    const [asset] = await assertAssetsUsable({
+        knex,
+        SocialGroup: models.SocialGroup,
+        isSystemAdmin: isAdminUser
+    }, actor, [validated.photoAssetId]);
+    if (asset.asset_type && asset.asset_type !== 'image') {
+        throw new errors.ValidationError({message: 'avatar.presenter.photo_asset_id must be an image.', code: 'MEDIA_AVATAR_INVALID_INPUT'});
+    }
+    return {image_url: asset.storage_url, display_name: null, voice_name: null};
+};
+
+// A remake reuses the voice and face clips of a job the creator can read
+// (their own, or any for a system admin).
+const assertBaseJob = async ({knex, actor, baseJobId}) => {
+    if (!baseJobId) {
+        return;
+    }
+    const base = await knex(TABLE).where({id: baseJobId}).first('id', 'job_type', 'user_id');
+    if (!base || base.job_type !== avatarPayload.AVATAR_JOB_TYPE || (base.user_id !== actor && !(actor && await isAdminUser(actor)))) {
+        throw new errors.ValidationError({message: tpl(messages.baseJobNotUsable), code: 'MEDIA_AVATAR_BASE_JOB_NOT_USABLE'});
+    }
 };
 
 // @ts-ignore
@@ -285,6 +382,10 @@ const serializeRow = (row) => {
         output_video_url: toNullableString(outputVideoArtifact?.url),
         input_url: toNullableString(inputArtifact?.url || row.input_asset_url),
         settings,
+        avatar: row.job_type === avatarPayload.AVATAR_JOB_TYPE && settings.avatar && typeof settings.avatar === 'object'
+            ? settings.avatar
+            : null,
+        ...costFields(row),
         artifacts,
         artifact_manifest: artifactManifest,
         error_code: row.error_code,
@@ -392,6 +493,7 @@ const controller = {
             'group_id',
             'user_id',
             'status',
+            'job_type',
             'include',
             'filter',
             'fields',
@@ -426,6 +528,16 @@ const controller = {
             if (groupId && !getCurrentIntegrationId(frame) && !(currentUserId && await isAdminUser(currentUserId))) {
                 // @ts-ignore
                 frame.options.filter = staffScope.andFilter(frame.options.filter, `group_id:${staffScope.nqlId(groupId, 'group_id')}`);
+            }
+            // ?job_type=media_avatar lists one kind (the avatar dialog's history).
+            // @ts-ignore
+            const jobType = frame.options?.job_type;
+            if (jobType) {
+                if (!avatarPayload.JOB_TYPES.includes(jobType)) {
+                    throw new errors.ValidationError({message: `job_type must be one of ${avatarPayload.JOB_TYPES.join(', ')}.`});
+                }
+                // @ts-ignore
+                frame.options.filter = staffScope.andFilter(frame.options.filter, `job_type:${jobType}`);
             }
             // @ts-ignore
             return await models.SocialAiMediaJob.findPage({ ...frame.options, withRelated: ALLOWED_INCLUDES });
@@ -581,11 +693,13 @@ const controller = {
             'reuse_previous_transcript',
             'corrected_transcript_json',
             'file_url',
-            'input_file_name'
+            'input_file_name',
+            'job_type',
+            'avatar'
         ],
         permissions: true,
         async query(frame) {
-            const payloadInput = getPayload(frame);
+            const payloadInput = withoutProtected(getPayload(frame));
             const payload = normalizeWritePayload(payloadInput);
             const currentUserId = getCurrentUserId(frame);
             const integrationId = getCurrentIntegrationId(frame);
@@ -630,16 +744,73 @@ const controller = {
             }
 
             const projectId = String(payload.project_id || '').trim() || null;
-            // @ts-ignore
-            return await models.SocialAiMediaJob.add({
-                ...payload,
-                user_id: targetUserId || actorUserId,
-                group_id: groupId,
-                project_id: projectId,
-                visibility: payload.visibility || 'private',
-                scope_type: payload.scope_type || (groupId ? 'group' : 'user'),
-                settings_json: JSON.stringify(payloadInput || {})
-            }, frame.options);
+            const jobType = avatarPayload.normalizeJobType(payload.job_type);
+            if (jobType !== avatarPayload.AVATAR_JOB_TYPE) {
+                if (payload.avatar !== undefined) {
+                    throw new errors.ValidationError({message: '`avatar` is only for job_type media_avatar.', code: 'MEDIA_AVATAR_INVALID_INPUT'});
+                }
+                delete payload.job_type;
+                // @ts-ignore
+                return await models.SocialAiMediaJob.add({
+                    ...payload,
+                    user_id: targetUserId || actorUserId,
+                    group_id: groupId,
+                    project_id: projectId,
+                    visibility: payload.visibility || 'private',
+                    scope_type: payload.scope_type || (groupId ? 'group' : 'user'),
+                    settings_json: JSON.stringify(payloadInput || {})
+                }, frame.options);
+            }
+
+            // media_avatar: check the input, resolve the presenter's face,
+            // count the cost and hold it in the month (like a video job).
+            const knex = models.Base.knex;
+            const owner = targetUserId || actorUserId;
+            // One language for the estimate and the stored job.
+            const lang = String(payload.target_lang || '').trim() || 'ja';
+            const validated = avatarPayload.validateMediaAvatarInput(payload.avatar, {lang});
+            const presenter = await resolvePresenter({knex, actor: owner, validated});
+            await assertBaseJob({knex, actor: owner, baseJobId: validated.baseJobId});
+            const avatar = {
+                ...validated.avatar,
+                presenter: {...validated.avatar.presenter, ...presenter},
+                voice: {
+                    ...validated.avatar.voice,
+                    // A profile brings its own voice unless one was chosen.
+                    voice: validated.avatar.voice.voice || presenter.voice_name || null
+                },
+                estimate: validated.estimate
+            };
+            const costMonth = currentCostMonth();
+            const estimateMicros = budget.toMicros(validated.estimate.total_usd);
+            const rest = {...payload};
+            delete rest.avatar;
+            delete rest.job_type;
+            let created;
+            await knex.transaction(async (trx) => {
+                await budget.assertMonthlyBudget(trx, {month: costMonth, chargeMicros: estimateMicros, newVideo: true});
+                // @ts-ignore
+                created = await models.SocialAiMediaJob.add({
+                    ...rest,
+                    job_type: avatarPayload.AVATAR_JOB_TYPE,
+                    // The voice language (the column is required).
+                    target_lang: lang,
+                    status: 'queued',
+                    cost_actual_micros: null,
+                    mode: 'avatar',
+                    tts_voice: avatar.voice.voice,
+                    user_id: owner,
+                    group_id: groupId,
+                    project_id: projectId,
+                    visibility: payload.visibility || 'private',
+                    scope_type: payload.scope_type || (groupId ? 'group' : 'user'),
+                    cost_month: costMonth,
+                    cost_estimate_micros: estimateMicros,
+                    cost_reserved_micros: estimateMicros,
+                    settings_json: JSON.stringify({...rest, job_type: avatarPayload.AVATAR_JOB_TYPE, avatar})
+                }, {...frame.options, transacting: trx});
+            });
+            return created;
         }
     },
 
@@ -661,6 +832,18 @@ const controller = {
             }
 
             const now = nowMySql();
+            // A queued job no runner took has cost nothing: its hold goes back to
+            // the month. A running one may have sent paid calls: the hold stays.
+            // Decided in the UPDATE itself, so a claim between the read and the
+            // write keeps the hold.
+            let release = {};
+            if (row.cost_month) {
+                const released = await knex(TABLE)
+                    .where({id: row.id, status: 'queued'})
+                    .whereNull('claim_worker_id')
+                    .update({cost_reserved_micros: 0});
+                release = released ? {cost_reserved_micros: 0} : {};
+            }
             await knex(TABLE)
                 .where({ id: row.id })
                 .update({
@@ -674,7 +857,8 @@ const controller = {
                 ...serializeRow({
                     ...row,
                     status: 'canceled',
-                    canceled_at: now
+                    canceled_at: now,
+                    ...release
                 })
             };
         }
@@ -695,6 +879,9 @@ const controller = {
                 throw new errors.ValidationError({
                     message: tpl(messages.invalidTransition)
                 });
+            }
+            if (row.job_type === avatarPayload.AVATAR_JOB_TYPE) {
+                throw new errors.ValidationError({message: tpl(messages.avatarRetry), code: 'MEDIA_AVATAR_NO_RETRY'});
             }
 
             const now = nowMySql();
@@ -746,8 +933,12 @@ const controller = {
             const expiresAt = new Date(nowDate.getTime() + claimTtlSeconds * 1000);
             const now = nowMySql();
             const claimExpiresAt = expiresAt.toISOString().slice(0, 19).replace('T', ' ');
+            // Only the job types this runner can process (an old runner sends
+            // none and gets translations only).
+            const jobTypes = avatarPayload.claimableJobTypes(payloadInput.job_types);
 
             const row = await knex(TABLE)
+                .whereIn('job_type', jobTypes)
                 .where(function () {
                     this.where('status', 'queued').orWhere(function () {
                         this.where('status', 'running').andWhere('claim_expires_at', '<', now);
@@ -789,6 +980,12 @@ const controller = {
             const payloadInput = getActionPayload(frame);
             // @ts-ignore
             const row = await loadRowForActionOrThrow(knex, frame);
+            // A finished avatar job is not put back in the queue (it would be
+            // made and paid again; a remake is a new job with base_job_id).
+            if (row.job_type === avatarPayload.AVATAR_JOB_TYPE && ['completed', 'failed', 'canceled'].includes(row.status)
+                && payloadInput.status && payloadInput.status !== row.status) {
+                throw new errors.ValidationError({message: tpl(messages.invalidTransition)});
+            }
             const now = nowMySql();
             await knex(TABLE)
                 .where({ id: row.id })
@@ -827,10 +1024,12 @@ const controller = {
             // @ts-ignore
             const row = await loadRowForActionOrThrow(knex, frame);
             const now = nowMySql();
-            await knex(TABLE)
+            const cost = actualPatch(payloadInput, row, frame);
+            await withCostLock(cost, row, db => db(TABLE)
                 .where({ id: row.id })
                 .update({
                     status: 'completed',
+                    ...cost,
                     progress: 100,
                     completed_at: now,
                     claim_worker_id: null,
@@ -846,7 +1045,7 @@ const controller = {
                         : row.artifact_manifest_json,
                     updated_at: now,
                     updated_by: row.updated_by || row.user_id
-                });
+                }));
 
             await registerProjectArtifacts(
                 row,
@@ -869,10 +1068,12 @@ const controller = {
             // @ts-ignore
             const row = await loadRowForActionOrThrow(knex, frame);
             const now = nowMySql();
-            await knex(TABLE)
+            const cost = actualPatch(payloadInput, row, frame);
+            await withCostLock(cost, row, db => db(TABLE)
                 .where({ id: row.id })
                 .update({
                     status: 'failed',
+                    ...cost,
                     progress: Number(payloadInput.progress ?? row.progress),
                     error_code: payloadInput.error_code || row.error_code,
                     error_message: payloadInput.error_message || row.error_message,
@@ -883,7 +1084,7 @@ const controller = {
                         : row.settings_json,
                     updated_at: now,
                     updated_by: row.updated_by || row.user_id
-                });
+                }));
 
             const next = await loadRowOrThrow(knex, row.id);
             return serializeRow(next);

@@ -175,6 +175,9 @@ RUN set -eux; \
     grep -q "status: 'accepted'" core/server/services/invitations/accept.js; \
     test -f core/server/services/invitations/group-invite.js; \
     test -f core/server/data/migrations/versions/5.116/2026-11-15-00-00-00-add-invites-group-id.js; \
+    test -f core/server/api/endpoints/utils/media-avatar-payload.js; \
+    test -f core/server/data/migrations/versions/5.116/2026-11-30-00-00-00-add-media-job-cost-columns.js; \
+    grep -q media_avatar core/server/api/endpoints/social-ai-media-jobs.js; \
     grep -q 'group_id: {type' core/server/data/schema/schema.js; \
     test -f core/server/services/members/SingleUseTokenProvider.js; \
     grep -q memberOtcVerifyPerRef core/server/web/shared/middleware/brute.js; \

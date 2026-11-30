@@ -74,7 +74,7 @@ describe('social-ai-projects destroy: S3 cleanup only after commit', function ()
             await database.schema.createTable(name, (table) => {
                 table.string('id').primary();
                 ['project_id', 'status', 'user_id', 'group_id'].forEach(column => table.string(column));
-                if (name === 'social_ai_video_jobs') {
+                if (name === 'social_ai_video_jobs' || name === 'social_ai_media_jobs') {
                     table.string('cost_month');
                     ['cost_estimate_micros', 'cost_reserved_micros'].forEach(column => table.integer(column).defaultTo(0));
                     table.integer('cost_actual_micros');
@@ -183,6 +183,19 @@ describe('social-ai-projects destroy: S3 cleanup only after commit', function ()
         const month = await database('social_ai_video_cost_months').where({month: '2026-11'}).first();
         assert.equal(Number(month.removed_cost_micros), 400000);
         // A failed job that cost nothing is not one of the month's videos.
+        assert.equal(Number(month.removed_jobs), 1);
+    });
+
+    it('(e2) keeps the month\'s cost of a deleted media_avatar job too (it shares the video budget)', async function () {
+        await database('social_ai_media_jobs').insert([
+            {id: 'mj-avatar', project_id: 'p1', status: 'completed', cost_month: '2026-11', cost_reserved_micros: 300000, cost_actual_micros: 200000},
+            // A translation has no cost month.
+            {id: 'mj-translation', project_id: 'p1', status: 'completed'}
+        ]);
+        await destroy('p1');
+        assert.equal((await database('social_ai_media_jobs')).length, 0);
+        const month = await database('social_ai_video_cost_months').where({month: '2026-11'}).first();
+        assert.equal(Number(month.removed_cost_micros), 200000);
         assert.equal(Number(month.removed_jobs), 1);
     });
 
