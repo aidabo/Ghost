@@ -42,16 +42,30 @@ const costFields = row => (row.cost_month ? {
         : budget.toUsd(row.cost_actual_micros)
 } : {cost_month: null});
 
-// The worker's real spend (`cost_usd`, USD) on complete / fail. Never refused
-// (what was paid was paid) and never lowered.
-const actualPatch = (payloadInput, row) => (payloadInput.cost_usd === undefined || payloadInput.cost_usd === null || !row.cost_month
+// Fields only the server or the runner may set: never taken from a create
+// request (they would let a request write the shared monthly budget or skip
+// the queue).
+const PROTECTED_FIELDS = ['id', 'status', 'progress', 'cost_month', 'cost_estimate_micros', 'cost_reserved_micros', 'cost_actual_micros',
+    'claim_worker_id', 'claim_expires_at', 'started_at', 'completed_at', 'canceled_at', 'retry_count', 'error_code', 'error_message',
+    'artifacts_json', 'artifact_manifest_json', 'settings_json', 'created_at', 'created_by', 'updated_at', 'updated_by'];
+const withoutProtected = (payload) => {
+    const clean = {...payload};
+    PROTECTED_FIELDS.forEach(field => delete clean[field]);
+    return clean;
+};
+
+// The worker's real spend (`cost_usd`, USD) on complete / fail: only from a
+// worker integration on a job a runner claimed (a staff session cannot write
+// the shared budget). Never refused (what was paid was paid) and never lowered.
+const actualPatch = (payloadInput, row, frame) => (payloadInput.cost_usd === undefined || payloadInput.cost_usd === null || !row.cost_month
+    || !getCurrentIntegrationId(frame) || !row.claim_worker_id
     ? {}
     : {cost_actual_micros: Math.max(budget.parseUsd(payloadInput.cost_usd, 'cost_usd'), Number(row.cost_actual_micros || 0))});
 
 // Written under the month lock, so no budget check of that month sums an
 // older view (same as video jobs).
-const withCostLock = (payloadInput, row, write) => {
-    if (payloadInput.cost_usd === undefined || payloadInput.cost_usd === null || !row.cost_month) {
+const withCostLock = (cost, row, write) => {
+    if (cost.cost_actual_micros === undefined) {
         return write(models.Base.knex);
     }
     return models.Base.knex.transaction(async (trx) => {
@@ -685,7 +699,7 @@ const controller = {
         ],
         permissions: true,
         async query(frame) {
-            const payloadInput = getPayload(frame);
+            const payloadInput = withoutProtected(getPayload(frame));
             const payload = normalizeWritePayload(payloadInput);
             const currentUserId = getCurrentUserId(frame);
             const integrationId = getCurrentIntegrationId(frame);
@@ -752,7 +766,9 @@ const controller = {
             // count the cost and hold it in the month (like a video job).
             const knex = models.Base.knex;
             const owner = targetUserId || actorUserId;
-            const validated = avatarPayload.validateMediaAvatarInput(payload.avatar, {lang: payload.target_lang});
+            // One language for the estimate and the stored job.
+            const lang = String(payload.target_lang || '').trim() || 'ja';
+            const validated = avatarPayload.validateMediaAvatarInput(payload.avatar, {lang});
             const presenter = await resolvePresenter({knex, actor: owner, validated});
             await assertBaseJob({knex, actor: owner, baseJobId: validated.baseJobId});
             const avatar = {
@@ -778,7 +794,9 @@ const controller = {
                     ...rest,
                     job_type: avatarPayload.AVATAR_JOB_TYPE,
                     // The voice language (the column is required).
-                    target_lang: String(payload.target_lang || '').trim() || 'ja',
+                    target_lang: lang,
+                    status: 'queued',
+                    cost_actual_micros: null,
                     mode: 'avatar',
                     tts_voice: avatar.voice.voice,
                     user_id: owner,
@@ -816,15 +834,21 @@ const controller = {
             const now = nowMySql();
             // A queued job no runner took has cost nothing: its hold goes back to
             // the month. A running one may have sent paid calls: the hold stays.
-            const release = row.cost_month && row.status === 'queued' && !row.claim_worker_id
-                ? {cost_reserved_micros: 0}
-                : {};
+            // Decided in the UPDATE itself, so a claim between the read and the
+            // write keeps the hold.
+            let release = {};
+            if (row.cost_month) {
+                const released = await knex(TABLE)
+                    .where({id: row.id, status: 'queued'})
+                    .whereNull('claim_worker_id')
+                    .update({cost_reserved_micros: 0});
+                release = released ? {cost_reserved_micros: 0} : {};
+            }
             await knex(TABLE)
                 .where({ id: row.id })
                 .update({
                     status: 'canceled',
                     canceled_at: now,
-                    ...release,
                     updated_at: now,
                     updated_by: currentUserId || row.user_id
                 });
@@ -956,6 +980,12 @@ const controller = {
             const payloadInput = getActionPayload(frame);
             // @ts-ignore
             const row = await loadRowForActionOrThrow(knex, frame);
+            // A finished avatar job is not put back in the queue (it would be
+            // made and paid again; a remake is a new job with base_job_id).
+            if (row.job_type === avatarPayload.AVATAR_JOB_TYPE && ['completed', 'failed', 'canceled'].includes(row.status)
+                && payloadInput.status && payloadInput.status !== row.status) {
+                throw new errors.ValidationError({message: tpl(messages.invalidTransition)});
+            }
             const now = nowMySql();
             await knex(TABLE)
                 .where({ id: row.id })
@@ -994,8 +1024,8 @@ const controller = {
             // @ts-ignore
             const row = await loadRowForActionOrThrow(knex, frame);
             const now = nowMySql();
-            const cost = actualPatch(payloadInput, row);
-            await withCostLock(payloadInput, row, db => db(TABLE)
+            const cost = actualPatch(payloadInput, row, frame);
+            await withCostLock(cost, row, db => db(TABLE)
                 .where({ id: row.id })
                 .update({
                     status: 'completed',
@@ -1038,8 +1068,8 @@ const controller = {
             // @ts-ignore
             const row = await loadRowForActionOrThrow(knex, frame);
             const now = nowMySql();
-            const cost = actualPatch(payloadInput, row);
-            await withCostLock(payloadInput, row, db => db(TABLE)
+            const cost = actualPatch(payloadInput, row, frame);
+            await withCostLock(cost, row, db => db(TABLE)
                 .where({ id: row.id })
                 .update({
                     status: 'failed',

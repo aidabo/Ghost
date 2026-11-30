@@ -308,11 +308,13 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(claimed.cost_estimate_usd, 0.082);
         });
 
-        it('records the real cost on complete and on fail (never lowered)', async function () {
+        it('records the real cost on complete and on fail', async function () {
             const a = (await jobs.add.query(addAvatar(USER, avatarInput()))).toJSON();
+            await jobs.claim.query(worker({worker_id: 'w', job_types: ['media_avatar']}));
             await jobs.complete.query(worker({cost_usd: 0.05}, {id: a.id}));
             assert.equal((await database('social_ai_media_jobs').where({id: a.id}).first()).cost_actual_micros, 50000);
             const b = (await jobs.add.query(addAvatar(USER, avatarInput()))).toJSON();
+            await jobs.claim.query(worker({worker_id: 'w', job_types: ['media_avatar']}));
             await jobs.fail.query(worker({cost_usd: 0.01, error_code: 'face_failed'}, {id: b.id}));
             const failed = await database('social_ai_media_jobs').where({id: b.id}).first();
             assert.equal(failed.status, 'failed');
@@ -329,6 +331,80 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             const a = (await jobs.add.query(addAvatar(USER, avatarInput()))).toJSON();
             await jobs.fail.query(worker({error_code: 'x'}, {id: a.id}));
             await rejects(jobs.retry.query(staff(USER, {}, {id: a.id})), {code: 'MEDIA_AVATAR_NO_RETRY'});
+        });
+    });
+
+    describe('the budget cannot be written from the request (deepseek review)', function () {
+        it('drops cost, status and claim fields from the body of both kinds', async function () {
+            const forged = {cost_month: '2026-11', cost_actual_micros: 4000000000, cost_reserved_micros: 9, status: 'completed',
+                claim_worker_id: 'x', completed_at: '2026-11-01 00:00:00', retry_count: 5};
+            const translation = (await jobs.add.query(staff(USER, {socialaimediajobs: [{file_url: 'https://example.test/a.mp4', target_lang: 'en', ...forged}]}))).toJSON();
+            assert.equal(translation.cost_month, null);
+            assert.equal(translation.cost_actual_micros, null);
+            assert.equal(translation.status, 'queued');
+            assert.equal(translation.claim_worker_id, null);
+            const avatar = (await jobs.add.query(addAvatar(USER, avatarInput(), forged))).toJSON();
+            assert.equal(avatar.cost_actual_micros, null);
+            assert.equal(avatar.cost_reserved_micros, 82000);
+            assert.equal(avatar.status, 'queued');
+            assert.equal(avatar.retry_count, 0);
+        });
+
+        it('takes cost_usd only from a worker integration on a claimed job', async function () {
+            const a = (await jobs.add.query(addAvatar(USER, avatarInput()))).toJSON();
+            await jobs.fail.query(staff(USER, {cost_usd: 4000, error_code: 'x'}, {id: a.id}));
+            assert.equal((await database('social_ai_media_jobs').where({id: a.id}).first()).cost_actual_micros, null);
+        });
+
+        it('never lowers a reported cost', async function () {
+            const a = (await jobs.add.query(addAvatar(USER, avatarInput()))).toJSON();
+            await jobs.claim.query(worker({worker_id: 'w', job_types: ['media_avatar']}));
+            await jobs.progress.query(worker({progress: 50}, {id: a.id}));
+            await jobs.fail.query(worker({cost_usd: 0.05, error_code: 'x'}, {id: a.id}));
+            await jobs.complete.query(worker({cost_usd: 0.01}, {id: a.id})).catch(() => {});
+            assert.equal((await database('social_ai_media_jobs').where({id: a.id}).first()).cost_actual_micros, 50000);
+        });
+
+        it('does not put a finished avatar job back in the queue through progress', async function () {
+            const a = (await jobs.add.query(addAvatar(USER, avatarInput()))).toJSON();
+            await jobs.claim.query(worker({worker_id: 'w', job_types: ['media_avatar']}));
+            await jobs.fail.query(worker({error_code: 'x'}, {id: a.id}));
+            await rejects(jobs.progress.query(staff(USER, {status: 'queued'}, {id: a.id})), {errorType: 'ValidationError'});
+            assert.equal((await database('social_ai_media_jobs').where({id: a.id}).first()).status, 'failed');
+        });
+
+        it('keeps the hold when a runner claimed the job between the read and the cancel', async function () {
+            const a = (await jobs.add.query(addAvatar(USER, avatarInput()))).toJSON();
+            const original = models.SocialAiMediaJob.findOne;
+            models.SocialAiMediaJob.findOne = async (args) => {
+                const loaded = await original(args);
+                // A runner claims right after the endpoint read the row.
+                await database('social_ai_media_jobs').where({id: a.id}).update({status: 'running', claim_worker_id: 'w'});
+                return loaded;
+            };
+            try {
+                await jobs.cancel.query(staff(USER, {}, {id: a.id}));
+            } finally {
+                models.SocialAiMediaJob.findOne = original;
+            }
+            assert.equal((await database('social_ai_media_jobs').where({id: a.id}).first()).cost_reserved_micros, 82000);
+        });
+
+        it('estimates with the same language it stores (no target_lang = ja)', async function () {
+            const frame = addAvatar(USER, avatarInput());
+            delete frame.data.socialaimediajobs[0].target_lang;
+            const created = (await jobs.add.query(frame)).toJSON();
+            assert.equal(created.target_lang, 'ja');
+            assert.equal(created.cost_estimate_micros, 82000);
+        });
+
+        it('an avatar job\'s hold counts against a video job of the same month', async function () {
+            process.env.VIDEO_JOB_MONTHLY_MAX_COST_USD = '0.1';
+            await jobs.add.query(addAvatar(USER, avatarInput()));
+            const budget = require('../../../../core/server/api/endpoints/utils/video-job-budget');
+            const month = budget.monthOf(new Date(), 'Asia/Tokyo');
+            await assert.rejects(database.transaction(trx => budget.assertMonthlyBudget(trx, {month, chargeMicros: 50000, newVideo: true})),
+                error => error.code === 'VIDEO_JOB_MONTHLY_BUDGET_EXCEEDED');
         });
     });
 
