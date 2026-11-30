@@ -774,7 +774,7 @@ const controller = {
             // pick for someone else either. Its URL and file name come from
             // the asset, never from the request's file_url.
             if (currentUserId && currentUserId !== owner) {
-                throw new errors.NoPermissionError({message: 'Only a video you uploaded to your own area can be used.'});
+                throw new errors.NoPermissionError({message: 'An avatar video can only be made for yourself (it uses your own video).'});
             }
             const video = await assertOwnVideo({knex}, owner, validated.videoAssetId, 'avatar.video_asset_id');
             const presenter = await resolvePresenter({knex, actor: owner, validated});

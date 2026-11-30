@@ -272,7 +272,9 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
         });
 
         it('takes the video from the creator\'s own gallery asset, not from the request\'s file_url', async function () {
-            const created = (await jobs.add.query(addAvatar(USER, avatarInput(), {file_url: 'https://evil.test/other.mp4', input_file_name: 'other.mp4'}))).toJSON();
+            const created = (await jobs.add.query(addAvatar(USER, avatarInput(), {
+                file_url: 'https://evil.test/other.mp4', input_asset_url: 'https://evil.test/direct.mp4', input_file_name: 'other.mp4'
+            }))).toJSON();
             assert.equal(created.input_asset_url, `https://cdn.example.test/${OWN_VIDEO}.mp4`);
             assert.equal(created.input_file_name, `${OWN_VIDEO}.mp4`);
             const settings = JSON.parse(created.settings_json);
@@ -297,8 +299,11 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             await rejects(jobs.add.query(addAvatar(USER, avatarInput({video_asset_id: OTHER_VIDEO}))), {errorType: 'NoPermissionError'});
             await rejects(jobs.add.query(addAvatar(USER, avatarInput({video_asset_id: GROUP_VIDEO}))), {errorType: 'NoPermissionError'});
             await rejects(jobs.add.query(addAvatar(ADMIN, avatarInput({video_asset_id: OWN_VIDEO}))), {errorType: 'NoPermissionError'});
-            // An admin making a job for another user cannot bring their own video into it.
+            // An admin cannot make a job for another user: neither with the
+            // admin's video nor with that user's own video.
             await rejects(jobs.add.query(addAvatar(ADMIN, avatarInput({video_asset_id: ADMIN_VIDEO}), {user_id: USER})), {errorType: 'NoPermissionError'});
+            await rejects(jobs.add.query(addAvatar(ADMIN, avatarInput({video_asset_id: OWN_VIDEO}), {user_id: USER})),
+                error => error.errorType === 'NoPermissionError' && /only be made for yourself/.test(error.message));
             const ownAdmin = (await jobs.add.query(addAvatar(ADMIN, avatarInput({video_asset_id: ADMIN_VIDEO})))).toJSON();
             assert.equal(ownAdmin.input_asset_url, `https://cdn.example.test/${ADMIN_VIDEO}.mp4`);
             assert.equal((await database('social_ai_media_jobs')).length, 1);
