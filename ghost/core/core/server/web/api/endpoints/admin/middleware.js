@@ -27,6 +27,8 @@ const notImplemented = function notImplemented(req, res, next) {
     const allowlisted = {
         site: ['GET'],
         posts: ['GET', 'PUT', 'DELETE', 'POST'],
+        // 自治会: 既読の集計（人数だけ）。統合キー（custom integration）でも GET できる
+        jichitai: ['GET'],
         pages: ['GET', 'PUT', 'DELETE', 'POST'],
         images: ['POST'],
         webhooks: ['POST', 'PUT', 'DELETE'],

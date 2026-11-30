@@ -1,6 +1,8 @@
 const should = require('should');
+const sinon = require('sinon');
 const mockKnex = require('mock-knex');
 const db = require('../../../../core/server/data/db');
+const models = require('../../../../core/server/models');
 const summaryEndpoint = require('../../../../core/server/api/endpoints/jichitai-circular-reads');
 
 // 回覧の既読の集計（役員の机）。返すのは人数だけ。
@@ -18,10 +20,19 @@ function fakeRes() {
     return res;
 }
 
+function fakePost(tags = ['#回覧']) {
+    return {
+        related() {
+            return {models: tags.map(name => ({get: () => name}))};
+        }
+    };
+}
+
 describe('Unit: jichitai-circular-reads', function () {
     const tracker = mockKnex.getTracker();
 
     before(function () {
+        models.init();
         mockKnex.mock(db.knex);
         tracker.install();
     });
@@ -40,11 +51,30 @@ describe('Unit: jichitai-circular-reads', function () {
             }
         });
 
+        const postStub = sinon.stub(models.Post, 'findOne').resolves(fakePost());
         const res = fakeRes();
         await summaryEndpoint.summary({params: {post_id: 'a'.repeat(24)}}, res);
+        postStub.restore();
         should.equal(res.statusCode, 200);
-        should.deepEqual(res.body, {read: 3, members: 10});
+        should.equal(res.body.read, 3);
+        should.equal(res.body.members, 10);
+        should.equal(res.body.rate, 30);
+        should.equal(typeof res.body.as_of, 'string');
         should.equal(Object.keys(res.body).includes('member_id'), false);
+    });
+
+    it('#回覧 でない Post は 404（0 人と誤表示しない）', async function () {
+        const postStub = sinon.stub(models.Post, 'findOne').resolves(fakePost(['#お知らせ']));
+        let queried = false;
+        tracker.on('query', (query) => {
+            queried = true;
+            query.response([]);
+        });
+        const res = fakeRes();
+        await summaryEndpoint.summary({params: {post_id: 'a'.repeat(24)}}, res);
+        postStub.restore();
+        should.equal(res.statusCode, 404);
+        should.equal(queried, false);
     });
 
     it('id の形が違うときは 404（DB を引かない）', async function () {

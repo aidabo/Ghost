@@ -91,6 +91,21 @@ describe('Unit: member-jichitai-reads', function () {
         should.equal(markStub.called, false);
     });
 
+    it('会員セッションが null のときも 403', async function () {
+        memberStub.resolves(null);
+        const res = await run({post_id: fakePost().id});
+        should.equal(res.statusCode, 403);
+        should.equal(markStub.called, false);
+    });
+
+    it('既読の保存が失敗したら 500（中身は出さない）', async function () {
+        markStub.rejects(new Error('insert into jichitai_circular_deliveries ... SQLITE_ERROR'));
+        const res = await run({post_id: fakePost().id});
+        should.equal(res.statusCode, 500);
+        should.equal(res.body.errors[0].message, 'Failed to record circular read.');
+        should.equal(JSON.stringify(res.body).includes('jichitai_circular_deliveries'), false);
+    });
+
     it('Post が無いときは 404', async function () {
         postStub.resolves(null);
         const res = await run({post_id: 'a'.repeat(24)});
