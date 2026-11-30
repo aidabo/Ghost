@@ -28,6 +28,8 @@ const notImplemented = function notImplemented(req, res, next) {
         site: ['GET'],
         posts: ['GET', 'PUT', 'DELETE', 'POST'],
         // 自治会: 既読の集計（人数だけ）。統合キー（custom integration）でも GET できる
+        // 注意: 許可は `jichitai` という範囲で効く。今後 /jichitai/... に GET を足すと、
+        // 統合キーからも自動で呼べる（人の情報を返す GET を足すときは、ここを見直す）
         jichitai: ['GET'],
         pages: ['GET', 'PUT', 'DELETE', 'POST'],
         images: ['POST'],

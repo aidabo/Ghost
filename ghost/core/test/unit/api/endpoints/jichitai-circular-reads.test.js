@@ -63,6 +63,22 @@ describe('Unit: jichitai-circular-reads', function () {
         should.equal(Object.keys(res.body).includes('member_id'), false);
     });
 
+    it('会員が 0 人なら rate は 0（0 除算しない）', async function () {
+        tracker.on('query', (query) => {
+            if (String(query.sql).includes('jichitai_circular_deliveries')) {
+                query.response([{count: 0}]);
+            } else {
+                query.response([{count: 0}]);
+            }
+        });
+        const postStub = sinon.stub(models.Post, 'findOne').resolves(fakePost());
+        const res = fakeRes();
+        await summaryEndpoint.summary({params: {post_id: 'a'.repeat(24)}}, res);
+        postStub.restore();
+        should.equal(res.statusCode, 200);
+        should.equal(res.body.rate, 0);
+    });
+
     it('#回覧 でない Post は 404（0 人と誤表示しない）', async function () {
         const postStub = sinon.stub(models.Post, 'findOne').resolves(fakePost(['#お知らせ']));
         let queried = false;

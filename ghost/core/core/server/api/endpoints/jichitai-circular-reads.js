@@ -5,6 +5,7 @@
 // front の docs/planning/jichitai-tenant-plan.md 5.5。
 
 const errors = require('@tryghost/errors');
+const logging = require('@tryghost/logging');
 const db = require('../../data/db');
 const models = require('../../models');
 
@@ -46,8 +47,7 @@ async function summary(req, res) {
     } catch (error) {
         const status = error?.statusCode || 500;
         if (status >= 500) {
-            // eslint-disable-next-line no-console
-            console.error('[jichitai] circular read summary failed:', error?.message || error);
+            logging.error(error);
             return res.status(500).json({errors: [{message: 'Failed to read circular summary.'}]});
         }
         res.status(status).json({errors: [{message: error?.message || 'Failed to read circular summary.'}]});

@@ -8,6 +8,7 @@
 // 応答: 成功 `{"read": true}` / 403 会員セッションが無い / 404 回覧が無い・#回覧 でない・公開でない。
 
 const errors = require('@tryghost/errors');
+const logging = require('@tryghost/logging');
 const models = require('../../models');
 const membersService = require('../../services/members');
 
@@ -55,9 +56,8 @@ async function markRead(req, res) {
     } catch (error) {
         const status = error?.statusCode || 500;
         if (status >= 500) {
-            // 500 は中身（SQL・表名）を出さない。本当のエラーはサーバーのログに残す
-            // eslint-disable-next-line no-console
-            console.error('[jichitai] member circular read failed:', error?.message || error);
+            // 500 は中身（SQL・表名）を出さない。本当のエラーは Ghost のログに残す
+            logging.error(error);
             return res.status(500).json({errors: [{message: 'Failed to record circular read.'}]});
         }
         res.status(status).json({errors: [{message: error?.message || 'Failed to record circular read.'}]});
