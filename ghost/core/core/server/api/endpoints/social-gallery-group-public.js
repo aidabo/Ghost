@@ -29,6 +29,8 @@ const findPublicGroup = async (groupId) => db.knex('social_groups')
     .first('id', 'group_name');
 
 // 読者面の「行事の写真」なので **画像だけ**。動画・音声・PDF はここから出さない。
+// 画像以外も扱うことになったら、`type` オプションを受けて**既定は image** のままにする
+// （ここを増やすと、写真のつもりのグループから他のファイルが匿名で外に出る）。
 // 同じグループ id でも、持ち主が user の行（個人の gallery）は返さない。
 const buildGalleryQuery = groupId => db.knex('social_media_assets as sma')
     .where('sma.owner_scope', 'group')

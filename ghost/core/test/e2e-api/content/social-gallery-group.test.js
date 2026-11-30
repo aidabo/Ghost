@@ -143,6 +143,23 @@ describe('Social Gallery group (public) Content API', function () {
         page2.body.meta.pagination.next.should.equal(null);
     });
 
+    it('created_at が同じ写真でも、ページをまたいで重ならない', async function () {
+        const groupId = await createGroup({name: `g-${ObjectId().toHexString()}`});
+        const sameTime = new Date('2026-11-10T00:00:00Z');
+        for (let i = 0; i < 3; i += 1) {
+            await createAsset({groupId, name: `same-${i}.jpg`, createdAt: sameTime});
+        }
+        const first = await request.get(localUtils.API.getApiQuery(`social/groups/${groupId}/gallery/?key=${validKey}&limit=2&page=1`))
+            .set('Origin', testUtils.API.getURL())
+            .expect(200);
+        const second = await request.get(localUtils.API.getApiQuery(`social/groups/${groupId}/gallery/?key=${validKey}&limit=2&page=2`))
+            .set('Origin', testUtils.API.getURL())
+            .expect(200);
+        const ids = [...first.body.socialgallerypublic, ...second.body.socialgallerypublic].map(row => row.id);
+        ids.should.have.length(3);
+        new Set(ids).size.should.equal(3); // 3 枚がちょうど 1 回ずつ
+    });
+
     it('limit は 60 で頭打ちにする', async function () {
         const groupId = await createGroup({name: `g-${ObjectId().toHexString()}`});
         const res = await request.get(localUtils.API.getApiQuery(`social/groups/${groupId}/gallery/?key=${validKey}&limit=999`))
