@@ -12,13 +12,15 @@ const db = require('../../data/db');
 // 返すのは許可した列だけ（URL・サムネイル・名前・created_at）。
 // 上げた人の id・メール・置き場所（storage_key）は返さない。
 // グループが `type='public'` かつ `status='active'` のときだけ返し、他は 404。
+// 注意: Content API は応答をキャッシュするので、グループを非公開に変えても
+// キャッシュの寿命（config の maxAge）の間は返り続けることがある。
 
 const ID_RE = /^[0-9a-f]{24}$/i;
 const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 60;
 
-const parseLimit = value => Math.min(MAX_LIMIT, Math.max(1, Number(value) || DEFAULT_LIMIT));
-const parsePage = value => Math.max(1, Number(value) || 1);
+const parseLimit = value => Math.min(MAX_LIMIT, Math.max(1, Math.floor(Number(value)) || DEFAULT_LIMIT));
+const parsePage = value => Math.max(1, Math.floor(Number(value)) || 1);
 
 const findPublicGroup = async (groupId) => db.knex('social_groups')
     .where('id', groupId)
@@ -26,9 +28,12 @@ const findPublicGroup = async (groupId) => db.knex('social_groups')
     .andWhere('status', 'active')
     .first('id', 'group_name');
 
+// 読者面の「行事の写真」なので **画像だけ**。動画・音声・PDF はここから出さない。
+// 同じグループ id でも、持ち主が user の行（個人の gallery）は返さない。
 const buildGalleryQuery = groupId => db.knex('social_media_assets as sma')
     .where('sma.owner_scope', 'group')
-    .andWhere('sma.group_id', groupId);
+    .andWhere('sma.group_id', groupId)
+    .andWhere('sma.asset_type', 'image');
 
 const serializeAsset = row => ({
     id: row.id,
@@ -49,7 +54,7 @@ module.exports = {
         permissions: true,
         async query(frame) {
             const groupId = String(frame.data.id || '').trim();
-            // 形の違う id は「無い」と同じ扱い（429 の総当たりを避けるため中身は区別しない）
+            // 形の違う id は「無い」と同じ 404（実在するかの探り取りをさせない）
             if (!ID_RE.test(groupId)) {
                 throw new errors.NotFoundError({message: 'Group not found.'});
             }
@@ -72,6 +77,7 @@ module.exports = {
                     'sma.created_at'
                 )
                 .orderBy('sma.created_at', 'desc')
+                .orderBy('sma.id', 'desc')
                 .limit(limit)
                 .offset((page - 1) * limit);
 

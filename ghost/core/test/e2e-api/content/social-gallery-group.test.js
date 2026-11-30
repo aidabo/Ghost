@@ -42,7 +42,7 @@ describe('Social Gallery group (public) Content API', function () {
         return id;
     };
 
-    const createAsset = async ({groupId, name = 'photo.jpg', createdAt = new Date()}) => {
+    const createAsset = async ({groupId, name = 'photo.jpg', createdAt = new Date(), assetType = 'image', ownerScope = 'group'}) => {
         const id = ObjectId().toHexString();
         await testUtils.knex('social_media_assets').insert({
             id,
@@ -52,8 +52,8 @@ describe('Social Gallery group (public) Content API', function () {
             thumbnail_url: `https://cdn.example.com/${id}-thumb.jpg`,
             original_filename: name,
             display_name: null,
-            asset_type: 'image',
-            owner_scope: 'group',
+            asset_type: assetType,
+            owner_scope: ownerScope,
             user_id: ownerId,
             group_id: groupId,
             created_at: createdAt,
@@ -82,6 +82,8 @@ describe('Social Gallery group (public) Content API', function () {
         // 許可した列だけ（storage_key や上げた人は返さない）
         data[0].should.have.properties('id', 'url', 'thumbnail_url', 'name', 'created_at');
         data[0].should.not.have.property('storage_key');
+        data[0].should.not.have.property('thumbnail_storage_key');
+        data[0].should.not.have.property('job_id');
         data[0].should.not.have.property('user_id');
         res.body.meta.pagination.limit.should.equal(12);
     });
@@ -90,8 +92,10 @@ describe('Social Gallery group (public) Content API', function () {
         const privateGroupId = await createGroup({name: `g-${ObjectId().toHexString()}`, type: 'private'});
         const archivedGroupId = await createGroup({name: `g-${ObjectId().toHexString()}`, status: 'archived'});
         const familyGroupId = await createGroup({name: `g-${ObjectId().toHexString()}`, type: 'family'});
+        const secretGroupId = await createGroup({name: `g-${ObjectId().toHexString()}`, type: 'secret'});
+        const companyGroupId = await createGroup({name: `g-${ObjectId().toHexString()}`, type: 'company'});
 
-        for (const groupId of [privateGroupId, archivedGroupId, familyGroupId]) {
+        for (const groupId of [privateGroupId, archivedGroupId, familyGroupId, secretGroupId, companyGroupId]) {
             await request.get(localUtils.API.getApiQuery(`social/groups/${groupId}/gallery/?key=${validKey}`))
                 .set('Origin', testUtils.API.getURL())
                 .expect(404);
@@ -104,6 +108,39 @@ describe('Social Gallery group (public) Content API', function () {
                 .set('Origin', testUtils.API.getURL())
                 .expect(404);
         }
+    });
+
+    it('画像だけを返し、user の行は混ぜない・ページ送りが合う', async function () {
+        const groupId = await createGroup({name: `g-${ObjectId().toHexString()}`});
+        const imageIds = [];
+        imageIds.push(await createAsset({groupId, createdAt: new Date('2026-11-02T00:00:00Z')}));
+        const videoId = await createAsset({groupId, assetType: 'video', name: 'clip.mp4'});
+        const fileId = await createAsset({groupId, assetType: 'file', name: 'flyer.pdf'});
+        const userAssetId = await createAsset({groupId, ownerScope: 'user', name: 'mine.jpg'}); // 個人の gallery
+        imageIds.push(await createAsset({groupId, createdAt: new Date('2026-11-03T00:00:00Z')}));
+        imageIds.push(await createAsset({groupId}));
+
+        const res = await request.get(localUtils.API.getApiQuery(`social/groups/${groupId}/gallery/?key=${validKey}&limit=2&page=1`))
+            .set('Origin', testUtils.API.getURL())
+            .expect(200);
+        res.body.socialgallerypublic.should.have.length(2);
+        res.body.meta.pagination.total.should.equal(3); // 画像だけ（video/file/user は除く）
+        res.body.meta.pagination.pages.should.equal(2);
+        res.body.meta.pagination.next.should.equal(2);
+        res.body.meta.pagination.prev.should.equal(null);
+        for (const row of res.body.socialgallerypublic) {
+            imageIds.should.containEql(row.id);
+            row.id.should.not.equal(videoId);
+            row.id.should.not.equal(fileId);
+            row.id.should.not.equal(userAssetId);
+        }
+
+        const page2 = await request.get(localUtils.API.getApiQuery(`social/groups/${groupId}/gallery/?key=${validKey}&limit=2&page=2`))
+            .set('Origin', testUtils.API.getURL())
+            .expect(200);
+        page2.body.socialgallerypublic.should.have.length(1);
+        page2.body.meta.pagination.prev.should.equal(1);
+        page2.body.meta.pagination.next.should.equal(null);
     });
 
     it('limit は 60 で頭打ちにする', async function () {
