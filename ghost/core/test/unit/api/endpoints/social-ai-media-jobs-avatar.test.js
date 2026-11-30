@@ -1,0 +1,353 @@
+const assert = require('assert/strict');
+const Module = require('module');
+const sinon = require('sinon');
+const knex = require('knex');
+const commands = require('../../../../core/server/data/schema/commands');
+const schema = require('../../../../core/server/data/schema/schema');
+const avatarPayload = require('../../../../core/server/api/endpoints/utils/media-avatar-payload');
+
+const jobsPath = require.resolve('../../../../core/server/api/endpoints/social-ai-media-jobs');
+
+const USER = 'aaaaaaaaaaaaaaaaaaaaaaa1';
+const OTHER = 'aaaaaaaaaaaaaaaaaaaaaaa2';
+const ADMIN = 'aaaaaaaaaaaaaaaaaaaaaaa3';
+const OWN_PHOTO = 'ddddddddddddddddddddddd1';
+const OTHER_PHOTO = 'ddddddddddddddddddddddd2';
+const PROFILE_IMAGE = 'ddddddddddddddddddddddd3';
+const PROFILE_OK = 'eeeeeeeeeeeeeeeeeeeeeee1';
+const PROFILE_PENDING = 'eeeeeeeeeeeeeeeeeeeeeee2';
+const PROFILE_RETIRED = 'eeeeeeeeeeeeeeeeeeeeeee3';
+const PROFILE_NO_IMAGE = 'eeeeeeeeeeeeeeeeeeeeeee4';
+
+const staff = (user, data = {}, options = {}) => ({data, options: {...options, context: {user}}});
+const worker = (data = {}, options = {}) => ({data, options: {...options, context: {integration: {id: 'integration-1'}}}});
+
+const avatarInput = (extra = {}) => ({
+    presenter: {profile_id: PROFILE_OK},
+    lines: [{text: 'こんにちは。今日は家族の写真を紹介します。'}],
+    voice: {provider: 'qwen', speed: 0.85},
+    aspect: '16:9',
+    source_duration_seconds: 20,
+    ...extra
+});
+const addAvatar = (user, avatar, extra = {}) => staff(user, {socialaimediajobs: [{
+    job_type: 'media_avatar',
+    file_url: 'https://example.test/clip.mp4',
+    input_file_name: 'clip.mp4',
+    target_lang: 'ja',
+    avatar,
+    ...extra
+}]});
+
+const rejects = (promise, expected) => assert.rejects(promise, error => Object.entries(expected)
+    .every(([key, value]) => error[key] === value) || assert.fail(`${error.errorType}/${error.code}: ${error.message}`));
+
+describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
+    let database;
+    let models;
+    let jobs;
+    const savedEnv = {};
+    const ENV = ['VIDEO_JOB_MAX_COST_USD', 'VIDEO_JOB_MONTHLY_MAX_COST_USD', 'VIDEO_JOB_VOICE_LINE_COST_USD',
+        'VIDEO_JOB_MAX_SECONDS', 'VIDEO_JOB_MONTHLY_MAX_JOBS', 'VIDEO_JOB_MAX_CLIP_LINES', 'MEDIA_AVATAR_FACE_SECOND_COST_USD'];
+
+    const load = (path) => {
+        const originalLoad = Module._load;
+        const stub = sinon.stub(Module, '_load').callsFake(function (request, parent, isMain) {
+            if (parent && parent.filename === path) {
+                if (request === '../../models') {
+                    return models;
+                }
+                if (request === './utils/staff-scope') {
+                    return {
+                        getStaffScope: async id => ({isSystemAdmin: id === ADMIN}),
+                        canManageJobAsNewsroomEditor: async () => false,
+                        andFilter: (a, b) => (a ? `${a}+${b}` : b),
+                        nqlId: id => id
+                    };
+                }
+                if (request === './utils/social-media-assets') {
+                    return {upsertAsset: async () => {}};
+                }
+                if (request === '../../adapters/storage') {
+                    return {getStorage: () => null};
+                }
+                if (request === '../../../shared/settings-cache') {
+                    return {get: key => (key === 'timezone' ? 'Asia/Tokyo' : undefined)};
+                }
+            }
+            return originalLoad.call(this, request, parent, isMain);
+        });
+        try {
+            delete require.cache[path];
+            return require(path);
+        } finally {
+            stub.restore();
+            delete require.cache[path];
+        }
+    };
+
+    const now = () => '2026-11-30 00:00:00';
+
+    before(async function () {
+        database = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
+        for (const table of ['users', 'social_media_assets', 'social_ai_media_jobs', 'social_ai_video_jobs', 'social_ai_video_cost_months',
+            'social_ai_avatar_profiles', 'social_ai_avatar_profile_versions']) {
+            await commands.createTable(table, database, schema[table]);
+        }
+        const user = id => ({
+            id, name: id, slug: id, password: 'x', email: `${id}@example.test`, status: 'active', visibility: 'public',
+            created_at: '2026-01-01 00:00:00', created_by: id
+        });
+        await database('users').insert([user(USER), user(OTHER), user(ADMIN)]);
+        // The model's add, as Bookshelf would do it: defaults, then insert
+        // (inside the caller's transaction).
+        const SocialAiMediaJob = {
+            prototype: {tableName: 'social_ai_media_jobs'},
+            add: async (data, options = {}) => {
+                const db = options.transacting || database;
+                const id = Math.random().toString(16).slice(2, 14).padEnd(24, '0');
+                const row = {
+                    id, job_type: 'media_translation', visibility: 'private', scope_type: 'user', status: 'queued', progress: 0,
+                    priority: 0, mode: 'subtitle_only', source_lang: 'auto', subtitle_render: 'none', output_playback_speed: 'normal',
+                    retry_count: 0, settings_json: '{}', artifacts_json: '[]',
+                    ...data,
+                    created_at: now(), created_by: data.user_id, updated_at: now(), updated_by: data.user_id
+                };
+                const columns = Object.keys(schema.social_ai_media_jobs).filter(key => !key.startsWith('@@'));
+                await db('social_ai_media_jobs').insert(Object.fromEntries(Object.entries(row).filter(([key]) => columns.includes(key))));
+                const saved = await db('social_ai_media_jobs').where({id}).first();
+                return {toJSON: () => saved, get: key => saved[key]};
+            },
+            findOne: async ({id}) => {
+                const saved = await database('social_ai_media_jobs').where({id}).first();
+                return saved ? {toJSON: () => saved, get: key => saved[key]} : null;
+            },
+            findPage: async options => ({data: await database('social_ai_media_jobs'), options})
+        };
+        models = {
+            Base: {knex: database},
+            SocialAiMediaJob,
+            SocialGroup: {findOne: async () => null, canAccessGroup: async () => false}
+        };
+        jobs = load(jobsPath);
+    });
+
+    beforeEach(async function () {
+        ENV.forEach((name) => {
+            savedEnv[name] = process.env[name];
+            delete process.env[name];
+        });
+        for (const table of ['social_ai_media_jobs', 'social_ai_video_jobs', 'social_ai_video_cost_months',
+            'social_ai_avatar_profile_versions', 'social_ai_avatar_profiles', 'social_media_assets']) {
+            await database(table).del();
+        }
+        const asset = (id, userId) => ({
+            id, user_id: userId, group_id: null, owner_scope: 'user', storage_key: `gallery/${id}.jpg`,
+            storage_key_hash: id, storage_url: `https://cdn.example.test/${id}.jpg`, asset_type: 'image', created_at: '2026-01-01 00:00:00'
+        });
+        await database('social_media_assets').insert([asset(OWN_PHOTO, USER), asset(OTHER_PHOTO, OTHER), asset(PROFILE_IMAGE, ADMIN)]);
+        const profile = (id, status, rights) => ({
+            id, slug: id, display_name: `案内役 ${id.slice(-1)}`, voice_provider: 'qwen', voice_name: 'Ono Anna', locale: 'ja-JP',
+            status, rights_status: rights, created_at: now(), updated_at: now()
+        });
+        await database('social_ai_avatar_profiles').insert([
+            profile(PROFILE_OK, 'active', 'approved'), profile(PROFILE_PENDING, 'active', 'pending'),
+            profile(PROFILE_RETIRED, 'retired', 'approved'), profile(PROFILE_NO_IMAGE, 'active', 'approved')
+        ]);
+        const version = (profileId, imageAssetId) => ({
+            id: `f${profileId.slice(1)}`, profile_id: profileId, version: 1, image_asset_id: imageAssetId, status: 'active',
+            created_at: now(), updated_at: now()
+        });
+        await database('social_ai_avatar_profile_versions').insert([
+            version(PROFILE_OK, PROFILE_IMAGE), version(PROFILE_PENDING, PROFILE_IMAGE),
+            version(PROFILE_RETIRED, PROFILE_IMAGE), version(PROFILE_NO_IMAGE, null)
+        ]);
+    });
+
+    afterEach(function () {
+        ENV.forEach((name) => {
+            if (savedEnv[name] === undefined) {
+                delete process.env[name];
+            } else {
+                process.env[name] = savedEnv[name];
+            }
+        });
+    });
+
+    after(async function () {
+        await database.destroy();
+    });
+
+    describe('input check (utils/media-avatar-payload)', function () {
+        it('needs exactly one presenter, and the people consent for an uploaded photo', function () {
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({presenter: {}}), {lang: 'ja'}), /exactly one/);
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({presenter: {profile_id: PROFILE_OK, photo_asset_id: OWN_PHOTO}}), {lang: 'ja'}), /exactly one/);
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({presenter: {photo_asset_id: OWN_PHOTO}}), {lang: 'ja'}),
+                error => error.code === 'MEDIA_AVATAR_PEOPLE_CONSENT_REQUIRED');
+            const ok = avatarPayload.validateMediaAvatarInput(avatarInput({presenter: {photo_asset_id: OWN_PHOTO, people_consent: true}}), {lang: 'ja'});
+            assert.equal(ok.photoAssetId, OWN_PHOTO);
+        });
+
+        it('refuses unknown fields, a bad shape and a video longer than VIDEO_JOB_MAX_SECONDS', function () {
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({image_url: 'https://x'}), {lang: 'ja'}), /not a known field/);
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({aspect: '1:1'}), {lang: 'ja'}), /aspect/);
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({voice: {speed: 3}}), {lang: 'ja'}), /speed/);
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({source_duration_seconds: undefined}), {lang: 'ja'}), /source_duration_seconds/);
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({source_duration_seconds: 90}), {lang: 'ja'}),
+                error => error.code === 'VIDEO_JOB_TOO_LONG');
+            // Trimmed to 50 s of a 90 s video: allowed.
+            assert.equal(avatarPayload.validateMediaAvatarInput(avatarInput({source_duration_seconds: 90, trim_start: 40}), {lang: 'ja'}).avatar.used_seconds, 50);
+        });
+
+        it('keeps the dialog defaults: speed 0.85, original sound 0 with a script and 1 without, no captions, portrait', function () {
+            const scripted = avatarPayload.validateMediaAvatarInput({presenter: {profile_id: PROFILE_OK}, lines: ['一言'], source_duration_seconds: 10}, {lang: 'ja'}).avatar;
+            assert.equal(scripted.voice.speed, 0.85);
+            assert.equal(scripted.original_audio_volume, 0);
+            assert.equal(scripted.captions, 'none');
+            assert.equal(scripted.aspect, '9:16');
+            assert.equal(scripted.fit, 'contain-blur');
+            const transcribed = avatarPayload.validateMediaAvatarInput({presenter: {profile_id: PROFILE_OK}, source_duration_seconds: 10}, {lang: 'ja'}).avatar;
+            assert.equal(transcribed.original_audio_volume, 1);
+        });
+
+        it('estimates voice lines and face seconds, and refuses over the per-job cap shared with video jobs', function () {
+            // 22 chars at 7 chars/s × 0.85 = 3.7 s → 4 face seconds; 1 voice line.
+            const one = avatarPayload.validateMediaAvatarInput(avatarInput(), {lang: 'ja'}).estimate;
+            assert.deepEqual([one.voice_lines, one.face_seconds, one.total_usd], [1, 4, 0.082]);
+            // No script: the trimmed video (20 s) may be spoken, 2 lines.
+            const whole = avatarPayload.validateMediaAvatarInput(avatarInput({lines: []}), {lang: 'ja'}).estimate;
+            assert.deepEqual([whole.voice_lines, whole.face_seconds, whole.total_usd], [2, 20, 0.404]);
+            process.env.VIDEO_JOB_MAX_COST_USD = '0.1';
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines: []}), {lang: 'ja'}),
+                error => error.code === 'VIDEO_JOB_BUDGET_EXCEEDED');
+        });
+
+        it('lets an old runner (no job_types) claim translations only', function () {
+            assert.deepEqual(avatarPayload.claimableJobTypes(undefined), ['media_translation']);
+            assert.deepEqual(avatarPayload.claimableJobTypes(['media_translation', 'media_avatar', 'x']), ['media_translation', 'media_avatar']);
+            assert.deepEqual(avatarPayload.claimableJobTypes('media_avatar'), ['media_avatar']);
+            assert.throws(() => avatarPayload.normalizeJobType('media_other'), error => error.code === 'MEDIA_JOB_INVALID_TYPE');
+        });
+    });
+
+    describe('add', function () {
+        it('resolves an approved profile\'s image and voice, records the estimate and holds it in the month', async function () {
+            const created = (await jobs.add.query(addAvatar(USER, avatarInput()))).toJSON();
+            assert.equal(created.job_type, 'media_avatar');
+            assert.equal(created.tts_voice, 'Ono Anna');
+            assert.equal(created.cost_month.length, 7);
+            assert.equal(created.cost_estimate_micros, 82000);
+            assert.equal(created.cost_reserved_micros, 82000);
+            const settings = JSON.parse(created.settings_json);
+            assert.equal(settings.avatar.presenter.image_url, `https://cdn.example.test/${PROFILE_IMAGE}.jpg`);
+            assert.equal(settings.avatar.presenter.display_name, '案内役 1');
+            assert.equal(settings.avatar.voice.voice, 'Ono Anna');
+            assert.equal(settings.avatar.estimate.total_usd, 0.082);
+        });
+
+        it('keeps a chosen voice over the profile\'s', async function () {
+            const created = (await jobs.add.query(addAvatar(USER, avatarInput({voice: {voice: 'Cherry'}})))).toJSON();
+            assert.equal(JSON.parse(created.settings_json).avatar.voice.voice, 'Cherry');
+        });
+
+        it('refuses a profile that is not active, not approved or has no image', async function () {
+            for (const id of [PROFILE_PENDING, PROFILE_RETIRED, PROFILE_NO_IMAGE, 'eeeeeeeeeeeeeeeeeeeeeee9']) {
+                await rejects(jobs.add.query(addAvatar(USER, avatarInput({presenter: {profile_id: id}}))), {code: 'MEDIA_AVATAR_PROFILE_NOT_USABLE'});
+            }
+            assert.equal((await database('social_ai_media_jobs')).length, 0);
+        });
+
+        it('uses the creator\'s own photo, never another user\'s private one', async function () {
+            const created = (await jobs.add.query(addAvatar(USER, avatarInput({presenter: {photo_asset_id: OWN_PHOTO, people_consent: true}})))).toJSON();
+            assert.equal(JSON.parse(created.settings_json).avatar.presenter.image_url, `https://cdn.example.test/${OWN_PHOTO}.jpg`);
+            await rejects(jobs.add.query(addAvatar(USER, avatarInput({presenter: {photo_asset_id: OTHER_PHOTO, people_consent: true}}))), {errorType: 'NoPermissionError'});
+        });
+
+        it('refuses over the monthly budget (video jobs and avatar jobs share it) and adds nothing', async function () {
+            process.env.VIDEO_JOB_MONTHLY_MAX_COST_USD = '0.1';
+            await jobs.add.query(addAvatar(USER, avatarInput()));
+            await rejects(jobs.add.query(addAvatar(USER, avatarInput())), {code: 'VIDEO_JOB_MONTHLY_BUDGET_EXCEEDED'});
+            assert.equal((await database('social_ai_media_jobs')).length, 1);
+        });
+
+        it('takes base_job_id only from a media_avatar job of the same creator', async function () {
+            const base = (await jobs.add.query(addAvatar(USER, avatarInput()))).toJSON();
+            const remake = (await jobs.add.query(addAvatar(USER, avatarInput({base_job_id: base.id})))).toJSON();
+            assert.equal(JSON.parse(remake.settings_json).avatar.base_job_id, base.id);
+            await rejects(jobs.add.query(addAvatar(OTHER, avatarInput({base_job_id: base.id}))), {code: 'MEDIA_AVATAR_BASE_JOB_NOT_USABLE'});
+        });
+
+        it('leaves a translation as it was and refuses `avatar` on it', async function () {
+            const translation = (await jobs.add.query(staff(USER, {socialaimediajobs: [{file_url: 'https://example.test/a.mp4', target_lang: 'en'}]}))).toJSON();
+            assert.equal(translation.job_type, 'media_translation');
+            assert.equal(translation.cost_month, null);
+            await rejects(jobs.add.query(staff(USER, {socialaimediajobs: [{file_url: 'https://example.test/a.mp4', target_lang: 'en', avatar: avatarInput()}]})),
+                {code: 'MEDIA_AVATAR_INVALID_INPUT'});
+        });
+    });
+
+    describe('claim, finish and cancel', function () {
+        it('gives an avatar job only to a runner that names media_avatar', async function () {
+            await jobs.add.query(addAvatar(USER, avatarInput()));
+            assert.deepEqual(await jobs.claim.query(worker({worker_id: 'old'})), []);
+            const claimed = await jobs.claim.query(worker({worker_id: 'new', job_types: ['media_translation', 'media_avatar']}));
+            assert.equal(claimed.job_type, 'media_avatar');
+            assert.equal(claimed.avatar.presenter.profile_id, PROFILE_OK);
+            assert.equal(claimed.cost_estimate_usd, 0.082);
+        });
+
+        it('records the real cost on complete and on fail (never lowered)', async function () {
+            const a = (await jobs.add.query(addAvatar(USER, avatarInput()))).toJSON();
+            await jobs.complete.query(worker({cost_usd: 0.05}, {id: a.id}));
+            assert.equal((await database('social_ai_media_jobs').where({id: a.id}).first()).cost_actual_micros, 50000);
+            const b = (await jobs.add.query(addAvatar(USER, avatarInput()))).toJSON();
+            await jobs.fail.query(worker({cost_usd: 0.01, error_code: 'face_failed'}, {id: b.id}));
+            const failed = await database('social_ai_media_jobs').where({id: b.id}).first();
+            assert.equal(failed.status, 'failed');
+            assert.equal(failed.cost_actual_micros, 10000);
+        });
+
+        it('gives the hold back when a queued job nobody took is canceled', async function () {
+            const a = (await jobs.add.query(addAvatar(USER, avatarInput()))).toJSON();
+            await jobs.cancel.query(staff(USER, {}, {id: a.id}));
+            assert.equal((await database('social_ai_media_jobs').where({id: a.id}).first()).cost_reserved_micros, 0);
+        });
+
+        it('refuses retry of an avatar job (a remake uses base_job_id)', async function () {
+            const a = (await jobs.add.query(addAvatar(USER, avatarInput()))).toJSON();
+            await jobs.fail.query(worker({error_code: 'x'}, {id: a.id}));
+            await rejects(jobs.retry.query(staff(USER, {}, {id: a.id})), {code: 'MEDIA_AVATAR_NO_RETRY'});
+        });
+    });
+
+    describe('browse', function () {
+        it('narrows the list to one job_type and refuses an unknown one', async function () {
+            const frame = staff(USER, {}, {job_type: 'media_avatar'});
+            const page = await jobs.browse.query(frame);
+            assert.equal(page.options.filter, 'job_type:media_avatar');
+            await rejects(jobs.browse.query(staff(USER, {}, {job_type: 'nope'})), {errorType: 'ValidationError'});
+        });
+    });
+
+    describe('migration', function () {
+        it('adds the same cost columns as schema.js, idempotently, and removes them', async function () {
+            const migration = require('../../../../core/server/data/migrations/versions/5.116/2026-11-30-00-00-00-add-media-job-cost-columns');
+            const old = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
+            try {
+                const before = {...schema.social_ai_media_jobs};
+                ['cost_month', 'cost_estimate_micros', 'cost_reserved_micros', 'cost_actual_micros'].forEach(key => delete before[key]);
+                await commands.createTable('users', old, schema.users);
+                await commands.createTable('social_groups', old, schema.social_groups);
+                await commands.createTable('social_ai_media_jobs', old, before);
+                await migration.up({connection: old});
+                await migration.up({connection: old});
+                const expected = Object.keys(schema.social_ai_media_jobs).filter(key => !key.startsWith('@@')).sort();
+                assert.deepEqual(Object.keys(await old('social_ai_media_jobs').columnInfo()).sort(), expected);
+                await migration.down({connection: old});
+                assert.equal(await old.schema.hasColumn('social_ai_media_jobs', 'cost_month'), false);
+            } finally {
+                await old.destroy();
+            }
+        });
+    });
+});

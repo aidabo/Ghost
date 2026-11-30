@@ -807,8 +807,9 @@ const controller = {
                         .del();
 
                     // A deleted video job keeps its cost and place in its month.
-                    if (family.jobsTable === 'social_ai_video_jobs') {
-                        await videoBudget.keepRemovedJobs(trx, childIds);
+                    // So does a media_avatar media job (translations have no cost).
+                    if (videoBudget.BUDGET_TABLES.includes(family.jobsTable)) {
+                        await videoBudget.keepRemovedJobs(trx, childIds, family.jobsTable);
                     }
                     await trx(family.jobsTable)
                         .whereIn('id', childIds)

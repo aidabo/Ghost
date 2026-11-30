@@ -118,3 +118,20 @@ Ghost 1 つが 1 テナントなので、「テナントの月の合計」はこ
 
 足したファイルは `ghost/core/core/server/api/endpoints/`（utils も）と `migrations/versions/5.116/` の下で、
 `.docker/prd.Dockerfile` はどちらもディレクトリごと COPY 済み。`schema.js` も COPY 済み。
+
+## 動画に案内役（media job の `media_avatar`）も同じ予算で数える（2026-11-30）
+
+front の `docs/planning/video-i2v-plan.md` §8.1・PR 6a-G。手元の動画に案内役の顔（Wan3 の口の動き）を重ねる media job。
+
+| こと | 決め |
+|---|---|
+| 1 本の上限 | video job と同じ `VIDEO_JOB_MAX_COST_USD`（既定 3）。受け付けで 422 `VIDEO_JOB_BUDGET_EXCEEDED` |
+| 月の上限・本数 | video job と**合わせて**数える（`social_ai_media_jobs` にも `cost_month` などの 4 列。翻訳の job は空＝どの月にも数えない） |
+| 見込み | 声の行 × `VIDEO_JOB_VOICE_LINE_COST_USD` ＋ 顔の秒 × `MEDIA_AVATAR_FACE_SECOND_COST_USD`（既定 0.02、6c で本物の値段を確かめる）。原稿があれば行ごとに字数から秒（2〜15 秒）、無ければ切った後の動画の秒を全部話す見込み（10 秒に 1 行） |
+| 長さ | 切った後の動画が `VIDEO_JOB_MAX_SECONDS`（既定 60）まで。原稿は `VIDEO_JOB_MAX_CLIP_LINES` 行・`VIDEO_JOB_MAX_LINE_CHARS` 字まで |
+| 実費 | runner が `complete`・`fail` の `cost_usd` で渡す（下げない・断らない） |
+| 取り消し | だれも取っていない queued は予約を 0 に戻す |
+| retry | しない（422 `MEDIA_AVATAR_NO_RETRY`）。作り直しは `avatar.base_job_id` で新しい job（作り置きを使い回す） |
+| 案内役 | news の案内役（`status: active`・`rights_status: approved`・有効な版に画像）か、作る人が使える写真（`people_consent: true` が必須）。画像の URL は Ghost が決める（頼みの中の URL は使わない） |
+| claim | runner が `job_types` に `media_avatar` を書いたときだけ渡す（書かない古い runner は翻訳だけ） |
+| 一覧 | `?job_type=media_avatar` で絞る |

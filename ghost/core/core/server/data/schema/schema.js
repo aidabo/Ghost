@@ -1548,6 +1548,13 @@ module.exports = {
         // Generic project container (plain indexed, NOT a FK — cascade handled
         // explicitly by the project destroy endpoint).
         project_id: {type: 'string', maxlength: 24, nullable: true, index: true},
+        // media_avatar jobs count in the monthly video budget like video jobs
+        // (api/endpoints/utils/video-job-budget.js). Translations leave them
+        // empty (no cost_month = counted in no month).
+        cost_month: {type: 'string', maxlength: 7, nullable: true, index: true},
+        cost_estimate_micros: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        cost_reserved_micros: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        cost_actual_micros: {type: 'integer', nullable: true, unsigned: true},
         created_at: {type: 'dateTime', nullable: false},
         created_by: {type: 'string', maxlength: 24, nullable: false, references: 'users.id', cascadeDelete: true},
         updated_at: {type: 'dateTime', nullable: false},

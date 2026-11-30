@@ -1,0 +1,293 @@
+const errors = require('@tryghost/errors');
+const {limits: videoLimits} = require('./video-job-payload');
+
+// The `avatar` input of a `media_avatar` media job (front repo
+// docs/planning/video-i2v-plan.md §8, §8.1, PR 6a-G): a presenter (a news
+// avatar profile, or an uploaded photo) talks in a circle over the creator's
+// own video. Ghost checks the shape, counts the cost (voice lines and the
+// talking-face seconds sent to Wan3) and refuses what is over the per-job cap
+// shared with video jobs (VIDEO_JOB_MAX_COST_USD). The media runner re-checks.
+//
+// Every limit is an env value so it can be tuned per tenant without a release.
+
+const JOB_TYPES = ['media_translation', 'media_avatar'];
+const AVATAR_JOB_TYPE = 'media_avatar';
+const ID = /^[a-f0-9]{24}$/;
+const VOICE = /^[A-Za-z0-9 _.-]{1,64}$/;
+const TONE_MAX = 500;
+const ASPECTS = ['16:9', '9:16'];
+const FITS = ['cover', 'contain-blur'];
+const CAPTIONS = ['none', 'narration'];
+const VOICE_PROVIDERS = ['qwen'];
+const FIELDS = new Set(['presenter', 'lines', 'voice', 'original_audio_volume', 'captions', 'trim_start', 'trim_end',
+    'aspect', 'fit', 'source_duration_seconds', 'base_job_id']);
+const PRESENTER_FIELDS = new Set(['profile_id', 'photo_asset_id', 'people_consent']);
+const VOICE_FIELDS = new Set(['provider', 'voice', 'tone', 'speed']);
+// Wan3 makes 2 to 15 seconds per call (news lipsync-model-catalog max_seconds).
+const FACE_MIN_SECONDS = 2;
+const FACE_MAX_SECONDS = 15;
+const DEFAULT_SPEED = 0.85;
+// Without a script the runner writes the lines from the video's own speech:
+// about one line per 10 s of video.
+const SECONDS_PER_TRANSCRIBED_LINE = 10;
+
+const CHARS_PER_SECOND = {ja: 7, zh: 4.5, ko: 6};
+const DEFAULT_CHARS_PER_SECOND = 14;
+
+const envNumber = (name, fallback) => {
+    const raw = process.env[name];
+    if (raw === undefined || String(raw).trim() === '') {
+        return fallback;
+    }
+    const value = Number(raw);
+    return Number.isFinite(value) && value >= 0 ? value : fallback;
+};
+
+const limits = () => {
+    const video = videoLimits();
+    return {
+        maxCostUsd: video.maxCostUsd,
+        voiceLineCostUsd: video.voiceLineCostUsd,
+        maxLines: video.maxClipLines,
+        maxLineChars: video.maxLineChars,
+        // The price is checked against a real call in PR 6c; 0.02 USD/s is the
+        // value video jobs used for the same Wan3 call before PR 4.
+        faceSecondCostUsd: envNumber('MEDIA_AVATAR_FACE_SECOND_COST_USD', 0.02),
+        maxVideoSeconds: envNumber('VIDEO_JOB_MAX_SECONDS', 60)
+    };
+};
+
+const fail = (message, code = 'MEDIA_AVATAR_INVALID_INPUT') => {
+    throw new errors.ValidationError({message, code});
+};
+
+const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const onlyFields = (value, allowed, field) => {
+    Object.keys(value).forEach((key) => {
+        if (!allowed.has(key)) {
+            fail(`${field}.${key} is not a known field.`);
+        }
+    });
+};
+
+const optionalNumber = (value, field, min, max) => {
+    if (value === undefined || value === null) {
+        return null;
+    }
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+        fail(`${field} must be a number between ${min} and ${max}.`);
+    }
+    return value;
+};
+
+const choice = (value, field, choices, fallback) => {
+    if (value === undefined || value === null) {
+        return fallback;
+    }
+    if (!choices.includes(value)) {
+        fail(`${field} must be one of ${choices.join(', ')}.`);
+    }
+    return value;
+};
+
+const charsPerSecond = (lang) => {
+    const base = String(lang || '').toLowerCase().split(/[-_]/)[0];
+    return CHARS_PER_SECOND[base] || DEFAULT_CHARS_PER_SECOND;
+};
+
+const money = value => Math.round(value * 10000) / 10000;
+
+/**
+ * The job type of a create request. Anything but the two known types is
+ * refused; no type is a translation (the old default).
+ */
+const normalizeJobType = (value) => {
+    if (value === undefined || value === null || value === '') {
+        return 'media_translation';
+    }
+    if (!JOB_TYPES.includes(value)) {
+        fail(`job_type must be one of ${JOB_TYPES.join(', ')}.`, 'MEDIA_JOB_INVALID_TYPE');
+    }
+    return value;
+};
+
+/**
+ * The job types a runner can process (claim `job_types`). A runner that sends
+ * none is an old one: it gets translations only, never an avatar job it would
+ * treat as a translation.
+ */
+const claimableJobTypes = (value) => {
+    if (value === undefined || value === null || value === '') {
+        return ['media_translation'];
+    }
+    const list = (Array.isArray(value) ? value : String(value).split(','))
+        .map(item => String(item).trim())
+        .filter(item => JOB_TYPES.includes(item));
+    return list.length ? [...new Set(list)] : ['media_translation'];
+};
+
+/**
+ * Seconds and cost of an avatar job (an upper bound: nothing is cached yet).
+ * With lines: each line is one Wan3 call of its speech length (2..15 s).
+ * Without lines: the runner transcribes the video, so the whole (trimmed)
+ * video may be spoken.
+ */
+const estimate = (avatar, lang) => {
+    const cfg = limits();
+    const rate = charsPerSecond(lang) * (avatar.voice.speed || DEFAULT_SPEED);
+    let lines;
+    let faceSeconds;
+    if (avatar.lines.length) {
+        lines = avatar.lines.length;
+        faceSeconds = avatar.lines.reduce((sum, line) => {
+            const seconds = Math.ceil([...line.text.trim()].length / rate);
+            return sum + Math.min(FACE_MAX_SECONDS, Math.max(FACE_MIN_SECONDS, seconds));
+        }, 0);
+    } else {
+        const spoken = avatar.used_seconds;
+        lines = Math.max(1, Math.ceil(spoken / SECONDS_PER_TRANSCRIBED_LINE));
+        faceSeconds = Math.max(FACE_MIN_SECONDS, Math.ceil(spoken));
+    }
+    const voiceUsd = money(lines * cfg.voiceLineCostUsd);
+    const faceUsd = money(faceSeconds * cfg.faceSecondCostUsd);
+    return {
+        voice_lines: lines,
+        face_seconds: faceSeconds,
+        voice_usd: voiceUsd,
+        face_usd: faceUsd,
+        total_usd: money(voiceUsd + faceUsd),
+        max_cost_usd: cfg.maxCostUsd
+    };
+};
+
+/**
+ * Checks and normalizes `avatar`. The presenter's image is NOT taken from the
+ * request: the endpoint resolves it from the profile or the gallery asset.
+ *
+ * @param {object} input the request's `avatar`
+ * @param {{lang?: string}} options lang = the job's target_lang (the voice language)
+ * @returns {{avatar: object, profileId: string|null, photoAssetId: string|null, baseJobId: string|null, estimate: object}}
+ */
+const validateMediaAvatarInput = (input, {lang} = {}) => {
+    const cfg = limits();
+    if (!isObject(input)) {
+        fail('A media_avatar job needs an `avatar` object.');
+    }
+    onlyFields(input, FIELDS, 'avatar');
+
+    const presenter = input.presenter;
+    if (!isObject(presenter)) {
+        fail('avatar.presenter is required.');
+    }
+    onlyFields(presenter, PRESENTER_FIELDS, 'avatar.presenter');
+    const profileId = presenter.profile_id || null;
+    const photoAssetId = presenter.photo_asset_id || null;
+    if (Boolean(profileId) === Boolean(photoAssetId)) {
+        fail('avatar.presenter needs exactly one of profile_id or photo_asset_id.');
+    }
+    if (profileId && (typeof profileId !== 'string' || !ID.test(profileId))) {
+        fail('avatar.presenter.profile_id must be an avatar profile id.');
+    }
+    if (photoAssetId && (typeof photoAssetId !== 'string' || !ID.test(photoAssetId))) {
+        fail('avatar.presenter.photo_asset_id must be a gallery asset id.');
+    }
+    if (presenter.people_consent !== undefined && typeof presenter.people_consent !== 'boolean') {
+        fail('avatar.presenter.people_consent must be true or false.');
+    }
+    // An uploaded photo is sent to an AI abroad: the creator must confirm the
+    // person in it agreed (plan §5, §8.1). A registered profile was approved
+    // (rights_status) when it was registered.
+    if (photoAssetId && presenter.people_consent !== true) {
+        fail('A presenter photo needs the creator to confirm that the person in it agreed (avatar.presenter.people_consent).', 'MEDIA_AVATAR_PEOPLE_CONSENT_REQUIRED');
+    }
+
+    const rawLines = input.lines === undefined || input.lines === null ? [] : input.lines;
+    if (!Array.isArray(rawLines)) {
+        fail('avatar.lines must be a list.');
+    }
+    if (rawLines.length > cfg.maxLines) {
+        fail(`avatar.lines may have at most ${cfg.maxLines} lines.`, 'MEDIA_AVATAR_TOO_LARGE');
+    }
+    const lines = rawLines.map((line, index) => {
+        const text = isObject(line) ? line.text : line;
+        if (typeof text !== 'string' || !text.trim() || text.length > cfg.maxLineChars) {
+            fail(`avatar.lines[${index}] must be a text of 1 to ${cfg.maxLineChars} characters.`);
+        }
+        return {text: text.trim()};
+    });
+
+    const voice = isObject(input.voice) ? input.voice : {};
+    if (input.voice !== undefined && !isObject(input.voice)) {
+        fail('avatar.voice must be an object.');
+    }
+    onlyFields(voice, VOICE_FIELDS, 'avatar.voice');
+    const provider = choice(voice.provider, 'avatar.voice.provider', VOICE_PROVIDERS, 'qwen');
+    if (voice.voice !== undefined && voice.voice !== null && (typeof voice.voice !== 'string' || !VOICE.test(voice.voice))) {
+        fail('avatar.voice.voice must be a voice name.');
+    }
+    if (voice.tone !== undefined && voice.tone !== null && (typeof voice.tone !== 'string' || voice.tone.length > TONE_MAX)) {
+        fail(`avatar.voice.tone must be a text of at most ${TONE_MAX} characters.`);
+    }
+    const speed = optionalNumber(voice.speed, 'avatar.voice.speed', 0.5, 2) ?? DEFAULT_SPEED;
+
+    const sourceSeconds = optionalNumber(input.source_duration_seconds, 'avatar.source_duration_seconds', 0.1, 24 * 3600);
+    if (sourceSeconds === null) {
+        fail('avatar.source_duration_seconds (the length of the video) is required.');
+    }
+    const trimStart = optionalNumber(input.trim_start, 'avatar.trim_start', 0, sourceSeconds) ?? 0;
+    const trimEnd = optionalNumber(input.trim_end, 'avatar.trim_end', 0, sourceSeconds) ?? sourceSeconds;
+    if (trimEnd - trimStart < 1) {
+        fail('avatar.trim_end must be at least 1 second after avatar.trim_start.');
+    }
+    const usedSeconds = trimEnd - trimStart;
+    if (usedSeconds > cfg.maxVideoSeconds) {
+        fail(`The video may be at most ${cfg.maxVideoSeconds} seconds (after trimming).`, 'VIDEO_JOB_TOO_LONG');
+    }
+
+    const baseJobId = input.base_job_id || null;
+    if (baseJobId && (typeof baseJobId !== 'string' || !ID.test(baseJobId))) {
+        fail('avatar.base_job_id must be a media job id.');
+    }
+
+    const avatar = {
+        presenter: {
+            profile_id: profileId,
+            photo_asset_id: photoAssetId,
+            people_consent: presenter.people_consent === true
+        },
+        lines,
+        voice: {
+            provider,
+            voice: voice.voice || null,
+            tone: voice.tone || null,
+            speed
+        },
+        // With a script the original sound is off by default (§8.1).
+        original_audio_volume: optionalNumber(input.original_audio_volume, 'avatar.original_audio_volume', 0, 1) ?? (lines.length ? 0 : 1),
+        captions: choice(input.captions, 'avatar.captions', CAPTIONS, 'none'),
+        trim_start: trimStart,
+        trim_end: trimEnd,
+        aspect: choice(input.aspect, 'avatar.aspect', ASPECTS, '9:16'),
+        fit: choice(input.fit, 'avatar.fit', FITS, 'contain-blur'),
+        source_duration_seconds: sourceSeconds,
+        used_seconds: usedSeconds,
+        base_job_id: baseJobId
+    };
+
+    const cost = estimate(avatar, lang);
+    if (cost.total_usd > cfg.maxCostUsd) {
+        fail(`The estimated cost ${cost.total_usd} USD is over the per-job limit of ${cfg.maxCostUsd} USD.`, 'VIDEO_JOB_BUDGET_EXCEEDED');
+    }
+    return {avatar, profileId, photoAssetId, baseJobId, estimate: cost};
+};
+
+module.exports = {
+    JOB_TYPES,
+    AVATAR_JOB_TYPE,
+    normalizeJobType,
+    claimableJobTypes,
+    validateMediaAvatarInput,
+    estimate,
+    limits
+};

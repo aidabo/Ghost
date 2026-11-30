@@ -103,7 +103,7 @@ describe('Video jobs and avatar consents', function () {
         database = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
         // The real schema.js definitions, so a column the endpoints write but the
         // schema lacks fails here (and the fresh-DB path is exercised).
-        for (const table of ['users', 'social_media_assets', 'social_ai_video_jobs', 'social_ai_video_job_media', 'social_ai_avatar_consents', 'social_ai_video_cost_months']) {
+        for (const table of ['users', 'social_media_assets', 'social_ai_video_jobs', 'social_ai_video_job_media', 'social_ai_avatar_consents', 'social_ai_video_cost_months', 'social_ai_media_jobs']) {
             await commands.createTable(table, database, schema[table]);
         }
         const user = id => ({

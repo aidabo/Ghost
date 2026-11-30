@@ -118,17 +118,26 @@ const countsAsVideo = row => ['queued', 'running', 'completed'].includes(row.sta
 // The month's use without `exceptJobId` (the job being checked). `locking`
 // reads the latest committed rows (FOR SHARE) instead of the transaction's
 // snapshot, so a check never sums an older view than the lock it holds.
+//
+// The month holds video jobs AND media_avatar media jobs (front repo
+// video-i2v-plan.md §8.1: the avatar on a phone video shares the video budget).
+// Media translations have no cost_month and count in no month.
+const BUDGET_TABLES = ['social_ai_video_jobs', 'social_ai_media_jobs'];
+
 const monthUsage = async (trx, month, exceptJobId = null, {locking = false} = {}) => {
-    const query = trx('social_ai_video_jobs')
-        .where({cost_month: month})
-        .select('status', 'cost_reserved_micros', 'cost_actual_micros');
-    if (exceptJobId) {
-        query.whereNot('id', exceptJobId);
+    const rows = [];
+    for (const table of BUDGET_TABLES) {
+        const query = trx(table)
+            .where({cost_month: month})
+            .select('status', 'cost_reserved_micros', 'cost_actual_micros');
+        if (exceptJobId) {
+            query.whereNot('id', exceptJobId);
+        }
+        if (locking) {
+            query.forShare();
+        }
+        rows.push(...await query);
     }
-    if (locking) {
-        query.forShare();
-    }
-    const rows = await query;
     const removed = await trx(LOCKS).where({month}).first('removed_cost_micros', 'removed_jobs');
     return {
         micros: rows.reduce((sum, row) => sum + chargeOf(row), 0) + Number(removed?.removed_cost_micros || 0),
@@ -143,12 +152,16 @@ const monthUsage = async (trx, month, exceptJobId = null, {locking = false} = {}
  *
  * @param {import('knex').Knex.Transaction} trx
  * @param {string[]} jobIds
+ * @param {string} [table] social_ai_video_jobs (default) or social_ai_media_jobs
  */
-const keepRemovedJobs = async (trx, jobIds) => {
+const keepRemovedJobs = async (trx, jobIds, table = 'social_ai_video_jobs') => {
     if (!jobIds.length) {
         return;
     }
-    const rows = await trx('social_ai_video_jobs')
+    if (!BUDGET_TABLES.includes(table)) {
+        throw new errors.IncorrectUsageError({message: `keepRemovedJobs: ${table} is not a budget table.`});
+    }
+    const rows = await trx(table)
         .whereIn('id', jobIds)
         .whereNotNull('cost_month')
         .select('cost_month', 'status', 'cost_reserved_micros', 'cost_actual_micros');
@@ -211,6 +224,7 @@ const assertMonthlyBudget = async (trx, {month, chargeMicros, exceptJobId = null
 
 module.exports = {
     MICROS,
+    BUDGET_TABLES,
     MONTHLY_BUDGET_EXCEEDED,
     MONTHLY_COUNT_EXCEEDED,
     serviceLimits,
