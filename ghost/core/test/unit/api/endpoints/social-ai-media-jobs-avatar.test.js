@@ -304,6 +304,16 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal((await database('social_ai_media_jobs')).length, 1);
         });
 
+        it('an integration names the user, and only that user\'s own video is used', async function () {
+            const asWorker = (userId, videoId) => worker({socialaimediajobs: [{
+                job_type: 'media_avatar', target_lang: 'ja', user_id: userId, avatar: avatarInput({video_asset_id: videoId})
+            }]});
+            const created = (await jobs.add.query(asWorker(USER, OWN_VIDEO))).toJSON();
+            assert.equal(created.user_id, USER);
+            assert.equal(created.input_asset_url, `https://cdn.example.test/${OWN_VIDEO}.mp4`);
+            await rejects(jobs.add.query(asWorker(OTHER, OWN_VIDEO)), {errorType: 'NoPermissionError'});
+        });
+
         it('refuses a missing asset and an asset that is not a video', async function () {
             await rejects(jobs.add.query(addAvatar(USER, avatarInput({video_asset_id: MISSING_VIDEO}))), {errorType: 'NotFoundError'});
             await rejects(jobs.add.query(addAvatar(USER, avatarInput({video_asset_id: OWN_PHOTO}))), {errorType: 'ValidationError'});
@@ -360,6 +370,8 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(claimed.job_type, 'media_avatar');
             assert.equal(claimed.avatar.presenter.profile_id, PROFILE_OK);
             assert.equal(claimed.cost_estimate_usd, 0.082);
+            // The runner gets the checked gallery URL, never the request's file_url.
+            assert.equal(claimed.input_asset_url, `https://cdn.example.test/${OWN_VIDEO}.mp4`);
         });
 
         it('records the real cost on complete and on fail', async function () {
