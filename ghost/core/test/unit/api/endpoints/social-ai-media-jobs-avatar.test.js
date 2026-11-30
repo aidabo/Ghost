@@ -18,11 +18,18 @@ const PROFILE_OK = 'eeeeeeeeeeeeeeeeeeeeeee1';
 const PROFILE_PENDING = 'eeeeeeeeeeeeeeeeeeeeeee2';
 const PROFILE_RETIRED = 'eeeeeeeeeeeeeeeeeeeeeee3';
 const PROFILE_NO_IMAGE = 'eeeeeeeeeeeeeeeeeeeeeee4';
+const OWN_VIDEO = 'ccccccccccccccccccccccc1';
+const OTHER_VIDEO = 'ccccccccccccccccccccccc2';
+const GROUP_VIDEO = 'ccccccccccccccccccccccc3';
+const ADMIN_VIDEO = 'ccccccccccccccccccccccc4';
+const MISSING_VIDEO = 'ccccccccccccccccccccccc9';
+const GROUP = 'bbbbbbbbbbbbbbbbbbbbbbb1';
 
 const staff = (user, data = {}, options = {}) => ({data, options: {...options, context: {user}}});
 const worker = (data = {}, options = {}) => ({data, options: {...options, context: {integration: {id: 'integration-1'}}}});
 
 const avatarInput = (extra = {}) => ({
+    video_asset_id: OWN_VIDEO,
     presenter: {profile_id: PROFILE_OK},
     lines: [{text: 'こんにちは。今日は家族の写真を紹介します。'}],
     voice: {provider: 'qwen', speed: 0.85},
@@ -146,6 +153,14 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             storage_key_hash: id, storage_url: `https://cdn.example.test/${id}.jpg`, asset_type: 'image', created_at: '2026-01-01 00:00:00'
         });
         await database('social_media_assets').insert([asset(OWN_PHOTO, USER), asset(OTHER_PHOTO, OTHER), asset(PROFILE_IMAGE, ADMIN)]);
+        const video = (id, userId, extra = {}) => ({
+            ...asset(id, userId), storage_key: `gallery/${id}.mp4`, storage_url: `https://cdn.example.test/${id}.mp4`,
+            asset_type: 'video', original_filename: `${id}.mp4`, ...extra
+        });
+        await database('social_media_assets').insert([
+            video(OWN_VIDEO, USER), video(OTHER_VIDEO, OTHER), video(ADMIN_VIDEO, ADMIN),
+            video(GROUP_VIDEO, USER, {group_id: GROUP, owner_scope: 'group'})
+        ]);
         const profile = (id, status, rights) => ({
             id, slug: id, display_name: `案内役 ${id.slice(-1)}`, voice_provider: 'qwen', voice_name: 'Ono Anna', locale: 'ja-JP',
             status, rights_status: rights, created_at: now(), updated_at: now()
@@ -200,13 +215,13 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
         });
 
         it('keeps the dialog defaults: speed 0.85, original sound 0 with a script and 1 without, no captions, portrait', function () {
-            const scripted = avatarPayload.validateMediaAvatarInput({presenter: {profile_id: PROFILE_OK}, lines: ['一言'], source_duration_seconds: 10}, {lang: 'ja'}).avatar;
+            const scripted = avatarPayload.validateMediaAvatarInput({video_asset_id: OWN_VIDEO, presenter: {profile_id: PROFILE_OK}, lines: ['一言'], source_duration_seconds: 10}, {lang: 'ja'}).avatar;
             assert.equal(scripted.voice.speed, 0.85);
             assert.equal(scripted.original_audio_volume, 0);
             assert.equal(scripted.captions, 'none');
             assert.equal(scripted.aspect, '9:16');
             assert.equal(scripted.fit, 'contain-blur');
-            const transcribed = avatarPayload.validateMediaAvatarInput({presenter: {profile_id: PROFILE_OK}, source_duration_seconds: 10}, {lang: 'ja'}).avatar;
+            const transcribed = avatarPayload.validateMediaAvatarInput({video_asset_id: OWN_VIDEO, presenter: {profile_id: PROFILE_OK}, source_duration_seconds: 10}, {lang: 'ja'}).avatar;
             assert.equal(transcribed.original_audio_volume, 1);
         });
 
@@ -256,6 +271,45 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(settings.avatar.estimate.total_usd, 0.082);
         });
 
+        it('takes the video from the creator\'s own gallery asset, not from the request\'s file_url', async function () {
+            const created = (await jobs.add.query(addAvatar(USER, avatarInput(), {file_url: 'https://evil.test/other.mp4', input_file_name: 'other.mp4'}))).toJSON();
+            assert.equal(created.input_asset_url, `https://cdn.example.test/${OWN_VIDEO}.mp4`);
+            assert.equal(created.input_file_name, `${OWN_VIDEO}.mp4`);
+            const settings = JSON.parse(created.settings_json);
+            assert.equal(settings.avatar.video_asset_id, OWN_VIDEO);
+            assert.equal(settings.file_url, undefined);
+            assert.equal(settings.input_asset_url, undefined);
+        });
+
+        it('needs avatar.video_asset_id (a file_url alone is refused)', async function () {
+            const noVideo = avatarInput();
+            delete noVideo.video_asset_id;
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(noVideo, {lang: 'ja'}), /video_asset_id/);
+            await rejects(jobs.add.query(addAvatar(USER, noVideo)), {code: 'MEDIA_AVATAR_INVALID_INPUT'});
+            await rejects(jobs.add.query(addAvatar(USER, avatarInput({video_asset_id: 'not-an-id'}))), {code: 'MEDIA_AVATAR_INVALID_INPUT'});
+            assert.equal((await database('social_ai_media_jobs')).length, 0);
+        });
+
+        it('uses only a video the creator uploaded to their own area (same rule as clip-presenter)', async function () {
+            // Another user's video, the creator's video in a group, and — like
+            // clip-presenter — not an admin either (a video of people is not
+            // pulled in by an admin).
+            await rejects(jobs.add.query(addAvatar(USER, avatarInput({video_asset_id: OTHER_VIDEO}))), {errorType: 'NoPermissionError'});
+            await rejects(jobs.add.query(addAvatar(USER, avatarInput({video_asset_id: GROUP_VIDEO}))), {errorType: 'NoPermissionError'});
+            await rejects(jobs.add.query(addAvatar(ADMIN, avatarInput({video_asset_id: OWN_VIDEO}))), {errorType: 'NoPermissionError'});
+            // An admin making a job for another user cannot bring their own video into it.
+            await rejects(jobs.add.query(addAvatar(ADMIN, avatarInput({video_asset_id: ADMIN_VIDEO}), {user_id: USER})), {errorType: 'NoPermissionError'});
+            const ownAdmin = (await jobs.add.query(addAvatar(ADMIN, avatarInput({video_asset_id: ADMIN_VIDEO})))).toJSON();
+            assert.equal(ownAdmin.input_asset_url, `https://cdn.example.test/${ADMIN_VIDEO}.mp4`);
+            assert.equal((await database('social_ai_media_jobs')).length, 1);
+        });
+
+        it('refuses a missing asset and an asset that is not a video', async function () {
+            await rejects(jobs.add.query(addAvatar(USER, avatarInput({video_asset_id: MISSING_VIDEO}))), {errorType: 'NotFoundError'});
+            await rejects(jobs.add.query(addAvatar(USER, avatarInput({video_asset_id: OWN_PHOTO}))), {errorType: 'ValidationError'});
+            assert.equal((await database('social_ai_media_jobs')).length, 0);
+        });
+
         it('keeps a chosen voice over the profile\'s', async function () {
             const created = (await jobs.add.query(addAvatar(USER, avatarInput({voice: {voice: 'Cherry'}})))).toJSON();
             assert.equal(JSON.parse(created.settings_json).avatar.voice.voice, 'Cherry');
@@ -285,7 +339,7 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             const base = (await jobs.add.query(addAvatar(USER, avatarInput()))).toJSON();
             const remake = (await jobs.add.query(addAvatar(USER, avatarInput({base_job_id: base.id})))).toJSON();
             assert.equal(JSON.parse(remake.settings_json).avatar.base_job_id, base.id);
-            await rejects(jobs.add.query(addAvatar(OTHER, avatarInput({base_job_id: base.id}))), {code: 'MEDIA_AVATAR_BASE_JOB_NOT_USABLE'});
+            await rejects(jobs.add.query(addAvatar(OTHER, avatarInput({video_asset_id: OTHER_VIDEO, base_job_id: base.id}))), {code: 'MEDIA_AVATAR_BASE_JOB_NOT_USABLE'});
         });
 
         it('leaves a translation as it was and refuses `avatar` on it', async function () {

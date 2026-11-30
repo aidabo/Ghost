@@ -65,17 +65,21 @@ const assertAssetsUsable = async ({knex, SocialGroup, isSystemAdmin}, actor, ass
 // clip-presenter's phone video (front repo docs/planning/phone-video-avatar-plan.md
 // §7.3): only the caller's OWN video, uploaded to their own area (owner_scope
 // 'user', no group). Stricter than assertAssetsUsable on purpose: a video of
-// people is not pulled in from a group or by an admin.
+// people is not pulled in from a group or by an admin. media_avatar's video
+// (video-i2v-plan.md §9.2) uses the same rule.
 //
 // @param {object} deps
 // @param {Function} deps.knex
 // @param {string} actor
 // @param {string} assetId
-const assertOwnVideo = async ({knex}, actor, assetId) => {
+// @param {string} [field]  the request field, for the error message
+// @returns {Promise<object>} the checked row (id, user_id, group_id, owner_scope,
+//   asset_type, storage_url, original_filename). Use its URL, not a second read.
+const assertOwnVideo = async ({knex}, actor, assetId, field = 'clip.video_asset_id') => {
     if (!actor) {
         throw new errors.NoPermissionError({message: 'A user is required to use gallery assets.'});
     }
-    const row = await knex('social_media_assets').where({id: assetId}).first('id', 'user_id', 'group_id', 'owner_scope', 'asset_type');
+    const row = await knex('social_media_assets').where({id: assetId}).first('id', 'user_id', 'group_id', 'owner_scope', 'asset_type', 'storage_url', 'original_filename');
     if (!row) {
         throw new errors.NotFoundError({message: `Gallery asset not found: ${assetId}`});
     }
@@ -83,7 +87,7 @@ const assertOwnVideo = async ({knex}, actor, assetId) => {
         throw new errors.NoPermissionError({message: 'Only a video you uploaded to your own area can be used.'});
     }
     if (String(row.asset_type || '').trim().toLowerCase() !== 'video') {
-        throw new errors.ValidationError({message: 'clip.video_asset_id must be a video.'});
+        throw new errors.ValidationError({message: `${field} must be a video.`});
     }
     return row;
 };

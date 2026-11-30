@@ -7,7 +7,7 @@ const socialMediaAssets = require('./utils/social-media-assets');
 const staffScope = require('./utils/staff-scope');
 const budget = require('./utils/video-job-budget');
 const avatarPayload = require('./utils/media-avatar-payload');
-const {assertAssetsUsable} = require('./utils/video-asset-access');
+const {assertAssetsUsable, assertOwnVideo} = require('./utils/video-asset-access');
 const settingsCache = require('../../../shared/settings-cache');
 // @ts-ignore
 //const logging = require('@tryghost/logging');
@@ -769,6 +769,14 @@ const controller = {
             // One language for the estimate and the stored job.
             const lang = String(payload.target_lang || '').trim() || 'ja';
             const validated = avatarPayload.validateMediaAvatarInput(payload.avatar, {lang});
+            // The video (plan §9.2): only the creator's own, uploaded to their
+            // own area — the same rule as clip-presenter, so not an admin's
+            // pick for someone else either. Its URL and file name come from
+            // the asset, never from the request's file_url.
+            if (currentUserId && currentUserId !== owner) {
+                throw new errors.NoPermissionError({message: 'Only a video you uploaded to your own area can be used.'});
+            }
+            const video = await assertOwnVideo({knex}, owner, validated.videoAssetId, 'avatar.video_asset_id');
             const presenter = await resolvePresenter({knex, actor: owner, validated});
             await assertBaseJob({knex, actor: owner, baseJobId: validated.baseJobId});
             const avatar = {
@@ -786,6 +794,8 @@ const controller = {
             const rest = {...payload};
             delete rest.avatar;
             delete rest.job_type;
+            delete rest.input_asset_url;
+            delete rest.input_file_name;
             let created;
             await knex.transaction(async (trx) => {
                 await budget.assertMonthlyBudget(trx, {month: costMonth, chargeMicros: estimateMicros, newVideo: true});
@@ -793,6 +803,8 @@ const controller = {
                 created = await models.SocialAiMediaJob.add({
                     ...rest,
                     job_type: avatarPayload.AVATAR_JOB_TYPE,
+                    input_asset_url: video.storage_url,
+                    input_file_name: String(video.original_filename || String(video.storage_url).split('/').pop() || '').slice(0, 255) || null,
                     // The voice language (the column is required).
                     target_lang: lang,
                     status: 'queued',

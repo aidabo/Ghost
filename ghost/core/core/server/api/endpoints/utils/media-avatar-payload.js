@@ -19,7 +19,7 @@ const ASPECTS = ['16:9', '9:16'];
 const FITS = ['cover', 'contain-blur'];
 const CAPTIONS = ['none', 'narration'];
 const VOICE_PROVIDERS = ['qwen'];
-const FIELDS = new Set(['presenter', 'lines', 'voice', 'original_audio_volume', 'captions', 'trim_start', 'trim_end',
+const FIELDS = new Set(['video_asset_id', 'presenter', 'lines', 'voice', 'original_audio_volume', 'captions', 'trim_start', 'trim_end',
     'aspect', 'fit', 'source_duration_seconds', 'base_job_id']);
 const PRESENTER_FIELDS = new Set(['profile_id', 'photo_asset_id', 'people_consent']);
 const VOICE_FIELDS = new Set(['provider', 'voice', 'tone', 'speed']);
@@ -173,7 +173,7 @@ const estimate = (avatar, lang) => {
  *
  * @param {object} input the request's `avatar`
  * @param {{lang?: string}} options lang = the job's target_lang (the voice language)
- * @returns {{avatar: object, profileId: string|null, photoAssetId: string|null, baseJobId: string|null, estimate: object}}
+ * @returns {{avatar: object, videoAssetId: string, profileId: string|null, photoAssetId: string|null, baseJobId: string|null, estimate: object}}
  */
 const validateMediaAvatarInput = (input, {lang} = {}) => {
     const cfg = limits();
@@ -181,6 +181,14 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
         fail('A media_avatar job needs an `avatar` object.');
     }
     onlyFields(input, FIELDS, 'avatar');
+
+    // The video is a gallery asset, never a URL from the request: the endpoint
+    // checks it is the creator's own (assertOwnVideo, as clip-presenter) and
+    // takes its URL and file name from the asset row.
+    const videoAssetId = input.video_asset_id;
+    if (typeof videoAssetId !== 'string' || !ID.test(videoAssetId)) {
+        fail('avatar.video_asset_id (the gallery id of your own video) is required.');
+    }
 
     const presenter = input.presenter;
     if (!isObject(presenter)) {
@@ -257,6 +265,7 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
     }
 
     const avatar = {
+        video_asset_id: videoAssetId,
         presenter: {
             profile_id: profileId,
             photo_asset_id: photoAssetId,
@@ -294,7 +303,7 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
     if (cost.total_usd > cfg.maxCostUsd) {
         fail(`The estimated cost ${cost.total_usd} USD is over the per-job limit of ${cfg.maxCostUsd} USD.`, 'VIDEO_JOB_BUDGET_EXCEEDED');
     }
-    return {avatar, profileId, photoAssetId, baseJobId, estimate: cost};
+    return {avatar, videoAssetId, profileId, photoAssetId, baseJobId, estimate: cost};
 };
 
 module.exports = {
