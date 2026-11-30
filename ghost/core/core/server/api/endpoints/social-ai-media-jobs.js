@@ -10,7 +10,7 @@ const avatarPayload = require('./utils/media-avatar-payload');
 const {assertAssetsUsable, assertOwnVideo} = require('./utils/video-asset-access');
 const settingsCache = require('../../../shared/settings-cache');
 // @ts-ignore
-//const logging = require('@tryghost/logging');
+const logging = require('@tryghost/logging');
 
 const ALLOWED_INCLUDES = ['user', 'group'];
 
@@ -114,7 +114,7 @@ const resolvePresenter = async ({knex, actor, validated}) => {
 const findOwnVideoByUrl = async ({knex, owner, url}) => {
     const value = String(url || '').trim();
     if (!value) {
-        throw new errors.ValidationError({message: 'avatar.video_asset_id (the gallery id of your own video) is required.', code: 'MEDIA_AVATAR_INVALID_INPUT'});
+        throw new errors.ValidationError({message: 'avatar.video_asset_id (the gallery id of your own video) is required (an older front may send file_url for now).', code: 'MEDIA_AVATAR_INVALID_INPUT'});
     }
     const row = owner && await knex('social_media_assets')
         .where({storage_url: value, user_id: owner, owner_scope: 'user'})
@@ -122,6 +122,9 @@ const findOwnVideoByUrl = async ({knex, owner, url}) => {
         .orderBy('created_at', 'desc')
         .first('id');
     if (!row) {
+        // So a URL form the transition does not know (another host, a query)
+        // shows up in the logs, not only as the user's 403. No URL is logged.
+        logging.warn('[social-ai-media-jobs] media_avatar: file_url matched no own video of the creator (transition path)');
         throw new errors.NoPermissionError({message: 'Only a video you uploaded to your own area can be used.'});
     }
     return row.id;
