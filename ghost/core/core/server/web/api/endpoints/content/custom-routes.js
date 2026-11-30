@@ -19,6 +19,8 @@ module.exports = function customApiRoutes(router) {
 
     router.get('/social/projects', mw.authenticatePublic, http(api.socialAiProjectsPublic.browse));
     router.get('/social/projects/:id/gallery', mw.authenticatePublic, http(api.socialAiProjectsPublic.gallery));
+    // 行事の写真（グループの id でだけ引く。type=public・status=active 以外は 404）
+    router.get('/social/groups/:id/gallery', mw.authenticatePublic, http(api.socialGalleryGroupPublic.groupGallery));
 
     // ## post search index (public: published + public)
     // NOTE: mounted under /search/* — NOT /posts/* — because the core `/posts/:id`
