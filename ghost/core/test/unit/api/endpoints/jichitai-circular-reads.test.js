@@ -64,9 +64,10 @@ describe('Unit: jichitai-circular-reads', function () {
     });
 
     it('会員が 0 人なら rate は 0（0 除算しない）', async function () {
+        // 既読はあるのに会員が 0 人（0 で割らないこと）
         tracker.on('query', (query) => {
             if (String(query.sql).includes('jichitai_circular_deliveries')) {
-                query.response([{count: 0}]);
+                query.response([{count: 3}]);
             } else {
                 query.response([{count: 0}]);
             }
@@ -76,6 +77,8 @@ describe('Unit: jichitai-circular-reads', function () {
         await summaryEndpoint.summary({params: {post_id: 'a'.repeat(24)}}, res);
         postStub.restore();
         should.equal(res.statusCode, 200);
+        should.equal(res.body.read, 3);
+        should.equal(res.body.members, 0);
         should.equal(res.body.rate, 0);
     });
 

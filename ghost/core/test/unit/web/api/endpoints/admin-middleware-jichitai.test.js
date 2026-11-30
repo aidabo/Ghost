@@ -5,9 +5,9 @@ const {authAdminApi} = require('../../../../../core/server/web/api/endpoints/adm
 
 const notImplemented = authAdminApi[authAdminApi.length - 1];
 
-function run(url, method) {
+function run(url, method, apiKey = {id: 'integration'}) {
     return new Promise((resolve) => {
-        const req = {api_key: {id: 'integration'}, query: {}, url, method};
+        const req = {api_key: apiKey, query: {}, url, method};
         notImplemented(req, {}, (error) => resolve(error || null));
     });
 }
@@ -21,5 +21,9 @@ describe('Unit: admin middleware (jichitai allowlist)', function () {
         const error = await run('/jichitai/circulars/' + 'a'.repeat(24) + '/reads', 'POST');
         should.exist(error);
         should.equal(error.statusCode, 501);
+    });
+
+    it('統合キーでなければ（スタッフのセッション）POST でも許可リストに掛からない', async function () {
+        should.equal(await run('/jichitai/circulars/' + 'a'.repeat(24) + '/reads', 'POST', null), null);
     });
 });
