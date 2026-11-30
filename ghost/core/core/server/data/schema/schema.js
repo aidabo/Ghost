@@ -2404,6 +2404,21 @@ module.exports = {
         ]
     },
 
+    // 自治会: 回覧の既読（会員ごとに 1 行。世帯・班・住所・名前は持たない）
+    // 一意は (post_id, member_id) を DB の一意制約で守る。API は重複したときに何もしない（既存行を返す）。
+    // 回覧の Post・会員を消したら行も消える（cascadeDelete。個人情報を残さない）。
+    // 設計: front リポジトリの docs/planning/jichitai-tenant-plan.md 5.5
+    jichitai_circular_deliveries: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        post_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'posts.id', cascadeDelete: true},
+        member_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'members.id', cascadeDelete: true},
+        read_at: {type: 'dateTime', nullable: false},
+        created_at: {type: 'dateTime', nullable: false},
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['post_id', 'member_id']
+        ]
+    },
+
     social_ai_avatar_broadcast_selections: {
         post_id: {type: 'string', maxlength: 24, nullable: false, primary: true, references: 'posts.id', cascadeDelete: true},
         project_id: {type: 'string', maxlength: 24, nullable: true, references: 'social_ai_projects.id', setNullDelete: true},
