@@ -490,6 +490,11 @@ module.exports = {
         return apiFramework.pipeline(require('./social-ai-projects-public'), localUtils, 'content');
     },
 
+    // 行事の写真（公開の口）。グループの id でだけ引く（名前では引かない）
+    get socialGalleryGroupPublic() {
+        return apiFramework.pipeline(require('./social-gallery-group-public'), localUtils, 'content');
+    },
+
     // post search index (public: published + public only)
     get postsSearchIndexPublic() {
         return apiFramework.pipeline(require('./posts-search-index-public'), localUtils, 'content');
