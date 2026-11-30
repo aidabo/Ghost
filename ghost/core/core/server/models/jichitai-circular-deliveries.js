@@ -4,6 +4,19 @@
 // read_at（最初に読んだ日時）と created_at を分けて持つのは、将来「既読の取り消し・付け直し」に
 // read_at だけを更新できるようにするため（今は同じ値になる）。
 const ObjectId = require('bson-objectid').default;
+
+/**
+ * 一意制約違反か（重複のときだけ true）。
+ * **SQLite は外部キー違反も `SQLITE_CONSTRAINT` 系のコードになる**ので、コードだけで決めない
+ * （MySQL は `ER_DUP_ENTRY` / `ER_NO_REFERENCED_ROW_2` で分かれる）。
+ */
+const isUniqueViolation = (error) => {
+    const code = String((error && error.code) || '');
+    const message = String((error && error.message) || '');
+    return code === 'ER_DUP_ENTRY' ||
+        code === 'SQLITE_CONSTRAINT_UNIQUE' ||
+        message.includes('UNIQUE constraint failed');
+};
 const ghostBookshelf = require('./base');
 
 const JichitaiCircularDelivery = ghostBookshelf.Model.extend({
@@ -32,11 +45,15 @@ const JichitaiCircularDelivery = ghostBookshelf.Model.extend({
                 created_at: new Date()
             }).save(null, {method: 'insert'});
         } catch (error) {
-            const code = String((error && error.code) || '');
-            if (code !== 'ER_DUP_ENTRY' && !code.startsWith('SQLITE_CONSTRAINT')) {
+            if (!isUniqueViolation(error)) {
                 throw error;
             }
-            return this.findOne({post_id: postId, member_id: memberId});
+            const existing = await this.findOne({post_id: postId, member_id: memberId});
+            // 一意制約なのに既存が無い＝別の違反（外部キーなど）。飲み込まない。
+            if (!existing) {
+                throw error;
+            }
+            return existing;
         }
     }
 });
