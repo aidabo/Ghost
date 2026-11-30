@@ -137,3 +137,36 @@ front の `docs/planning/video-i2v-plan.md` §8.1・PR 6a-G。手元の動画に
 | claim | runner が `job_types` に `media_avatar` を書いたときだけ渡す（書かない古い runner は翻訳だけ。知らない種類を書いたら 422 `MEDIA_JOB_INVALID_TYPE`） |
 | 原稿の 1 行 | 字数から 15 秒（Wan3 の 1 回）を超える行は 422 `MEDIA_AVATAR_LINE_TOO_LONG`（分けてもらう） |
 | 一覧 | `?job_type=media_avatar` で絞る |
+
+## 本番の env（compose で Ghost のコンテナに渡すもの、2026-11-30）
+
+Ghost は下の env を `process.env` で読む。**compose の `environment:` に書いたものだけがコンテナに入る**
+（env-prd.sh に書いただけでは入らない）。60-think・thinkestate の compose（`02-ghost-compose`）にも janabiz の
+compose（front `tenants/janabiz/deploy/backend/docker-compose.yml`）にも、2026-11-30 の時点でこの行は無い＝
+i2v・t2v は off、上限は全部既定。入れる手順は front の `docs/operations/video-avatar-production.md`。
+
+| env | 既定 | 読む所 |
+|---|---|---|
+| `VIDEO_JOB_I2V_ENABLED` / `VIDEO_JOB_T2V_ENABLED` | `false` | `utils/video-job-payload.js`（off なら 422 `VIDEO_JOB_I2V_DISABLED`・`VIDEO_JOB_T2V_DISABLED`）。host・video-job-worker と同じ値にする |
+| `VIDEO_JOB_MONTHLY_MAX_COST_USD` | 30 | `utils/video-job-budget.js`（video job と `media_avatar` の合計） |
+| `VIDEO_JOB_MONTHLY_MAX_JOBS` | 30 | 同上 |
+| `VIDEO_JOB_MAX_COST_USD` / `VIDEO_JOB_MAX_SECONDS` | 3 / 60 | payload・budget・`media-avatar-payload.js` |
+| `VIDEO_JOB_I2V_SECOND_COST_USD` | 0.10 | i2v・t2v の 720P の秒の単価（1080P は 1.5 倍） |
+| `MEDIA_AVATAR_FACE_SECOND_COST_USD` | 0.02 | `media-avatar-payload.js` |
+| `VIDEO_JOB_VOICE_LINE_COST_USD` | 0.002 | payload・`media-avatar-payload.js` |
+| `VIDEO_JOB_TEMPLATE_IDS`・`VIDEO_JOB_MAX_SCENES`・`VIDEO_JOB_MAX_LINES`・`VIDEO_JOB_MAX_CLIP_LINES`・`VIDEO_JOB_MAX_LINE_CHARS`・`VIDEO_JOB_CLIP_MAX_MB` | 上の表 | ふつうは渡さない（既定で動く） |
+
+空の値（`VAR=`）は既定として読む（`Number('')` を 0 にしない）。なので compose には `${VAR:-}` の形で書いてよい:
+
+```yaml
+      - VIDEO_JOB_I2V_ENABLED=${VIDEO_JOB_I2V_ENABLED:-false}
+      - VIDEO_JOB_T2V_ENABLED=${VIDEO_JOB_T2V_ENABLED:-false}
+      - VIDEO_JOB_MONTHLY_MAX_COST_USD=${VIDEO_JOB_MONTHLY_MAX_COST_USD:-}
+      - VIDEO_JOB_MONTHLY_MAX_JOBS=${VIDEO_JOB_MONTHLY_MAX_JOBS:-}
+```
+
+`media_avatar` を受けるかどうかの Ghost の env は無い（front の `MEDIA_AVATAR_ENABLED` が画面と送る口を閉じる）。
+
+`.docker/prd.Dockerfile` の最後の確かめに、video の受け付けのファイル（`video-job-payload.js`・`video-job-budget.js`・
+`video-asset-access.js`・`social-ai-video-jobs.js`・費用の列の migration）があること、上の env を読んでいること、
+`utils/` の 4 つが node で読めることを足した（COPY 漏れで本番が起動しない・off のままになるのを build で止める）。
