@@ -13,6 +13,7 @@ const memberGallery = require('../../api/endpoints/member-gallery');
 const memberInvoices = require('../../api/endpoints/member-invoices');
 const contentProducts = require('../../api/endpoints/content-products');
 const memberPostSearch = require('../../api/endpoints/member-post-search');
+const memberJichitaiReads = require('../../api/endpoints/member-jichitai-reads');
 const config = require('../../../shared/config');
 const {http} = require('@tryghost/api-framework');
 const api = require('../../api').endpoints;
@@ -70,6 +71,8 @@ module.exports = function setupMembersApp() {
     membersApp.get('/api/gallery', memberGallery.list);
     membersApp.delete('/api/gallery/:id', memberGallery.destroy);
     membersApp.get('/api/invoices', memberInvoices.list);
+    // 自治会: 回覧の「読んだ」（会員セッション。何度送っても 1 行）
+    membersApp.post('/api/jichitai/circulars/:post_id/read', bodyParser.json({limit: '1kb'}), memberJichitaiReads.markRead);
     membersApp.get('/api/content-products', contentProducts.list);
     membersApp.get('/api/content-products/:slug', contentProducts.read);
     membersApp.post('/api/content-products/:id/checkout', bodyParser.json({limit: '1mb'}), contentProducts.checkout);
