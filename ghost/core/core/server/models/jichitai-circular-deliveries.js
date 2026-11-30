@@ -8,9 +8,10 @@ const ghostBookshelf = require('./base');
 
 /**
  * 一意制約違反か（重複のときだけ true）。
- * **SQLite は外部キー違反も `SQLITE_CONSTRAINT` 系のコードになる**ので、コードだけで決めない
- * （node-sqlite3 は `UNIQUE constraint failed` のメッセージで返すことが多い。MySQL は
- * `ER_DUP_ENTRY` / `ER_NO_REFERENCED_ROW_2` で分かれる）。
+ * **SQLite は外部キー違反も `SQLITE_CONSTRAINT` のコードになる**ので、コードだけで決めない。
+ * 実測（2026-11-30、knex + node-sqlite3）: 重複のときは `code = 'SQLITE_CONSTRAINT'` で
+ * `message` に `UNIQUE constraint failed: <表>.<列>, …` が入る。外部キー違反は同じコードで
+ * `FOREIGN KEY constraint failed`。MySQL は `ER_DUP_ENTRY` / `ER_NO_REFERENCED_ROW_2` で分かれる。
  */
 const isUniqueViolation = (error) => {
     const code = String((error && error.code) || '');
