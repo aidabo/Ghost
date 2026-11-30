@@ -133,7 +133,7 @@ front の `docs/planning/video-i2v-plan.md` §8.1・PR 6a-G。手元の動画に
 | 取り消し | だれも取っていない queued は予約を 0 に戻す |
 | retry | しない（422 `MEDIA_AVATAR_NO_RETRY`）。作り直しは `avatar.base_job_id` で新しい job（作り置きを使い回す） |
 | 案内役 | news の案内役（`status: active`・`rights_status: approved`・有効な版に画像）か、作る人が使える写真（`people_consent: true` が必須）。画像の URL は Ghost が決める（頼みの中の URL は使わない） |
-| 動画 | `avatar.video_asset_id`（必須）。clip-presenter と同じ `assertOwnVideo`: 頼んだ本人が自分の場所（`owner_scope` user・group なし）に上げた動画だけ（管理者も他人の動画は使えない。管理者が `user_id` で他人の job を作るときも 403）。`input_asset_url`・`input_file_name` は資産の行から Ghost が決める（頼みの `file_url`・`input_file_name` は使わない）。無い id は 404、動画でない資産は 422（2026-11-30、front `video-i2v-plan.md` §9.2） |
+| 動画 | `avatar.video_asset_id`（必須）。clip-presenter と同じ `assertOwnVideo`: 頼んだ本人が自分の場所（`owner_scope` user・group なし）に上げた動画だけ（管理者も他人の動画は使えない。管理者が `user_id` で他人の job を作るときも 403。integration は `user_id` で名指しした人の自分の動画だけ、`user_id` 無しは 403）。`input_asset_url`・`input_file_name` は資産の行から Ghost が決める（頼みの `file_url`・`input_file_name` は使わない）。無い id は 404、動画でない資産は 422（2026-11-30、front `video-i2v-plan.md` §9.2） |
 | claim | runner が `job_types` に `media_avatar` を書いたときだけ渡す（書かない古い runner は翻訳だけ。知らない種類を書いたら 422 `MEDIA_JOB_INVALID_TYPE`） |
 | 原稿の 1 行 | 字数から 15 秒（Wan3 の 1 回）を超える行は 422 `MEDIA_AVATAR_LINE_TOO_LONG`（分けてもらう） |
 | 一覧 | `?job_type=media_avatar` で絞る |

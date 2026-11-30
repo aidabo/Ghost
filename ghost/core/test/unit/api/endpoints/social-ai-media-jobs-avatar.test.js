@@ -46,8 +46,10 @@ const addAvatar = (user, avatar, extra = {}) => staff(user, {socialaimediajobs: 
     ...extra
 }]});
 
-const rejects = (promise, expected) => assert.rejects(promise, error => Object.entries(expected)
-    .every(([key, value]) => error[key] === value) || assert.fail(`${error.errorType}/${error.code}: ${error.message}`));
+// expected: the error's fields ({errorType, code}) or a predicate on the error.
+const rejects = (promise, expected) => assert.rejects(promise, error => (typeof expected === 'function'
+    ? expected(error)
+    : Object.entries(expected).every(([key, value]) => error[key] === value)) || assert.fail(`${error.errorType}/${error.code}: ${error.message}`));
 
 describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
     let database;
@@ -317,6 +319,9 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(created.user_id, USER);
             assert.equal(created.input_asset_url, `https://cdn.example.test/${OWN_VIDEO}.mp4`);
             await rejects(jobs.add.query(asWorker(OTHER, OWN_VIDEO)), {errorType: 'NoPermissionError'});
+            // No user named: no owner, so no video can be checked.
+            await rejects(jobs.add.query(asWorker(undefined, OWN_VIDEO)), {errorType: 'NoPermissionError'});
+            assert.equal((await database('social_ai_media_jobs')).length, 1);
         });
 
         it('refuses a missing asset and an asset that is not a video', async function () {
