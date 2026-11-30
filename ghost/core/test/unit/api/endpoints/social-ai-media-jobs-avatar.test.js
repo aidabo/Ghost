@@ -222,10 +222,21 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
                 error => error.code === 'VIDEO_JOB_BUDGET_EXCEEDED');
         });
 
+        it('refuses a line longer than one Wan3 call (15 s) instead of counting it as 15 s', function () {
+            // 300 Japanese characters at 7 × 0.85 chars/s = 50 s.
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines: [{text: 'あ'.repeat(300)}]}), {lang: 'ja'}),
+                error => error.code === 'MEDIA_AVATAR_LINE_TOO_LONG');
+            // 89 chars ≈ 14.96 s: still one call.
+            assert.equal(avatarPayload.validateMediaAvatarInput(avatarInput({lines: [{text: 'あ'.repeat(89)}]}), {lang: 'ja'}).estimate.face_seconds, 15);
+        });
+
         it('lets an old runner (no job_types) claim translations only', function () {
             assert.deepEqual(avatarPayload.claimableJobTypes(undefined), ['media_translation']);
-            assert.deepEqual(avatarPayload.claimableJobTypes(['media_translation', 'media_avatar', 'x']), ['media_translation', 'media_avatar']);
+            assert.deepEqual(avatarPayload.claimableJobTypes(['media_translation', 'media_avatar']), ['media_translation', 'media_avatar']);
             assert.deepEqual(avatarPayload.claimableJobTypes('media_avatar'), ['media_avatar']);
+            // Named but unknown (a typo): refused, never read as an old runner.
+            assert.throws(() => avatarPayload.claimableJobTypes(['media_avatr']), error => error.code === 'MEDIA_JOB_INVALID_TYPE');
+            assert.throws(() => avatarPayload.claimableJobTypes(['media_avatar', 'x']), error => error.code === 'MEDIA_JOB_INVALID_TYPE');
             assert.throws(() => avatarPayload.normalizeJobType('media_other'), error => error.code === 'MEDIA_JOB_INVALID_TYPE');
         });
     });
@@ -290,6 +301,7 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
         it('gives an avatar job only to a runner that names media_avatar', async function () {
             await jobs.add.query(addAvatar(USER, avatarInput()));
             assert.deepEqual(await jobs.claim.query(worker({worker_id: 'old'})), []);
+            await rejects(jobs.claim.query(worker({worker_id: 'typo', job_types: ['media_avatr']})), {code: 'MEDIA_JOB_INVALID_TYPE'});
             const claimed = await jobs.claim.query(worker({worker_id: 'new', job_types: ['media_translation', 'media_avatar']}));
             assert.equal(claimed.job_type, 'media_avatar');
             assert.equal(claimed.avatar.presenter.profile_id, PROFILE_OK);

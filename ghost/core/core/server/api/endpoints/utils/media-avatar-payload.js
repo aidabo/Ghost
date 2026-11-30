@@ -96,6 +96,8 @@ const charsPerSecond = (lang) => {
     return CHARS_PER_SECOND[base] || DEFAULT_CHARS_PER_SECOND;
 };
 
+const lineSeconds = (text, rate) => [...text.trim()].length / rate;
+
 const money = value => Math.round(value * 10000) / 10000;
 
 /**
@@ -123,8 +125,14 @@ const claimableJobTypes = (value) => {
     }
     const list = (Array.isArray(value) ? value : String(value).split(','))
         .map(item => String(item).trim())
-        .filter(item => JOB_TYPES.includes(item));
-    return list.length ? [...new Set(list)] : ['media_translation'];
+        .filter(Boolean);
+    // Named types must all be known: a typo is refused, never read as an old
+    // runner (which would hand it translations it cannot process).
+    const unknown = list.filter(item => !JOB_TYPES.includes(item));
+    if (!list.length || unknown.length) {
+        fail(`job_types must name only ${JOB_TYPES.join(', ')}.`, 'MEDIA_JOB_INVALID_TYPE');
+    }
+    return [...new Set(list)];
 };
 
 /**
@@ -140,10 +148,8 @@ const estimate = (avatar, lang) => {
     let faceSeconds;
     if (avatar.lines.length) {
         lines = avatar.lines.length;
-        faceSeconds = avatar.lines.reduce((sum, line) => {
-            const seconds = Math.ceil([...line.text.trim()].length / rate);
-            return sum + Math.min(FACE_MAX_SECONDS, Math.max(FACE_MIN_SECONDS, seconds));
-        }, 0);
+        // validateMediaAvatarInput refuses a line over FACE_MAX_SECONDS first.
+        faceSeconds = avatar.lines.reduce((sum, line) => sum + Math.max(FACE_MIN_SECONDS, Math.ceil(lineSeconds(line.text, rate))), 0);
     } else {
         const spoken = avatar.used_seconds;
         lines = Math.max(1, Math.ceil(spoken / SECONDS_PER_TRANSCRIBED_LINE));
@@ -274,6 +280,15 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
         used_seconds: usedSeconds,
         base_job_id: baseJobId
     };
+
+    // One line is one Wan3 call of at most 15 s: a longer line would be
+    // under-counted (and could not get a talking face), so it is refused.
+    const rate = charsPerSecond(lang) * speed;
+    lines.forEach((line, index) => {
+        if (lineSeconds(line.text, rate) > FACE_MAX_SECONDS) {
+            fail(`avatar.lines[${index}] is too long for one talking-face clip (${FACE_MAX_SECONDS} s); split it.`, 'MEDIA_AVATAR_LINE_TOO_LONG');
+        }
+    });
 
     const cost = estimate(avatar, lang);
     if (cost.total_usd > cfg.maxCostUsd) {

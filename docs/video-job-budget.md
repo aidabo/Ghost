@@ -133,5 +133,6 @@ front の `docs/planning/video-i2v-plan.md` §8.1・PR 6a-G。手元の動画に
 | 取り消し | だれも取っていない queued は予約を 0 に戻す |
 | retry | しない（422 `MEDIA_AVATAR_NO_RETRY`）。作り直しは `avatar.base_job_id` で新しい job（作り置きを使い回す） |
 | 案内役 | news の案内役（`status: active`・`rights_status: approved`・有効な版に画像）か、作る人が使える写真（`people_consent: true` が必須）。画像の URL は Ghost が決める（頼みの中の URL は使わない） |
-| claim | runner が `job_types` に `media_avatar` を書いたときだけ渡す（書かない古い runner は翻訳だけ） |
+| claim | runner が `job_types` に `media_avatar` を書いたときだけ渡す（書かない古い runner は翻訳だけ。知らない種類を書いたら 422 `MEDIA_JOB_INVALID_TYPE`） |
+| 原稿の 1 行 | 字数から 15 秒（Wan3 の 1 回）を超える行は 422 `MEDIA_AVATAR_LINE_TOO_LONG`（分けてもらう） |
 | 一覧 | `?job_type=media_avatar` で絞る |
