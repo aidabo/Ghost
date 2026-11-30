@@ -173,7 +173,7 @@ const estimate = (avatar, lang) => {
  *
  * @param {object} input the request's `avatar`
  * @param {{lang?: string}} options lang = the job's target_lang (the voice language)
- * @returns {{avatar: object, videoAssetId: string, profileId: string|null, photoAssetId: string|null, baseJobId: string|null, estimate: object}}
+ * @returns {{avatar: object, videoAssetId: string|null, profileId: string|null, photoAssetId: string|null, baseJobId: string|null, estimate: object}}
  */
 const validateMediaAvatarInput = (input, {lang} = {}) => {
     const cfg = limits();
@@ -182,12 +182,13 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
     }
     onlyFields(input, FIELDS, 'avatar');
 
-    // The video is a gallery asset, never a URL from the request: the endpoint
-    // checks it is the creator's own (assertOwnVideo, as clip-presenter) and
-    // takes its URL and file name from the asset row.
-    const videoAssetId = input.video_asset_id;
-    if (typeof videoAssetId !== 'string' || !ID.test(videoAssetId)) {
-        fail('avatar.video_asset_id (the gallery id of your own video) is required.');
+    // The video is a gallery asset: the endpoint checks it is the creator's
+    // own (assertOwnVideo, as clip-presenter) and takes its URL and file name
+    // from the asset row. Without it (a front from before video_asset_id) the
+    // endpoint finds the creator's own asset by the request's file_url.
+    const videoAssetId = input.video_asset_id ?? null;
+    if (videoAssetId !== null && (typeof videoAssetId !== 'string' || !ID.test(videoAssetId))) {
+        fail('avatar.video_asset_id must be the gallery id of your own video.');
     }
 
     const presenter = input.presenter;

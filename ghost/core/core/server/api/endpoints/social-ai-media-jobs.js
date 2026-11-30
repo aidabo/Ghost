@@ -106,6 +106,27 @@ const resolvePresenter = async ({knex, actor, validated}) => {
     return {image_url: asset.storage_url, display_name: null, voice_name: null};
 };
 
+// Transition (front repo video-i2v-plan.md §9.2): a front from before
+// avatar.video_asset_id sends only file_url. Ghost does not trust the URL: it
+// takes the creator's own video whose storage_url is that URL (the gallery
+// lists storage_url as the item's url, and an upload returns it), and the
+// caller still runs assertOwnVideo on it. Remove once every front sends the id.
+const findOwnVideoByUrl = async ({knex, owner, url}) => {
+    const value = String(url || '').trim();
+    if (!value) {
+        throw new errors.ValidationError({message: 'avatar.video_asset_id (the gallery id of your own video) is required.', code: 'MEDIA_AVATAR_INVALID_INPUT'});
+    }
+    const row = owner && await knex('social_media_assets')
+        .where({storage_url: value, user_id: owner, owner_scope: 'user'})
+        .whereNull('group_id')
+        .orderBy('created_at', 'desc')
+        .first('id');
+    if (!row) {
+        throw new errors.NoPermissionError({message: 'Only a video you uploaded to your own area can be used.'});
+    }
+    return row.id;
+};
+
 // A remake reuses the voice and face clips of a job the creator can read
 // (their own, or any for a system admin).
 const assertBaseJob = async ({knex, actor, baseJobId}) => {
@@ -776,11 +797,13 @@ const controller = {
             if (currentUserId && currentUserId !== owner) {
                 throw new errors.NoPermissionError({message: 'An avatar video can only be made for yourself (it uses your own video).'});
             }
-            const video = await assertOwnVideo({knex}, owner, validated.videoAssetId, 'avatar.video_asset_id');
+            const videoAssetId = validated.videoAssetId || await findOwnVideoByUrl({knex, owner, url: payload.input_asset_url});
+            const video = await assertOwnVideo({knex}, owner, videoAssetId, 'avatar.video_asset_id');
             const presenter = await resolvePresenter({knex, actor: owner, validated});
             await assertBaseJob({knex, actor: owner, baseJobId: validated.baseJobId});
             const avatar = {
                 ...validated.avatar,
+                video_asset_id: video.id,
                 presenter: {...validated.avatar.presenter, ...presenter},
                 voice: {
                     ...validated.avatar.voice,

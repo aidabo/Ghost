@@ -285,13 +285,31 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(settings.input_asset_url, undefined);
         });
 
-        it('needs avatar.video_asset_id (a file_url alone is refused)', async function () {
+        it('needs a video: avatar.video_asset_id, or (an older front) a file_url', async function () {
             const noVideo = avatarInput();
             delete noVideo.video_asset_id;
-            assert.throws(() => avatarPayload.validateMediaAvatarInput(noVideo, {lang: 'ja'}), /video_asset_id/);
-            await rejects(jobs.add.query(addAvatar(USER, noVideo)), {code: 'MEDIA_AVATAR_INVALID_INPUT'});
+            await rejects(jobs.add.query(addAvatar(USER, noVideo, {file_url: undefined})), {code: 'MEDIA_AVATAR_INVALID_INPUT'});
             await rejects(jobs.add.query(addAvatar(USER, avatarInput({video_asset_id: 'not-an-id'}))), {code: 'MEDIA_AVATAR_INVALID_INPUT'});
             assert.equal((await database('social_ai_media_jobs')).length, 0);
+        });
+
+        it('an older front (file_url only) still works, but only with the creator\'s own video', async function () {
+            const noVideo = avatarInput();
+            delete noVideo.video_asset_id;
+            // The gallery's url and an upload's storageUrl are the asset's storage_url.
+            const created = (await jobs.add.query(addAvatar(USER, noVideo, {file_url: `https://cdn.example.test/${OWN_VIDEO}.mp4`}))).toJSON();
+            assert.equal(created.input_asset_url, `https://cdn.example.test/${OWN_VIDEO}.mp4`);
+            assert.equal(JSON.parse(created.settings_json).avatar.video_asset_id, OWN_VIDEO);
+            // Another user's video, the creator's group video, an unknown URL
+            // and the creator's photo are all refused.
+            for (const url of [`https://cdn.example.test/${OTHER_VIDEO}.mp4`, `https://cdn.example.test/${GROUP_VIDEO}.mp4`, 'https://evil.test/x.mp4']) {
+                await rejects(jobs.add.query(addAvatar(USER, noVideo, {file_url: url})), {errorType: 'NoPermissionError'});
+            }
+            await rejects(jobs.add.query(addAvatar(USER, noVideo, {file_url: `https://cdn.example.test/${OWN_PHOTO}.jpg`})), {errorType: 'ValidationError'});
+            // A remake from an older front sends the old job's file_url and base_job_id.
+            const remake = (await jobs.add.query(addAvatar(USER, {...noVideo, base_job_id: created.id}, {file_url: created.input_asset_url}))).toJSON();
+            assert.equal(JSON.parse(remake.settings_json).avatar.base_job_id, created.id);
+            assert.equal((await database('social_ai_media_jobs')).length, 2);
         });
 
         it('uses only a video the creator uploaded to their own area (same rule as clip-presenter)', async function () {
@@ -320,7 +338,7 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(created.input_asset_url, `https://cdn.example.test/${OWN_VIDEO}.mp4`);
             await rejects(jobs.add.query(asWorker(OTHER, OWN_VIDEO)), {errorType: 'NoPermissionError'});
             // No user named: no owner, so no video can be checked.
-            await rejects(jobs.add.query(asWorker(undefined, OWN_VIDEO)), {errorType: 'NoPermissionError'});
+            await rejects(jobs.add.query(asWorker(undefined, OWN_VIDEO)), error => error.errorType === 'NoPermissionError' && /A user is required/.test(error.message));
             assert.equal((await database('social_ai_media_jobs')).length, 1);
         });
 
