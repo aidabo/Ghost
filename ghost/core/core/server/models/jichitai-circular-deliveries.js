@@ -1,6 +1,8 @@
 // 自治会: 回覧の既読（会員ごとに 1 行）。
-// 世帯・班・住所・名前は持たない（個人情報を最小にする。docs/planning/jichitai-tenant-plan.md 5.5）。
-// 一意は (post_id, member_id)。API 側で「既にあれば何もしない」を守る。
+// 世帯・班・住所・名前は持たない（個人情報を最小にする。front の docs/planning/jichitai-tenant-plan.md 5.5）。
+// 一意は (post_id, member_id) を **DB の一意制約で守る**。API は重複したときに何もしない（既存行を返す）。
+// read_at（最初に読んだ日時）と created_at を分けて持つのは、将来「既読の取り消し・付け直し」に
+// read_at だけを更新できるようにするため（今は同じ値になる）。
 const ObjectId = require('bson-objectid').default;
 const ghostBookshelf = require('./base');
 
@@ -15,7 +17,28 @@ const JichitaiCircularDelivery = ghostBookshelf.Model.extend({
 }, {
     permittedAttributes: [
         'id', 'post_id', 'member_id', 'read_at', 'created_at'
-    ]
+    ],
+
+    /**
+     * 既読を付ける（何度呼んでも 1 行。`read_at` は最初の 1 回のまま）。
+     * 同じ会員の要求が同時に来ても、DB の一意制約で片方だけが入り、もう片方は既存の行を返す。
+     */
+    async markRead(postId, memberId) {
+        try {
+            return await this.forge({
+                post_id: postId,
+                member_id: memberId,
+                read_at: new Date(),
+                created_at: new Date()
+            }).save(null, {method: 'insert'});
+        } catch (error) {
+            const code = String((error && error.code) || '');
+            if (code !== 'ER_DUP_ENTRY' && !code.startsWith('SQLITE_CONSTRAINT')) {
+                throw error;
+            }
+            return this.findOne({post_id: postId, member_id: memberId});
+        }
+    }
 });
 
 module.exports = {
