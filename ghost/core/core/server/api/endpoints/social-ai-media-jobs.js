@@ -7,10 +7,10 @@ const socialMediaAssets = require('./utils/social-media-assets');
 const staffScope = require('./utils/staff-scope');
 const budget = require('./utils/video-job-budget');
 const avatarPayload = require('./utils/media-avatar-payload');
-const {assertAssetsUsable} = require('./utils/video-asset-access');
+const {assertAssetsUsable, assertOwnVideo} = require('./utils/video-asset-access');
 const settingsCache = require('../../../shared/settings-cache');
 // @ts-ignore
-//const logging = require('@tryghost/logging');
+const logging = require('@tryghost/logging');
 
 const ALLOWED_INCLUDES = ['user', 'group'];
 
@@ -104,6 +104,30 @@ const resolvePresenter = async ({knex, actor, validated}) => {
         throw new errors.ValidationError({message: 'avatar.presenter.photo_asset_id must be an image.', code: 'MEDIA_AVATAR_INVALID_INPUT'});
     }
     return {image_url: asset.storage_url, display_name: null, voice_name: null};
+};
+
+// Transition (front repo video-i2v-plan.md §9.2): a front from before
+// avatar.video_asset_id sends only file_url. Ghost does not trust the URL: it
+// takes the creator's own video whose storage_url is that URL (the gallery
+// lists storage_url as the item's url, and an upload returns it), and the
+// caller still runs assertOwnVideo on it. Remove once every front sends the id.
+const findOwnVideoByUrl = async ({knex, owner, url}) => {
+    const value = String(url || '').trim();
+    if (!value) {
+        throw new errors.ValidationError({message: 'avatar.video_asset_id (the gallery id of your own video) is required (an older front may send file_url for now).', code: 'MEDIA_AVATAR_INVALID_INPUT'});
+    }
+    const row = owner && await knex('social_media_assets')
+        .where({storage_url: value, user_id: owner, owner_scope: 'user'})
+        .whereNull('group_id')
+        .orderBy('created_at', 'desc')
+        .first('id');
+    if (!row) {
+        // So a URL form the transition does not know (another host, a query)
+        // shows up in the logs, not only as the user's 403. No URL is logged.
+        logging.warn('[social-ai-media-jobs] media_avatar: file_url matched no own video of the creator (transition path)');
+        throw new errors.NoPermissionError({message: 'Only a video you uploaded to your own area can be used.'});
+    }
+    return row.id;
 };
 
 // A remake reuses the voice and face clips of a job the creator can read
@@ -769,10 +793,20 @@ const controller = {
             // One language for the estimate and the stored job.
             const lang = String(payload.target_lang || '').trim() || 'ja';
             const validated = avatarPayload.validateMediaAvatarInput(payload.avatar, {lang});
+            // The video (plan §9.2): only the creator's own, uploaded to their
+            // own area — the same rule as clip-presenter, so not an admin's
+            // pick for someone else either. Its URL and file name come from
+            // the asset, never from the request's file_url.
+            if (currentUserId && currentUserId !== owner) {
+                throw new errors.NoPermissionError({message: 'An avatar video can only be made for yourself (it uses your own video).'});
+            }
+            const videoAssetId = validated.videoAssetId || await findOwnVideoByUrl({knex, owner, url: payload.input_asset_url});
+            const video = await assertOwnVideo({knex}, owner, videoAssetId, 'avatar.video_asset_id');
             const presenter = await resolvePresenter({knex, actor: owner, validated});
             await assertBaseJob({knex, actor: owner, baseJobId: validated.baseJobId});
             const avatar = {
                 ...validated.avatar,
+                video_asset_id: video.id,
                 presenter: {...validated.avatar.presenter, ...presenter},
                 voice: {
                     ...validated.avatar.voice,
@@ -786,6 +820,8 @@ const controller = {
             const rest = {...payload};
             delete rest.avatar;
             delete rest.job_type;
+            delete rest.input_asset_url;
+            delete rest.input_file_name;
             let created;
             await knex.transaction(async (trx) => {
                 await budget.assertMonthlyBudget(trx, {month: costMonth, chargeMicros: estimateMicros, newVideo: true});
@@ -793,6 +829,8 @@ const controller = {
                 created = await models.SocialAiMediaJob.add({
                     ...rest,
                     job_type: avatarPayload.AVATAR_JOB_TYPE,
+                    input_asset_url: video.storage_url,
+                    input_file_name: String(video.original_filename || String(video.storage_url).split('/').pop() || '').slice(0, 255) || null,
                     // The voice language (the column is required).
                     target_lang: lang,
                     status: 'queued',
