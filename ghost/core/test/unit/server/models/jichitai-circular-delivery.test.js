@@ -45,6 +45,16 @@ describe('Unit: models/jichitai_circular_delivery', function () {
         should.equal(result.id, 'existing-row');
     });
 
+    it('markRead: 実物の SQLite の形（code は SQLITE_CONSTRAINT・メッセージに UNIQUE constraint failed）も既読として扱う', async function () {
+        const save = sinon.stub().rejects(Object.assign(new Error('SQLITE_CONSTRAINT: UNIQUE constraint failed: jichitai_circular_deliveries.post_id, jichitai_circular_deliveries.member_id'), {code: 'SQLITE_CONSTRAINT'}));
+        sinon.stub(models.JichitaiCircularDelivery, 'forge').returns({save});
+        sinon.stub(models.JichitaiCircularDelivery, 'findOne').resolves({id: 'existing-row'});
+
+        const result = await models.JichitaiCircularDelivery.markRead('p', 'm');
+
+        should.equal(result.id, 'existing-row');
+    });
+
     it('markRead: 外部キー違反（存在しない post_id / member_id）は投げる', async function () {
         const save = sinon.stub().rejects(Object.assign(new Error('FOREIGN KEY constraint failed'), {code: 'SQLITE_CONSTRAINT'}));
         sinon.stub(models.JichitaiCircularDelivery, 'forge').returns({save});

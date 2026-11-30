@@ -4,11 +4,13 @@
 // read_at（最初に読んだ日時）と created_at を分けて持つのは、将来「既読の取り消し・付け直し」に
 // read_at だけを更新できるようにするため（今は同じ値になる）。
 const ObjectId = require('bson-objectid').default;
+const ghostBookshelf = require('./base');
 
 /**
  * 一意制約違反か（重複のときだけ true）。
  * **SQLite は外部キー違反も `SQLITE_CONSTRAINT` 系のコードになる**ので、コードだけで決めない
- * （MySQL は `ER_DUP_ENTRY` / `ER_NO_REFERENCED_ROW_2` で分かれる）。
+ * （node-sqlite3 は `UNIQUE constraint failed` のメッセージで返すことが多い。MySQL は
+ * `ER_DUP_ENTRY` / `ER_NO_REFERENCED_ROW_2` で分かれる）。
  */
 const isUniqueViolation = (error) => {
     const code = String((error && error.code) || '');
@@ -17,7 +19,6 @@ const isUniqueViolation = (error) => {
         code === 'SQLITE_CONSTRAINT_UNIQUE' ||
         message.includes('UNIQUE constraint failed');
 };
-const ghostBookshelf = require('./base');
 
 const JichitaiCircularDelivery = ghostBookshelf.Model.extend({
     tableName: 'jichitai_circular_deliveries',
