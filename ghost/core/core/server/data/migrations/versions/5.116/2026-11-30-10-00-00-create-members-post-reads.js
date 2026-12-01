@@ -1,6 +1,6 @@
 const {addTable} = require('../../utils');
 
-module.exports = addTable('jichitai_circular_deliveries', {
+module.exports = addTable('members_post_reads', {
     id: {type: 'string', maxlength: 24, nullable: false, primary: true},
     post_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'posts.id', cascadeDelete: true},
     member_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'members.id', cascadeDelete: true},

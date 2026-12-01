@@ -2,7 +2,7 @@ const models = require('../../../../core/server/models');
 const should = require('should');
 const sinon = require('sinon');
 
-describe('Unit: models/jichitai_circular_delivery', function () {
+describe('Unit: models/members_post_reads', function () {
     before(models.init);
 
     afterEach(function () {
@@ -11,9 +11,9 @@ describe('Unit: models/jichitai_circular_delivery', function () {
 
     it('markRead: post_id・member_id・read_at・created_at を付けて insert する', async function () {
         const save = sinon.stub().resolves({id: 'new-row'});
-        const forge = sinon.stub(models.JichitaiCircularDelivery, 'forge').returns({save});
+        const forge = sinon.stub(models.MemberPostRead, 'forge').returns({save});
 
-        const result = await models.JichitaiCircularDelivery.markRead('p'.repeat(24), 'm'.repeat(24));
+        const result = await models.MemberPostRead.markRead('p'.repeat(24), 'm'.repeat(24));
 
         should.equal(result.id, 'new-row');
         const attributes = forge.args[0][0];
@@ -26,10 +26,10 @@ describe('Unit: models/jichitai_circular_delivery', function () {
 
     it('markRead: 一意制約で弾かれたら（既読）既存の行を返す', async function () {
         const save = sinon.stub().rejects(Object.assign(new Error('duplicate'), {code: 'ER_DUP_ENTRY'}));
-        sinon.stub(models.JichitaiCircularDelivery, 'forge').returns({save});
-        const findOne = sinon.stub(models.JichitaiCircularDelivery, 'findOne').resolves({id: 'existing-row'});
+        sinon.stub(models.MemberPostRead, 'forge').returns({save});
+        const findOne = sinon.stub(models.MemberPostRead, 'findOne').resolves({id: 'existing-row'});
 
-        const result = await models.JichitaiCircularDelivery.markRead('p', 'm');
+        const result = await models.MemberPostRead.markRead('p', 'm');
 
         should.equal(result.id, 'existing-row');
         should.deepEqual(findOne.args[0][0], {post_id: 'p', member_id: 'm'});
@@ -37,31 +37,31 @@ describe('Unit: models/jichitai_circular_delivery', function () {
 
     it('markRead: SQLite の一意制約（SQLITE_CONSTRAINT_UNIQUE）も既読として既存行を返す', async function () {
         const save = sinon.stub().rejects(Object.assign(new Error('UNIQUE constraint failed: post_id, member_id'), {code: 'SQLITE_CONSTRAINT_UNIQUE'}));
-        sinon.stub(models.JichitaiCircularDelivery, 'forge').returns({save});
-        sinon.stub(models.JichitaiCircularDelivery, 'findOne').resolves({id: 'existing-row'});
+        sinon.stub(models.MemberPostRead, 'forge').returns({save});
+        sinon.stub(models.MemberPostRead, 'findOne').resolves({id: 'existing-row'});
 
-        const result = await models.JichitaiCircularDelivery.markRead('p', 'm');
+        const result = await models.MemberPostRead.markRead('p', 'm');
 
         should.equal(result.id, 'existing-row');
     });
 
     it('markRead: 実物の SQLite の形（code は SQLITE_CONSTRAINT・メッセージに UNIQUE constraint failed）も既読として扱う', async function () {
-        const save = sinon.stub().rejects(Object.assign(new Error('SQLITE_CONSTRAINT: UNIQUE constraint failed: jichitai_circular_deliveries.post_id, jichitai_circular_deliveries.member_id'), {code: 'SQLITE_CONSTRAINT'}));
-        sinon.stub(models.JichitaiCircularDelivery, 'forge').returns({save});
-        sinon.stub(models.JichitaiCircularDelivery, 'findOne').resolves({id: 'existing-row'});
+        const save = sinon.stub().rejects(Object.assign(new Error('SQLITE_CONSTRAINT: UNIQUE constraint failed: members_post_reads.post_id, members_post_reads.member_id'), {code: 'SQLITE_CONSTRAINT'}));
+        sinon.stub(models.MemberPostRead, 'forge').returns({save});
+        sinon.stub(models.MemberPostRead, 'findOne').resolves({id: 'existing-row'});
 
-        const result = await models.JichitaiCircularDelivery.markRead('p', 'm');
+        const result = await models.MemberPostRead.markRead('p', 'm');
 
         should.equal(result.id, 'existing-row');
     });
 
     it('markRead: 外部キー違反（存在しない post_id / member_id）は投げる', async function () {
         const save = sinon.stub().rejects(Object.assign(new Error('FOREIGN KEY constraint failed'), {code: 'SQLITE_CONSTRAINT'}));
-        sinon.stub(models.JichitaiCircularDelivery, 'forge').returns({save});
-        const findOne = sinon.stub(models.JichitaiCircularDelivery, 'findOne').resolves(null);
+        sinon.stub(models.MemberPostRead, 'forge').returns({save});
+        const findOne = sinon.stub(models.MemberPostRead, 'findOne').resolves(null);
 
         try {
-            await models.JichitaiCircularDelivery.markRead('p', 'm');
+            await models.MemberPostRead.markRead('p', 'm');
             should.fail('エラーになるはず');
         } catch (error) {
             should.equal(error.message, 'FOREIGN KEY constraint failed');
@@ -71,10 +71,10 @@ describe('Unit: models/jichitai_circular_delivery', function () {
     });
 
     it('markRead: それ以外のエラーは投げる（飲み込まない）', async function () {
-        sinon.stub(models.JichitaiCircularDelivery, 'forge').returns({save: sinon.stub().rejects(new Error('boom'))});
+        sinon.stub(models.MemberPostRead, 'forge').returns({save: sinon.stub().rejects(new Error('boom'))});
 
         try {
-            await models.JichitaiCircularDelivery.markRead('p', 'm');
+            await models.MemberPostRead.markRead('p', 'm');
             should.fail('エラーになるはず');
         } catch (error) {
             should.equal(error.message, 'boom');

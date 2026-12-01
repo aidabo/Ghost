@@ -1,8 +1,8 @@
-// 自治会: 回覧の既読（会員ごとに 1 行）。
-// 世帯・班・住所・名前は持たない（個人情報を最小にする。front の docs/planning/jichitai-tenant-plan.md 5.5）。
+// 会員が Post を読んだ記録（会員ごとに 1 行。どの機能の記事でも使える共通の仕組み）。
 // 一意は (post_id, member_id) を **DB の一意制約で守る**。API は重複したときに何もしない（既存行を返す）。
 // read_at（最初に読んだ日時）と created_at を分けて持つのは、将来「既読の取り消し・付け直し」に
 // read_at だけを更新できるようにするため（今は同じ値になる）。
+// 記事・会員を消したら行も消える（cascadeDelete。個人情報を残さない）。
 const ObjectId = require('bson-objectid').default;
 const ghostBookshelf = require('./base');
 
@@ -21,8 +21,8 @@ const isUniqueViolation = (error) => {
         message.includes('UNIQUE constraint failed');
 };
 
-const JichitaiCircularDelivery = ghostBookshelf.Model.extend({
-    tableName: 'jichitai_circular_deliveries',
+const MemberPostRead = ghostBookshelf.Model.extend({
+    tableName: 'members_post_reads',
 
     defaults() {
         return {
@@ -61,5 +61,5 @@ const JichitaiCircularDelivery = ghostBookshelf.Model.extend({
 });
 
 module.exports = {
-    JichitaiCircularDelivery: ghostBookshelf.model('JichitaiCircularDelivery', JichitaiCircularDelivery)
+    MemberPostRead: ghostBookshelf.model('MemberPostRead', MemberPostRead)
 };
