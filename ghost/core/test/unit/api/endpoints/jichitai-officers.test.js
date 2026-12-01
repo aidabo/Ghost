@@ -5,6 +5,7 @@ const ghostBookshelf = require('../../../../core/server/models/base');
 const membersService = require('../../../../core/server/services/members');
 const logging = require('@tryghost/logging');
 const officers = require('../../../../core/server/api/endpoints/jichitai-officers');
+const {requireDeskRole} = require('../../../../core/server/api/endpoints/utils/jichitai-desk-role');
 
 // 自治会の役員の窓口。未ログインは役職・名前だけ、会員は同意（tel_consent）の行だけ電話つき。
 // 電話は my_config に置かない（Content API の公開の settings に出るため。2026-12-01 決定）。
@@ -228,7 +229,7 @@ describe('Unit: jichitai-officers', function () {
             for (const name of ['Owner', 'Administrator', 'Super Editor', 'Editor']) {
                 models.User.findOne.resolves(userWithRoles(name));
                 const next = nextSpy();
-                await officers.requireDeskRole({user: {id: 'u'.repeat(24)}}, {}, next);
+                await requireDeskRole({user: {id: 'u'.repeat(24)}}, {}, next);
                 should.equal(next.calledOnce, true);
                 should.equal(next.firstCall.args.length, 0);
             }
@@ -238,18 +239,18 @@ describe('Unit: jichitai-officers', function () {
             for (const name of ['Contributor', 'Author']) {
                 models.User.findOne.resolves(userWithRoles(name));
                 const next = nextSpy();
-                await officers.requireDeskRole({user: {id: 'u'.repeat(24)}}, {}, next);
+                await requireDeskRole({user: {id: 'u'.repeat(24)}}, {}, next);
                 should.equal(next.firstCall.args[0].statusCode, 403);
             }
             const next = nextSpy();
-            await officers.requireDeskRole({}, {}, next);
+            await requireDeskRole({}, {}, next);
             should.equal(next.firstCall.args[0].statusCode, 403);
         });
 
         it('確かめられないときは 500 で通さない', async function () {
             models.User.findOne.rejects(new Error('db down'));
             const next = nextSpy();
-            await officers.requireDeskRole({user: {id: 'u'.repeat(24)}}, {}, next);
+            await requireDeskRole({user: {id: 'u'.repeat(24)}}, {}, next);
             should.equal(next.firstCall.args[0].message, 'db down');
         });
     });

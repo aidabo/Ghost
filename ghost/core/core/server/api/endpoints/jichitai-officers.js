@@ -12,7 +12,6 @@
 // 招待で会員を作る運用。誰でも登録できる設定にした場合は、登録しただけの人も同意の行の電話を読める。
 // 絞りたくなったら status・ラベルなどで確かめる。2026-12-01 時点の前提）。
 // 設計: docs/planning/jichitai-tenant-plan.md 4.1・4.2・13.5・未決 21。
-const errors = require('@tryghost/errors');
 const logging = require('@tryghost/logging');
 const models = require('../../models');
 const membersService = require('../../services/members');
@@ -102,33 +101,6 @@ function sendError(res, error, message) {
         return res.status(500).json({errors: [{message}]});
     }
     res.status(status).json({errors: [{message: error?.message || message}]});
-}
-
-/**
- * 机の口（名簿）を使える staff の役割。`authAdminApi` は「ログインしている」ことしか見ないので、
- * **同意の無い電話・メモまで扱うこの口は役割で絞る**（Author・Contributor は不可）。
- * 役職（会長・会計など）では絞らない（計画 7 章: 役職は権限に使わない。実際に動く役員は少ない）。
- */
-const DESK_ROLES = ['Owner', 'Administrator', 'Super Editor', 'Editor'];
-
-/**
- * 役割を確かめる middleware（custom-routes から staff の口に挟む）。
- * ログインしていない・役割が足りないときは 403。確かめられないときは 500（通さない）。
- */
-async function requireDeskRole(req, res, next) {
-    try {
-        if (!req.user?.id) {
-            throw new errors.NoPermissionError({message: 'Authorization failed'});
-        }
-        const user = await models.User.findOne({id: req.user.id}, {withRelated: ['roles']});
-        const roles = user ? user.related('roles').map(role => role.get('name')) : [];
-        if (!roles.some(name => DESK_ROLES.includes(name))) {
-            throw new errors.NoPermissionError({message: 'Authorization failed'});
-        }
-        next();
-    } catch (error) {
-        next(error);
-    }
 }
 
 /** 会員セッション（無ければ null）。未ログインは普通の状態なので 400 も飲む。 */
@@ -228,4 +200,4 @@ async function destroy(req, res) {
     }
 }
 
-module.exports = {publicList, deskList, add, edit, destroy, validateInput, requireDeskRole};
+module.exports = {publicList, deskList, add, edit, destroy, validateInput};

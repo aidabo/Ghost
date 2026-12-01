@@ -2433,6 +2433,71 @@ module.exports = {
         updated_at: {type: 'dateTime', nullable: false}
     },
 
+    // 自治会の世帯（識別だけ。住所・連絡先は持たない）
+    jichitai_households: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        name: {type: 'string', maxlength: 191, nullable: false},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['name']
+        ]
+    },
+
+    // 会員と世帯の結び（1 世帯に複数の会員。1 人は 1 世帯）
+    jichitai_member_households: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        member_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'members.id', cascadeDelete: true},
+        household_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'jichitai_households.id', cascadeDelete: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['member_id']
+        ]
+    },
+
+    // 会費の回（年 3 回の集金）
+    jichitai_fee_rounds: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        year: {type: 'integer', nullable: false, unsigned: true},
+        round: {type: 'integer', nullable: false, unsigned: true},
+        name: {type: 'string', maxlength: 191, nullable: false},
+        amount: {type: 'integer', nullable: true, unsigned: true},
+        due_on: {type: 'dateTime', nullable: true},
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['year', 'round']
+        ]
+    },
+
+    // 会費の支払い（世帯 × 回。下書き → 提出 → 確定。訂正は金額が負の取り消しの行）
+    jichitai_fee_payments: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        round_id: {type: 'string', maxlength: 24, nullable: false, references: 'jichitai_fee_rounds.id'},
+        household_id: {type: 'string', maxlength: 24, nullable: false, references: 'jichitai_households.id'},
+        amount: {type: 'integer', nullable: true},
+        method: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'cash'},
+        paid_on: {type: 'dateTime', nullable: true},
+        band_name: {type: 'string', maxlength: 191, nullable: true},
+        memo: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+        status: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'draft'},
+        reversal_of: {type: 'string', maxlength: 24, nullable: true},
+        reversed_at: {type: 'dateTime', nullable: true},
+        created_by_kind: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'staff'},
+        created_by_id: {type: 'string', maxlength: 24, nullable: true},
+        confirmed_by_kind: {type: 'string', maxlength: 20, nullable: true},
+        confirmed_by_id: {type: 'string', maxlength: 24, nullable: true},
+        confirmed_at: {type: 'dateTime', nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            [['round_id', 'status'], 'jichitai_fee_payments_round_status_idx'],
+            ['household_id']
+        ]
+    },
+
     social_ai_avatar_broadcast_selections: {
         post_id: {type: 'string', maxlength: 24, nullable: false, primary: true, references: 'posts.id', cascadeDelete: true},
         project_id: {type: 'string', maxlength: 24, nullable: true, references: 'social_ai_projects.id', setNullDelete: true},

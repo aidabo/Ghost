@@ -6,6 +6,8 @@ const contentProducts = require('../../../../api/endpoints/content-products-admi
 const memberPostSearch = require('../../../../api/endpoints/member-post-search');
 const postReads = require('../../../../api/endpoints/post-reads');
 const jichitaiOfficers = require('../../../../api/endpoints/jichitai-officers');
+const jichitaiFees = require('../../../../api/endpoints/jichitai-fees');
+const {requireDeskRole} = require('../../../../api/endpoints/utils/jichitai-desk-role');
 
 /**
  * @returns {import('express').Router}
@@ -17,10 +19,28 @@ module.exports = function customApiRoutes(router) {
     // 自治会の役員の名簿（机）。電話はここに置く（my_config には置かない）。
     // authAdminApi は「ログイン」しか見ないので、電話・メモを扱うこの口は requireDeskRole で役割も絞る
     // （Contributor・Author は不可。会長・会計などの役職では絞らない）。
-    router.get('/jichitai/officers', mw.authAdminApi, jichitaiOfficers.requireDeskRole, jichitaiOfficers.deskList);
-    router.post('/jichitai/officers', bodyParser.json({limit: '32kb'}), mw.authAdminApi, jichitaiOfficers.requireDeskRole, jichitaiOfficers.add);
-    router.put('/jichitai/officers/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, jichitaiOfficers.requireDeskRole, jichitaiOfficers.edit);
-    router.del('/jichitai/officers/:id', mw.authAdminApi, jichitaiOfficers.requireDeskRole, jichitaiOfficers.destroy);
+    router.get('/jichitai/officers', mw.authAdminApi, requireDeskRole, jichitaiOfficers.deskList);
+    router.post('/jichitai/officers', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiOfficers.add);
+    router.put('/jichitai/officers/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiOfficers.edit);
+    router.del('/jichitai/officers/:id', mw.authAdminApi, requireDeskRole, jichitaiOfficers.destroy);
+
+    // 自治会の会費（机。staff セッション＋役割）。お金の決まりは 5.4（下書き → 提出 → 確定、訂正は取り消しの行）
+    router.get('/jichitai/households', mw.authAdminApi, requireDeskRole, jichitaiFees.householdsList);
+    router.post('/jichitai/households', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.householdAdd);
+    router.put('/jichitai/households/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.householdEdit);
+    router.del('/jichitai/households/:id', mw.authAdminApi, requireDeskRole, jichitaiFees.householdDestroy);
+
+    router.get('/jichitai/fee-rounds', mw.authAdminApi, requireDeskRole, jichitaiFees.roundsList);
+    router.post('/jichitai/fee-rounds', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.roundAdd);
+    router.put('/jichitai/fee-rounds/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.roundEdit);
+
+    router.get('/jichitai/fee-payments', mw.authAdminApi, requireDeskRole, jichitaiFees.paymentsList);
+    router.post('/jichitai/fee-payments', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.paymentAdd);
+    router.put('/jichitai/fee-payments/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.paymentEdit);
+    router.post('/jichitai/fee-payments/:id/submit', mw.authAdminApi, requireDeskRole, jichitaiFees.paymentSubmit);
+    router.post('/jichitai/fee-payments/:id/return', mw.authAdminApi, requireDeskRole, jichitaiFees.paymentReturn);
+    router.post('/jichitai/fee-payments/:id/confirm', mw.authAdminApi, requireDeskRole, jichitaiFees.paymentConfirm);
+    router.post('/jichitai/fee-payments/:id/reverse', mw.authAdminApi, requireDeskRole, jichitaiFees.paymentReverse);
 
     // Update member last_seen_at via the existing LastSeenAtUpdater (throttled to once/day).
     // Called by the Next.js host when a subscriber member views a page, since the Ghost
