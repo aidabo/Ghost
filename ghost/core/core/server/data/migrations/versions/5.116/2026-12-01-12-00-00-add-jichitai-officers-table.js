@@ -13,6 +13,8 @@ module.exports = addTable('jichitai_officers', {
     tel: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
     tel_consent: {type: 'bool', nullable: false, defaultTo: false},
     note: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+    // 任期（「2026年度」「2026-04〜2027-03」などの自由な文字。名簿の表示のためだけ）
+    term: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
     sort_order: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
     created_at: {type: 'dateTime', nullable: false},
     updated_at: {type: 'dateTime', nullable: false}

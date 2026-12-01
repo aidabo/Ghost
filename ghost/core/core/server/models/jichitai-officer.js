@@ -18,12 +18,13 @@ const JichitaiOfficer = ghostBookshelf.Model.extend({
             tel: '',
             tel_consent: false,
             note: '',
+            term: '',
             sort_order: 0
         };
     }
 }, {
     permittedAttributes: [
-        'id', 'role', 'name', 'tel', 'tel_consent', 'note', 'sort_order', 'created_at', 'updated_at'
+        'id', 'role', 'name', 'tel', 'tel_consent', 'note', 'term', 'sort_order', 'created_at', 'updated_at'
     ],
 
     /**
@@ -48,7 +49,7 @@ const JichitaiOfficer = ghostBookshelf.Model.extend({
     /** 机の一覧（staff）。電話・同意・メモも返す。 */
     async listForDesk() {
         return await ghostBookshelf.knex('jichitai_officers')
-            .select('id', 'role', 'name', 'tel', 'tel_consent', 'note', 'sort_order', 'created_at', 'updated_at')
+            .select('id', 'role', 'name', 'tel', 'tel_consent', 'note', 'term', 'sort_order', 'created_at', 'updated_at')
             .orderBy([{column: 'sort_order', order: 'asc'}, {column: 'created_at', order: 'asc'}]);
     }
 });

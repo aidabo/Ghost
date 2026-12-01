@@ -2427,6 +2427,7 @@ module.exports = {
         tel: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
         tel_consent: {type: 'bool', nullable: false, defaultTo: false},
         note: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+        term: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
         sort_order: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
         created_at: {type: 'dateTime', nullable: false},
         updated_at: {type: 'dateTime', nullable: false}

@@ -110,6 +110,7 @@ describe('Unit: jichitai-officers', function () {
                 tel: '090-0000-0000',
                 tel_consent: true,
                 note: '総務も兼ねる',
+                term: '',
                 sort_order: 0
             });
         });

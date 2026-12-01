@@ -18,6 +18,7 @@ const MAX_ROLE = 191;
 const MAX_NAME = 191;
 const MAX_TEL = 191;
 const MAX_NOTE = 1000;
+const MAX_TERM = 191;
 const MAX_SORT = 100000;
 
 const asText = value => (typeof value === 'string' ? value.trim() : '');
@@ -29,6 +30,7 @@ function validateInput(body) {
     const name = asText(body?.name);
     const tel = asText(body?.tel);
     const note = asText(body?.note);
+    const term = asText(body?.term);
     if (!name) {
         errorsByField.name = '名前を入れてください。';
     } else if (name.length > MAX_NAME) {
@@ -42,6 +44,9 @@ function validateInput(body) {
     }
     if (note.length > MAX_NOTE) {
         errorsByField.note = `メモは ${MAX_NOTE} 文字までです。`;
+    }
+    if (term.length > MAX_TERM) {
+        errorsByField.term = `任期は ${MAX_TERM} 文字までです。`;
     }
     // 同意は true/false だけで受ける（"true" などの文字列は同意とみなさない）。
     const telConsent = body?.tel_consent === true;
@@ -61,7 +66,7 @@ function validateInput(body) {
     return {
         ok: Object.keys(errorsByField).length === 0,
         errors: errorsByField,
-        value: {role, name, tel, tel_consent: consent, note, sort_order: sortOrder}
+        value: {role, name, tel, tel_consent: consent, note, term, sort_order: sortOrder}
     };
 }
 
@@ -73,6 +78,7 @@ function normalizeDeskRow(row) {
         tel: row.tel || '',
         tel_consent: Boolean(row.tel_consent),
         note: row.note || '',
+        term: row.term || '',
         sort_order: Number(row.sort_order || 0)
     };
 }
