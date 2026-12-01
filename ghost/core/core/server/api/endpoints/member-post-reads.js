@@ -54,6 +54,11 @@ async function markRead(req, res) {
         res.json({read: true});
     } catch (error) {
         const status = error?.statusCode || 500;
+        const message = String(error?.message || '');
+        // Ghost の members-ssr は Cookie が無いと 400 を投げる。この口の約束は 403（ログインが必要）にそろえる
+        if (status === 400 && message.includes('ghost-members-ssr')) {
+            return res.status(403).json({errors: [{message: 'Member session is required.'}]});
+        }
         if (status >= 500) {
             // 500 は中身（SQL・表名）を出さない。本当のエラーは Ghost のログに残す
             logging.error(error);

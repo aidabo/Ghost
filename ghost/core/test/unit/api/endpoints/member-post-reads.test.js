@@ -71,6 +71,13 @@ describe('Unit: member-post-reads', function () {
         should.equal(markStub.called, false);
     });
 
+    it('Ghost の Cookie 無し（400 ghost-members-ssr）は 403 にそろえる', async function () {
+        memberStub.rejects(Object.assign(new Error('Cookie ghost-members-ssr not found'), {statusCode: 400}));
+        const res = await run({post_id: fakePost().id});
+        should.equal(res.statusCode, 403);
+        should.equal(markStub.called, false);
+    });
+
     it('公開でない・id の形が違う・Post が無いときは 404（既読を付けない）', async function () {
         postStub.resolves(fakePost({visibility: 'members'}));
         let res = await run({post_id: fakePost().id});
