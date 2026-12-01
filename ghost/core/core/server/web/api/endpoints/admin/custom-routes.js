@@ -5,6 +5,7 @@ const mw = require('./middleware');
 const contentProducts = require('../../../../api/endpoints/content-products-admin');
 const memberPostSearch = require('../../../../api/endpoints/member-post-search');
 const postReads = require('../../../../api/endpoints/post-reads');
+const jichitaiOfficers = require('../../../../api/endpoints/jichitai-officers');
 
 /**
  * @returns {import('express').Router}
@@ -12,6 +13,12 @@ const postReads = require('../../../../api/endpoints/post-reads');
 module.exports = function customApiRoutes(router) {
     // Post の既読の集計（人数だけ。誰が読んだかは返さない）
     router.get('/post-reads/:post_id', mw.authAdminApi, postReads.summary);
+
+    // 自治会の役員の名簿（机。staff セッションだけ）。電話はここに置く（my_config には置かない）
+    router.get('/jichitai/officers', mw.authAdminApi, jichitaiOfficers.deskList);
+    router.post('/jichitai/officers', bodyParser.json({limit: '32kb'}), mw.authAdminApi, jichitaiOfficers.add);
+    router.put('/jichitai/officers/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, jichitaiOfficers.edit);
+    router.del('/jichitai/officers/:id', mw.authAdminApi, jichitaiOfficers.destroy);
 
     // Update member last_seen_at via the existing LastSeenAtUpdater (throttled to once/day).
     // Called by the Next.js host when a subscriber member views a page, since the Ghost
