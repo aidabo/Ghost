@@ -7,6 +7,7 @@ const memberPostSearch = require('../../../../api/endpoints/member-post-search')
 const postReads = require('../../../../api/endpoints/post-reads');
 const jichitaiOfficers = require('../../../../api/endpoints/jichitai-officers');
 const jichitaiFees = require('../../../../api/endpoints/jichitai-fees');
+const jichitaiSchedule = require('../../../../api/endpoints/jichitai-schedule');
 const {requireDeskRole} = require('../../../../api/endpoints/utils/jichitai-desk-role');
 
 /**
@@ -46,6 +47,23 @@ module.exports = function customApiRoutes(router) {
     router.get('/jichitai/member-households', mw.authAdminApi, requireDeskRole, jichitaiFees.memberHouseholdsList);
     router.put('/jichitai/member-households/:member_id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.memberHouseholdSet);
     router.del('/jichitai/member-households/:member_id', mw.authAdminApi, requireDeskRole, jichitaiFees.memberHouseholdDelete);
+
+    // 自治会の年間予定・ToDo・理事会の出欠（机。staff＋役割）。レジュメの本文は下書きの Post（#理事会）
+    router.get('/jichitai/schedule-entries', mw.authAdminApi, requireDeskRole, jichitaiSchedule.entriesList);
+    router.post('/jichitai/schedule-entries', bodyParser.json({limit: '64kb'}), mw.authAdminApi, requireDeskRole, jichitaiSchedule.entryAdd);
+    router.post('/jichitai/schedule-entries/copy', bodyParser.json({limit: '16kb'}), mw.authAdminApi, requireDeskRole, jichitaiSchedule.entriesCopy);
+    router.put('/jichitai/schedule-entries/:id', bodyParser.json({limit: '64kb'}), mw.authAdminApi, requireDeskRole, jichitaiSchedule.entryEdit);
+    router.del('/jichitai/schedule-entries/:id', mw.authAdminApi, requireDeskRole, jichitaiSchedule.entryDestroy);
+
+    router.get('/jichitai/todos', mw.authAdminApi, requireDeskRole, jichitaiSchedule.todosList);
+    router.post('/jichitai/todos', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiSchedule.todoAdd);
+    router.put('/jichitai/todos/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiSchedule.todoEdit);
+    router.post('/jichitai/todos/:id/done', mw.authAdminApi, requireDeskRole, jichitaiSchedule.todoDone);
+    router.post('/jichitai/todos/:id/open', mw.authAdminApi, requireDeskRole, jichitaiSchedule.todoOpen);
+    router.del('/jichitai/todos/:id', mw.authAdminApi, requireDeskRole, jichitaiSchedule.todoDestroy);
+
+    router.get('/jichitai/meetings/:post_id/attendance', mw.authAdminApi, requireDeskRole, jichitaiSchedule.attendanceList);
+    router.put('/jichitai/meetings/:post_id/attendance/:officer_id', bodyParser.json({limit: '8kb'}), mw.authAdminApi, requireDeskRole, jichitaiSchedule.attendanceSet);
 
     // Update member last_seen_at via the existing LastSeenAtUpdater (throttled to once/day).
     // Called by the Next.js host when a subscriber member views a page, since the Ghost
