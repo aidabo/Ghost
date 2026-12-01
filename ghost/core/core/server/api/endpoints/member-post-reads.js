@@ -11,6 +11,7 @@ const errors = require('@tryghost/errors');
 const logging = require('@tryghost/logging');
 const models = require('../../models');
 const membersService = require('../../services/members');
+const {isPubliclyReadablePost} = require('./utils/public-post');
 
 const OBJECT_ID_RE = /^[0-9a-f]{24}$/i;
 
@@ -30,12 +31,9 @@ async function readablePost(postId) {
     if (!post) {
         return null;
     }
-    // 対象は「**だれでも読める**公開・掲載中の Post」だけ（defaultFilter が付けていた条件を全部やり直す）:
-    // type=post・status=published・visibility=public・public_post=true。
-    // public_post=false は「非公開のグループの中の記事」（会員でも、そのグループの外には出さない）。
-    // メール配信だけの `sent`・会員限定・下書き・Page も対象外。
-    if (post.get('type') !== 'post' || post.get('status') !== 'published' ||
-        post.get('visibility') !== 'public' || post.get('public_post') !== true) {
+    // 対象は「**だれでも読める**公開・掲載中の Post」だけ（判定は utils/public-post.js に 1 つ。
+    // context 無しの findOne の defaultFilters（models/post.js）と同じ条件をやり直している）。
+    if (!isPubliclyReadablePost(post)) {
         return null;
     }
     return post;

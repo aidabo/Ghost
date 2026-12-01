@@ -8,6 +8,7 @@ const errors = require('@tryghost/errors');
 const logging = require('@tryghost/logging');
 const db = require('../../data/db');
 const models = require('../../models');
+const {isPubliclyReadablePost} = require('./utils/public-post');
 
 const OBJECT_ID_RE = /^[0-9a-f]{24}$/i;
 
@@ -20,10 +21,8 @@ async function summary(req, res) {
         // 存在しない・公開していない Post に「0 人」を返さない（打ち間違いを誤表示しない）。
         // context を付けない findOne は既定の絞り込みが掛かるので、内部の context で引いて条件を明示する。
         const post = await models.Post.findOne({id: postId}, {context: {internal: true}});
-        // defaultFilter が付けていた条件を全部やり直す（type・published・public・public_post=true）。
-        // public_post=false は非公開グループの中の記事なので、外から数を返さない。
-        if (!post || post.get('type') !== 'post' || post.get('status') !== 'published' ||
-            post.get('visibility') !== 'public' || post.get('public_post') !== true) {
+        // だれでも読める Post だけ（判定は utils/public-post.js。models/post.js の defaultFilters と同じ条件）
+        if (!isPubliclyReadablePost(post)) {
             throw new errors.NotFoundError({message: 'Post not found.'});
         }
         const readRow = await db.knex('members_post_reads')
