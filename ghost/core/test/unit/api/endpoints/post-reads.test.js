@@ -7,8 +7,8 @@ const summaryEndpoint = require('../../../../core/server/api/endpoints/post-read
 
 // Post の既読の集計（人数だけ）。
 
-function fakePost({type = 'post', status = 'published', visibility = 'public'} = {}) {
-    return {id: 'a'.repeat(24), get: (key) => ({type, status, visibility}[key]), visibility};
+function fakePost({type = 'post', status = 'published', visibility = 'public', publicPost = true} = {}) {
+    return {id: 'a'.repeat(24), get: (key) => ({type, status, visibility, public_post: publicPost}[key]), visibility};
 }
 
 function fakeRes() {
@@ -92,6 +92,12 @@ describe('Unit: post-reads', function () {
 
         // Page は対象外
         postStub.resolves(fakePost({type: 'page'}));
+        res = fakeRes();
+        await summaryEndpoint.summary({params: {post_id: 'a'.repeat(24)}}, res);
+        should.equal(res.statusCode, 404);
+
+        // 非公開グループの中の記事も対象外
+        postStub.resolves(fakePost({publicPost: false}));
         res = fakeRes();
         await summaryEndpoint.summary({params: {post_id: 'a'.repeat(24)}}, res);
         should.equal(res.statusCode, 404);
