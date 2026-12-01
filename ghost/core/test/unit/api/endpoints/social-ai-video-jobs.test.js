@@ -684,6 +684,12 @@ describe('Video jobs and avatar consents', function () {
             const again = await jobs.add.query(addFrame(USER, {payload: story([OWN_PHOTO, upper], {base_job_id: base.id})}));
             assert.equal(again.status, 'queued');
             await rejects(jobs.add.query(addFrame(OTHER, {payload: story([OTHER_IN_GROUP], {base_job_id: base.id})})), {errorType: 'NoPermissionError'});
+            const video = 'e'.repeat(24);
+            await database('social_media_assets').insert({
+                id: video, user_id: USER, group_id: null, owner_scope: 'user', storage_key: `gallery/${video}.mp4`,
+                storage_key_hash: video, storage_url: `https://example.test/${video}.mp4`, asset_type: ' Video ', created_at: '2026-01-01 00:00:00'
+            });
+            await rejects(jobs.add.query(addFrame(USER, {payload: story([OWN_PHOTO, video])})), {code: 'VIDEO_JOB_PHOTO_NOT_IMAGE'});
         });
     });
 
