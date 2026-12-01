@@ -8,17 +8,18 @@ const logging = require('@tryghost/logging');
 const db = require('../../data/db');
 const models = require('../../models');
 
-const POST_ID_RE = /^[0-9a-f]{24}$/i;
+const OBJECT_ID_RE = /^[0-9a-f]{24}$/i;
 
 async function summary(req, res) {
     try {
         const postId = String(req.params.post_id || '').trim();
-        if (!POST_ID_RE.test(postId)) {
+        if (!OBJECT_ID_RE.test(postId)) {
             throw new errors.NotFoundError({message: 'Post not found.'});
         }
-        // 存在しない Post に「0 人」を返さない（id の打ち間違いを誤表示しない）
-        const post = await models.Post.findOne({id: postId});
-        if (!post) {
+        // 存在しない・公開していない Post に「0 人」を返さない（打ち間違いを誤表示しない）。
+        // context を付けない findOne は既定の絞り込みが掛かるので、内部の context で引いて条件を明示する。
+        const post = await models.Post.findOne({id: postId}, {context: {internal: true}});
+        if (!post || post.get('status') !== 'published' || post.get('visibility') !== 'public') {
             throw new errors.NotFoundError({message: 'Post not found.'});
         }
         const readRow = await db.knex('members_post_reads')

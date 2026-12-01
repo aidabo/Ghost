@@ -11,11 +11,11 @@ const logging = require('@tryghost/logging');
 const models = require('../../models');
 const membersService = require('../../services/members');
 
-const POST_ID_RE = /^[0-9a-f]{24}$/i;
+const OBJECT_ID_RE = /^[0-9a-f]{24}$/i;
 
 async function getMember(req, res) {
     const member = await membersService.ssr.getMemberDataFromSession(req, res);
-    if (!member?.id || !POST_ID_RE.test(String(member.id))) {
+    if (!member?.id || !OBJECT_ID_RE.test(String(member.id))) {
         throw new errors.NoPermissionError({message: 'Member session is required.'});
     }
     return member;
@@ -23,12 +23,13 @@ async function getMember(req, res) {
 
 /** 会員に見せてよい記事か（公開・掲載中）。出せないときは null。 */
 async function readablePost(postId) {
-    const post = await models.Post.findOne({id: postId});
+    // context を付けない findOne は既定の絞り込み（type:post・published・public_post:true）が掛かり、
+    // グループの記事などが常に 404 になる。ここは**内部の context** で引き、条件は下で明示的に見る。
+    const post = await models.Post.findOne({id: postId}, {context: {internal: true}});
     if (!post) {
         return null;
     }
-    // `Post.findOne` は context が無いと status: 'published' を自動で付けるので、
-    // ここに来るのは published だけ（メール配信だけの `sent` は対象外でよい）。
+    // 対象は「公開・掲載中の Post」だけ（メール配信だけの `sent` や、会員限定・下書きは対象外）
     if (post.get('status') !== 'published' || post.get('visibility') !== 'public') {
         return null;
     }
@@ -39,7 +40,7 @@ async function markRead(req, res) {
     try {
         const member = await getMember(req, res);
         const postId = String(req.params.post_id || '').trim();
-        if (!POST_ID_RE.test(postId)) {
+        if (!OBJECT_ID_RE.test(postId)) {
             throw new errors.NotFoundError({message: 'Post not found.'});
         }
         const post = await readablePost(postId);
