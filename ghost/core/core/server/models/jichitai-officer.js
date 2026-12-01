@@ -33,8 +33,10 @@ const JichitaiOfficer = ghostBookshelf.Model.extend({
      * メモはどちらでも返さない（画面に出さない決まり）。
      */
     async listForReader({withTel} = {}) {
+        // 未ログインのときは **tel 列を DB から読まない**（「返さない」を構造で保証する）
+        const columns = withTel ? ['id', 'role', 'name', 'tel', 'tel_consent'] : ['id', 'role', 'name'];
         const rows = await ghostBookshelf.knex('jichitai_officers')
-            .select('id', 'role', 'name', 'tel', 'tel_consent')
+            .select(...columns)
             .orderBy([{column: 'sort_order', order: 'asc'}, {column: 'created_at', order: 'asc'}]);
         return rows
             .filter(row => String(row.name || '').trim())

@@ -33,9 +33,13 @@ const row = (overrides = {}) => ({
     tel: '090-0000-0000',
     tel_consent: true,
     note: '総務も兼ねる',
+    term: '2026年度',
     sort_order: 0,
     ...overrides
 });
+
+// bookshelf のモデルは値をプロパティとして持たない（id 以外）。応答に使うときは toJSON() を通す。
+const fakeModel = data => ({id: data.id, toJSON: () => data});
 
 describe('Unit: jichitai-officers', function () {
     before(function () {
@@ -49,8 +53,8 @@ describe('Unit: jichitai-officers', function () {
         membersService.ssr = {getMemberDataFromSession: sinon.stub().rejects(Object.assign(new Error('Cookie ghost-members-ssr not found'), {statusCode: 400}))};
         sinon.stub(models.JichitaiOfficer, 'listForReader').resolves([]);
         sinon.stub(models.JichitaiOfficer, 'listForDesk').resolves([]);
-        sinon.stub(models.JichitaiOfficer, 'add').resolves(row());
-        sinon.stub(models.JichitaiOfficer, 'edit').resolves(row());
+        sinon.stub(models.JichitaiOfficer, 'add').resolves(fakeModel(row()));
+        sinon.stub(models.JichitaiOfficer, 'edit').resolves(fakeModel(row()));
         sinon.stub(models.JichitaiOfficer, 'findOne').resolves({id: row().id});
         sinon.stub(models.JichitaiOfficer, 'destroy').resolves();
         // 500 のテストが意図的に出すログを黙らせる（出力を汚さない）
@@ -110,7 +114,7 @@ describe('Unit: jichitai-officers', function () {
                 tel: '090-0000-0000',
                 tel_consent: true,
                 note: '総務も兼ねる',
-                term: '',
+                term: '2026年度',
                 sort_order: 0
             });
         });
@@ -147,16 +151,42 @@ describe('Unit: jichitai-officers', function () {
             should.equal(Boolean(res.body.errors[0].details.sort_order), true);
         });
 
-        it('変更: id の形が違う・行が無いときは 404', async function () {
+        it('任期は 191 文字まで', async function () {
+            const res = fakeRes();
+            await officers.add({body: {name: '山田', term: 'あ'.repeat(192)}}, res);
+            should.equal(res.statusCode, 400);
+            should.equal(Boolean(res.body.errors[0].details.term), true);
+        });
+
+        it('追加の応答は、保存した値（toJSON）を返す', async function () {
+            models.JichitaiOfficer.add.resolves(fakeModel(row({role: '会計', name: '佐藤', term: '2027年度', sort_order: 2})));
+            const res = fakeRes();
+            await officers.add({body: {name: '佐藤', role: '会計', term: '2027年度', sort_order: 2}}, res);
+            should.equal(res.statusCode, 201);
+            should.equal(models.JichitaiOfficer.add.args[0][0].term, '2027年度');
+            should.deepEqual(res.body.officer, {
+                id: row().id,
+                role: '会計',
+                name: '佐藤',
+                tel: '090-0000-0000',
+                tel_consent: true,
+                note: '総務も兼ねる',
+                term: '2027年度',
+                sort_order: 2
+            });
+        });
+
+        it('変更: id の形が違う・行が無い（model の 404）ときは 404', async function () {
             let res = fakeRes();
             await officers.edit({params: {id: 'not-an-id'}, body: {name: '山田'}}, res);
             should.equal(res.statusCode, 404);
 
-            models.JichitaiOfficer.findOne.resolves(null);
+            // model の edit が行を見つけられないとき（Ghost の NotFoundError）
+            models.JichitaiOfficer.edit.rejects(Object.assign(new Error('NotFoundError'), {statusCode: 404, errorType: 'NotFoundError'}));
             res = fakeRes();
             await officers.edit({params: {id: row().id}, body: {name: '山田'}}, res);
             should.equal(res.statusCode, 404);
-            should.equal(models.JichitaiOfficer.edit.called, false);
+            should.equal(res.body.errors[0].message, 'Officer not found.');
         });
 
         it('変更: 入力が正しければ編集して返す', async function () {
@@ -178,6 +208,49 @@ describe('Unit: jichitai-officers', function () {
             res = fakeRes();
             await officers.destroy({params: {id: row().id}}, res);
             should.equal(res.statusCode, 404);
+        });
+    });
+
+    describe('requireDeskRole（staff の役割）', function () {
+        const nextSpy = () => {
+            const next = sinon.stub();
+            return next;
+        };
+        const userWithRoles = (...names) => ({
+            related: () => names.map(name => ({get: () => name}))
+        });
+
+        beforeEach(function () {
+            sinon.stub(models.User, 'findOne');
+        });
+
+        it('Editor・Administrator などの役割は通す', async function () {
+            for (const name of ['Owner', 'Administrator', 'Super Editor', 'Editor']) {
+                models.User.findOne.resolves(userWithRoles(name));
+                const next = nextSpy();
+                await officers.requireDeskRole({user: {id: 'u'.repeat(24)}}, {}, next);
+                should.equal(next.calledOnce, true);
+                should.equal(next.firstCall.args.length, 0);
+            }
+        });
+
+        it('Contributor・Author・ログイン無しは 403（通さない）', async function () {
+            for (const name of ['Contributor', 'Author']) {
+                models.User.findOne.resolves(userWithRoles(name));
+                const next = nextSpy();
+                await officers.requireDeskRole({user: {id: 'u'.repeat(24)}}, {}, next);
+                should.equal(next.firstCall.args[0].statusCode, 403);
+            }
+            const next = nextSpy();
+            await officers.requireDeskRole({}, {}, next);
+            should.equal(next.firstCall.args[0].statusCode, 403);
+        });
+
+        it('確かめられないときは 500 で通さない', async function () {
+            models.User.findOne.rejects(new Error('db down'));
+            const next = nextSpy();
+            await officers.requireDeskRole({user: {id: 'u'.repeat(24)}}, {}, next);
+            should.equal(next.firstCall.args[0].message, 'db down');
         });
     });
 
