@@ -116,6 +116,9 @@ describe('video job payload: photo-story (video-photo-story-plan PR 1)', functio
     it('refuses a video over VIDEO_JOB_MAX_SECONDS (VIDEO_JOB_TOO_LONG)', function () {
         process.env.VIDEO_JOB_MAX_SECONDS = '7';
         failsWith(() => validateVideoJobPayload(story({lines: []})), 'VIDEO_JOB_TOO_LONG');
+        // Exactly the limit passes: 8 photos without narration = 28 s.
+        process.env.VIDEO_JOB_MAX_SECONDS = '28';
+        assert.equal(validateVideoJobPayload(story({scenes: scenes(8), lines: []})).estimate.video_seconds, 28);
     });
 
     it('takes 1 to 8 photos (VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS)', function () {
@@ -126,6 +129,8 @@ describe('video job payload: photo-story (video-photo-story-plan PR 1)', functio
         const silent = validateVideoJobPayload(story({scenes: scenes(8), lines: []})).estimate;
         assert.equal(silent.i2v_seconds, 28);
         assert.equal(silent.cost_usd, 2.8);
+        // Only at 720P: 1080P is 1.5x, 4.20 USD.
+        failsWith(() => validateVideoJobPayload(story({scenes: scenes(8), lines: [], i2v: {resolution: '1080P', people_consent: true}})), 'VIDEO_JOB_BUDGET_EXCEEDED');
         failsWith(() => validateVideoJobPayload(story({scenes: scenes(9), lines: []})), 'VIDEO_JOB_TOO_LARGE');
         process.env.VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS = '2';
         failsWith(() => validateVideoJobPayload(story({scenes: scenes(3), lines: []})), 'VIDEO_JOB_TOO_LARGE');
