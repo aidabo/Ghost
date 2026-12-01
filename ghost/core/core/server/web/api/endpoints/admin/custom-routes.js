@@ -4,11 +4,15 @@ const bodyParser = require('body-parser');
 const mw = require('./middleware');
 const contentProducts = require('../../../../api/endpoints/content-products-admin');
 const memberPostSearch = require('../../../../api/endpoints/member-post-search');
+const postReads = require('../../../../api/endpoints/post-reads');
 
 /**
  * @returns {import('express').Router}
  */
 module.exports = function customApiRoutes(router) {
+    // Post の既読の集計（人数だけ。誰が読んだかは返さない）
+    router.get('/post-reads/:post_id', mw.authAdminApi, postReads.summary);
+
     // Update member last_seen_at via the existing LastSeenAtUpdater (throttled to once/day).
     // Called by the Next.js host when a subscriber member views a page, since the Ghost
     // monolithic frontend middleware (site.js) is bypassed in our Next.js setup.

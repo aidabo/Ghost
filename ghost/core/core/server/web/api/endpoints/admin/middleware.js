@@ -27,6 +27,10 @@ const notImplemented = function notImplemented(req, res, next) {
     const allowlisted = {
         site: ['GET'],
         posts: ['GET', 'PUT', 'DELETE', 'POST'],
+        // Post の既読の集計（人数だけ）。統合キー（custom integration）でも GET できる。
+        // 注意: 許可は `post-reads` という範囲で効く。今後 /post-reads/... に GET を足すと、
+        // 統合キーからも自動で呼べる（人の情報を返す GET を足すときは、ここを見直す）
+        'post-reads': ['GET'],
         pages: ['GET', 'PUT', 'DELETE', 'POST'],
         images: ['POST'],
         webhooks: ['POST', 'PUT', 'DELETE'],
