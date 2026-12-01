@@ -2475,7 +2475,7 @@ module.exports = {
     // 会費の支払い（世帯 × 回。下書き → 提出 → 確定。訂正は金額が負の取り消しの行）
     jichitai_fee_payments: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        round_id: {type: 'string', maxlength: 24, nullable: false, references: 'jichitai_fee_rounds.id', cascadeDelete: true},
+        round_id: {type: 'string', maxlength: 24, nullable: false, references: 'jichitai_fee_rounds.id'},
         household_id: {type: 'string', maxlength: 24, nullable: false, references: 'jichitai_households.id'},
         amount: {type: 'integer', nullable: true},
         method: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'cash'},

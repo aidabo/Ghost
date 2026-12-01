@@ -198,19 +198,32 @@ describe('Unit: jichitai-fees', function () {
             should.equal(inserted.method, 'transfer');
         });
 
-        it('変更: 下書き以外は 409（提出した行は差し戻す）', async function () {
+        it('変更: 下書き以外は 409（提出した行は差し戻す。条件付き更新で競合も防ぐ）', async function () {
+            models.JichitaiFeePayment.updateIfStatus.resolves(null);
             models.JichitaiFeePayment.findById.resolves(paymentRow({status: 'submitted'}));
             const res = fakeRes();
             await fees.paymentEdit({params: {id: ID}, body: {amount: 7000}}, res);
             should.equal(res.statusCode, 409);
+            should.deepEqual(models.JichitaiFeePayment.updateIfStatus.args[0][1], ['draft']);
+            // 状態を見ずに上書きする edit は使わない（確かめてから書くまでの競合を作らない）
             should.equal(models.JichitaiFeePayment.edit.called, false);
         });
 
-        it('変更: 下書きなら直せる', async function () {
+        it('変更: 下書きなら直せる（条件付き更新で draft のときだけ）', async function () {
+            models.JichitaiFeePayment.updateIfStatus.resolves(paymentRow({amount: 7000}));
             const res = fakeRes();
             await fees.paymentEdit({params: {id: ID}, body: {amount: 7000}}, res);
             should.equal(res.statusCode, 200);
-            should.equal(models.JichitaiFeePayment.edit.args[0][0].amount, 7000);
+            should.equal(models.JichitaiFeePayment.updateIfStatus.args[0][2].amount, 7000);
+            should.equal(res.body.payment.amount, 7000);
+        });
+
+        it('変更: 行が無ければ 404', async function () {
+            models.JichitaiFeePayment.updateIfStatus.resolves(null);
+            models.JichitaiFeePayment.findById.resolves(undefined);
+            const res = fakeRes();
+            await fees.paymentEdit({params: {id: ID}, body: {amount: 7000}}, res);
+            should.equal(res.statusCode, 404);
         });
 
         it('提出・差し戻し・確定: 状態が合わなければ 409、合えば 200', async function () {

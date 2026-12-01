@@ -6,7 +6,8 @@ const {addTable} = require('../../utils');
 
 module.exports = addTable('jichitai_fee_payments', {
     id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-    round_id: {type: 'string', maxlength: 24, nullable: false, references: 'jichitai_fee_rounds.id', cascadeDelete: true},
+    // 回を消しても支払いの行は消さない（確定した行は消さない。計画 5.4）
+    round_id: {type: 'string', maxlength: 24, nullable: false, references: 'jichitai_fee_rounds.id'},
     household_id: {type: 'string', maxlength: 24, nullable: false, references: 'jichitai_households.id'},
     amount: {type: 'integer', nullable: true},
     method: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'cash'},

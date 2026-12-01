@@ -82,7 +82,10 @@ function validateRoundInput(body) {
     return {ok: Object.keys(details).length === 0, details, value: {year, round, name, amount, due_on: dueOn}};
 }
 
-/** 支払いの入力（金額は必須。method は既定 cash）。`withRefs` のとき回と世帯の id も確かめる。 */
+/**
+ * 支払いの入力（金額は必須。method は既定 cash）。`withRefs` のとき回と世帯の id も確かめる。
+ * **PUT は全体を置き換える**（省いた項目は既定値に戻る。変えるときは画面が全項目を送る）。
+ */
 function validatePaymentInput(body, {withRefs}) {
     const details = {};
     const value = {};
@@ -314,16 +317,17 @@ async function paymentEdit(req, res) {
         return invalid(res, input.details);
     }
     try {
-        const existing = await models.JichitaiFeePayment.findById(id);
-        if (!existing) {
-            return res.status(404).json({errors: [{message: 'Fee payment not found.'}]});
-        }
-        // 出した行・確定した行・取り消しの行は直せない（差し戻すか、取り消しの行を足す。計画 5.4）
-        if (existing.status !== 'draft') {
+        // **条件付き更新**（確かめてから書くまでの間に、別の人が提出・確定しても上書きしない。計画 5.4）。
+        // 出した行・確定した行・取り消しの行は直せない（差し戻すか、取り消しの行を足す）。
+        const payment = await models.JichitaiFeePayment.updateIfStatus(id, ['draft'], {...input.value, updated_at: new Date()});
+        if (!payment) {
+            const existing = await models.JichitaiFeePayment.findById(id);
+            if (!existing) {
+                return res.status(404).json({errors: [{message: 'Fee payment not found.'}]});
+            }
             return res.status(409).json({errors: [{message: '下書きだけ直せます（提出した行は差し戻してください）。'}]});
         }
-        const payment = await models.JichitaiFeePayment.edit({...input.value, updated_at: new Date()}, {id});
-        res.json({payment: payment.toJSON ? payment.toJSON() : payment});
+        res.json({payment});
     } catch (error) {
         sendError(res, error, 'Failed to edit jichitai fee payment.');
     }
