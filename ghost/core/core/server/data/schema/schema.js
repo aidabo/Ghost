@@ -2571,6 +2571,24 @@ module.exports = {
         ]
     },
 
+    // 行事の当日表（時刻 × 何を × 役割。is_public の行だけ公開の口が返す）
+    jichitai_event_shifts: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        event_post_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'posts.id', cascadeDelete: true},
+        date: {type: 'dateTime', nullable: true},
+        start_time: {type: 'string', maxlength: 5, nullable: false},
+        end_time: {type: 'string', maxlength: 5, nullable: true},
+        title: {type: 'string', maxlength: 191, nullable: false},
+        note: {type: 'string', maxlength: 500, nullable: false, defaultTo: ''},
+        roles: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+        is_public: {type: 'bool', nullable: false, defaultTo: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            ['event_post_id', 'is_public']
+        ]
+    },
+
     social_ai_avatar_broadcast_selections: {
         post_id: {type: 'string', maxlength: 24, nullable: false, primary: true, references: 'posts.id', cascadeDelete: true},
         project_id: {type: 'string', maxlength: 24, nullable: true, references: 'social_ai_projects.id', setNullDelete: true},
