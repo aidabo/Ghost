@@ -2498,6 +2498,59 @@ module.exports = {
         ]
     },
 
+    // 自治会の年間予定（役員向け。is_public の行だけ公開の口が返す）
+    jichitai_schedule_entries: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        fiscal_year: {type: 'integer', nullable: false, unsigned: true},
+        date: {type: 'dateTime', nullable: false},
+        start_time: {type: 'string', maxlength: 5, nullable: true},
+        end_time: {type: 'string', maxlength: 5, nullable: true},
+        title: {type: 'string', maxlength: 191, nullable: false},
+        kind: {type: 'string', maxlength: 40, nullable: false, defaultTo: ''},
+        place: {type: 'string', maxlength: 191, nullable: true},
+        note: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+        is_public: {type: 'bool', nullable: false, defaultTo: false},
+        post_id: {type: 'string', maxlength: 24, nullable: true},
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            [['fiscal_year', 'date'], 'jichitai_schedule_entries_year_date_idx'],
+            ['is_public']
+        ]
+    },
+
+    // 自治会の ToDo
+    jichitai_todos: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        title: {type: 'string', maxlength: 191, nullable: false},
+        assignee: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
+        due_on: {type: 'dateTime', nullable: true},
+        status: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'open'},
+        done_at: {type: 'dateTime', nullable: true},
+        meeting_post_id: {type: 'string', maxlength: 24, nullable: true},
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            ['status'],
+            ['due_on']
+        ]
+    },
+
+    // 理事会の出欠（レジュメの本文は Post）
+    jichitai_meeting_attendance: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        meeting_post_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'posts.id', cascadeDelete: true},
+        officer_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'jichitai_officers.id', cascadeDelete: true},
+        status: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'absent'},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['meeting_post_id', 'officer_id']
+        ]
+    },
+
     // 自治会の花代（寄付）。公開の口は is_public の行だけで、寄付者名は返さない
     jichitai_donations: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
