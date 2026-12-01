@@ -1,0 +1,49 @@
+// 自治会の花代（寄付。計画 15.3）。
+//
+// - 机: 全部の列（寄付者名・メモ・公開の印）。金額別の一覧と札に使う
+// - 公開の口: **is_public が真の行だけ**、金額・種類・行事・品物だけを返す
+//   （**寄付者名は未決 19 が決まるまでサーバー側で伏せる**。メモ・日付も返さない）
+const ObjectId = require('bson-objectid').default;
+const ghostBookshelf = require('./base');
+
+const JichitaiDonation = ghostBookshelf.Model.extend({
+    tableName: 'jichitai_donations',
+    defaults() {
+        return {
+            id: ObjectId().toHexString(),
+            event: '',
+            donor_name: '',
+            amount: 0,
+            kind: 'cash',
+            note: '',
+            is_public: false
+        };
+    }
+}, {
+    permittedAttributes: [
+        'id', 'event', 'donor_name', 'amount', 'kind', 'item', 'note', 'is_public',
+        'received_on', 'created_by', 'created_at', 'updated_at'
+    ],
+
+    /** 机の一覧（行事・金額の大きい順）。 */
+    async list() {
+        return await ghostBookshelf.knex('jichitai_donations')
+            .select('id', 'event', 'donor_name', 'amount', 'kind', 'item', 'note', 'is_public', 'received_on')
+            .orderBy([{column: 'event', order: 'asc'}, {column: 'amount', order: 'desc'}, {column: 'created_at', order: 'asc'}]);
+    },
+
+    /**
+     * 公開の口。is_public の行だけ。**寄付者名は返さない**（未決 19 が決まるまで。
+     * 決まったら、この select に donor_name を足すだけで済むように、伏せる場所はここ 1 か所）。
+     */
+    async listPublic() {
+        return await ghostBookshelf.knex('jichitai_donations')
+            .select('event', 'amount', 'kind', 'item')
+            .where('is_public', true)
+            .orderBy([{column: 'event', order: 'asc'}, {column: 'amount', order: 'desc'}]);
+    }
+});
+
+module.exports = {
+    JichitaiDonation: ghostBookshelf.model('JichitaiDonation', JichitaiDonation)
+};
