@@ -183,7 +183,7 @@ const parseRoles = (value) => {
 const JichitaiEventShift = ghostBookshelf.Model.extend({
     tableName: 'jichitai_event_shifts',
     defaults() {
-        return {...withId(), note: '', roles: '[]', is_public: true};
+        return {...withId(), note: '', roles: '[]', is_public: false};
     }
 }, {
     permittedAttributes: ['id', 'event_post_id', 'date', 'start_time', 'end_time', 'title', 'note', 'roles', 'is_public', 'created_at', 'updated_at'],

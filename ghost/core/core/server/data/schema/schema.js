@@ -2581,7 +2581,7 @@ module.exports = {
         title: {type: 'string', maxlength: 191, nullable: false},
         note: {type: 'string', maxlength: 500, nullable: false, defaultTo: ''},
         roles: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
-        is_public: {type: 'bool', nullable: false, defaultTo: true},
+        is_public: {type: 'bool', nullable: false, defaultTo: false},
         created_at: {type: 'dateTime', nullable: false},
         updated_at: {type: 'dateTime', nullable: false},
         '@@INDEXES@@': [

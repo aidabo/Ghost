@@ -2,9 +2,12 @@
 //
 // - 机（staff＋requireDeskRole）: `GET/POST /jichitai/events/:post_id/shifts`、`PUT/DELETE /jichitai/events/:post_id/shifts/:id`
 // - 公開（members app・未ログイン可）: `GET /members/api/jichitai/events/:post_id/shifts` は
-//   **is_public が真の行だけ**を、時刻・何を・メモ・**役割だけ**で返す（氏名は持たない）
+//   **is_public が真の行だけ**を、時刻・何を・メモ・**役割だけ**で返す（氏名は持たない）。
+//   ただし **note（メモ）も外に出る**ので、机で書く人は個人名をメモに書かない（運用の注意）。
+//   公開の口は行事の Post が**公開・掲載中**のときだけ返す（下書き・予約・members 限定は 404）。
 const logging = require('@tryghost/logging');
 const models = require('../../models');
+const {isPubliclyReadablePost} = require('./utils/public-post');
 
 const OBJECT_ID_RE = /^[0-9a-f]{24}$/i;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -49,6 +52,9 @@ function validateShift(body) {
     }
     if (endTime && !TIME_RE.test(endTime)) {
         details.end_time = '終了は 09:30 の形で入れてください。';
+    } else if (endTime && TIME_RE.test(startTime) && endTime < startTime) {
+        // 文字列比較でよい（どちらも HH:MM の 0 詰め）
+        details.end_time = '終了は開始より後にしてください。';
     }
     if (!title) {
         details.title = '何をするかを入れてください。';
@@ -86,7 +92,7 @@ function validateShift(body) {
             title,
             note,
             roles: JSON.stringify([...new Set(roles)]),
-            is_public: body?.is_public !== false
+            is_public: body?.is_public === true
         }
     };
 }
@@ -175,6 +181,11 @@ async function publicList(req, res) {
         return notFound(res, 'Event not found.');
     }
     try {
+        // 公開・掲載中（だれでも読める）の行事だけ返す（下書き・予約・members 限定は 404）
+        const post = await models.Post.findOne({id: postId}, {context: {internal: true}, require: false});
+        if (!isPubliclyReadablePost(post)) {
+            return notFound(res, 'Event not found.');
+        }
         res.json({shifts: await models.JichitaiEventShift.listPublicForEvent(postId)});
     } catch (error) {
         logging.error(error);

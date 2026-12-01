@@ -27,13 +27,19 @@ const POST_ID = 'c'.repeat(24);
 const ID = 'a'.repeat(24);
 const fakeModel = data => ({id: data.id, toJSON: () => data});
 
+// 公開の判定（isPubliclyReadablePost）は model の get を使う
+const fakePost = ({type = 'post', status = 'published', visibility = 'public', publicPost = true} = {}) => ({
+    id: POST_ID,
+    get: (key) => ({type, status, visibility, public_post: publicPost}[key])
+});
+
 describe('Unit: jichitai-event-shifts', function () {
     before(function () {
         models.init();
     });
 
     beforeEach(function () {
-        sinon.stub(models.Post, 'findOne').resolves({id: POST_ID});
+        sinon.stub(models.Post, 'findOne').resolves(fakePost());
         sinon.stub(models.JichitaiEventShift, 'listForEvent').resolves([]);
         sinon.stub(models.JichitaiEventShift, 'listPublicForEvent').resolves([]);
         sinon.stub(models.JichitaiEventShift, 'add').resolves(fakeModel({id: ID}));
@@ -69,12 +75,18 @@ describe('Unit: jichitai-event-shifts', function () {
             should.equal(Boolean(result.details.roles), true);
         });
 
-        it('公開は既定で true・false は受け、文字列は 400', function () {
-            should.equal(shifts.validateShift({start_time: '09:00', title: '山車'}).value.is_public, true);
-            should.equal(shifts.validateShift({start_time: '09:00', title: '山車', is_public: false}).value.is_public, false);
+        it('公開は既定で false（明示の true だけ公開）・文字列は 400', function () {
+            should.equal(shifts.validateShift({start_time: '09:00', title: '山車'}).value.is_public, false);
+            should.equal(shifts.validateShift({start_time: '09:00', title: '山車', is_public: true}).value.is_public, true);
             const bad = shifts.validateShift({start_time: '09:00', title: '山車', is_public: 'true'});
             should.equal(bad.ok, false);
             should.equal(Boolean(bad.details.is_public), true);
+        });
+
+        it('終了が開始より前なら 400', function () {
+            const result = shifts.validateShift({start_time: '15:10', end_time: '09:00', title: '山車'});
+            should.equal(result.ok, false);
+            should.equal(Boolean(result.details.end_time), true);
         });
     });
 
@@ -99,6 +111,14 @@ describe('Unit: jichitai-event-shifts', function () {
             const res = fakeRes();
             await shifts.edit({params: {post_id: POST_ID, id: ID}, body: {start_time: '09:00', title: '山車'}}, res);
             should.equal(res.statusCode, 404);
+        });
+
+        it('公開の口: 下書きの行事は 404（行を返さない）', async function () {
+            models.Post.findOne.resolves(fakePost({status: 'draft'}));
+            const res = fakeRes();
+            await shifts.publicList({params: {post_id: POST_ID}}, res);
+            should.equal(res.statusCode, 404);
+            should.equal(models.JichitaiEventShift.listPublicForEvent.called, false);
         });
 
         it('公開の口: model の公開の一覧をそのまま返す（役割だけ）', async function () {
