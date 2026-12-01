@@ -2551,6 +2551,26 @@ module.exports = {
         ]
     },
 
+    // 自治会の花代（寄付）。公開の口は is_public の行だけで、寄付者名は返さない
+    jichitai_donations: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        event: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
+        donor_name: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
+        amount: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        kind: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'cash'},
+        item: {type: 'string', maxlength: 191, nullable: true},
+        note: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+        is_public: {type: 'bool', nullable: false, defaultTo: false},
+        received_on: {type: 'dateTime', nullable: true},
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            ['event'],
+            ['is_public']
+        ]
+    },
+
     social_ai_avatar_broadcast_selections: {
         post_id: {type: 'string', maxlength: 24, nullable: false, primary: true, references: 'posts.id', cascadeDelete: true},
         project_id: {type: 'string', maxlength: 24, nullable: true, references: 'social_ai_projects.id', setNullDelete: true},
