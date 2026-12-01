@@ -5,7 +5,8 @@
 // Page（`type: 'page'`）は対象外（`type: 'post'` だけ）。
 //
 // 呼び出し: `POST /members/api/posts/:post_id/read`（Cookie＝会員セッションが必須）。
-// 応答: 成功 `{"read": true}` / 403 会員セッションが無い / 404 記事が無い・公開でない。
+// 応答: 成功 `{"read": true}` / 403 会員セッションが無い（Cookie が無い・署名が不正なときも）/
+// 404 記事が無い・公開でない。
 
 const errors = require('@tryghost/errors');
 const logging = require('@tryghost/logging');
@@ -16,7 +17,17 @@ const {isPubliclyReadablePost} = require('./utils/public-post');
 const OBJECT_ID_RE = /^[0-9a-f]{24}$/i;
 
 async function getMember(req, res) {
-    const member = await membersService.ssr.getMemberDataFromSession(req, res);
+    let member;
+    try {
+        member = await membersService.ssr.getMemberDataFromSession(req, res);
+    } catch (error) {
+        // Ghost の members-ssr は Cookie が無い・署名が不正なときに 400 を投げる。
+        // この口の約束は 403（ログインが必要）なので、ここで 1 か所だけ直す。
+        if (error?.statusCode === 400 && String(error?.message || '').includes('ghost-members-ssr')) {
+            throw new errors.NoPermissionError({message: 'Member session is required.'});
+        }
+        throw error;
+    }
     if (!member?.id || !OBJECT_ID_RE.test(String(member.id))) {
         throw new errors.NoPermissionError({message: 'Member session is required.'});
     }
