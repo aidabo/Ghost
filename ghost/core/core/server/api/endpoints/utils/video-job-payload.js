@@ -43,7 +43,7 @@ const envNumber = (name, fallback) => {
 };
 
 const limits = () => ({
-    templateIds: String(process.env.VIDEO_JOB_TEMPLATE_IDS || 'intro,memories,clip-presenter')
+    templateIds: String(process.env.VIDEO_JOB_TEMPLATE_IDS || 'intro,memories,clip-presenter,photo-story')
         .split(',').map(id => id.trim()).filter(Boolean),
     maxScenes: envNumber('VIDEO_JOB_MAX_SCENES', 30),
     maxLines: envNumber('VIDEO_JOB_MAX_LINES', 40),
@@ -62,7 +62,9 @@ const limits = () => ({
     // 1.5x (the provider's price ratio).
     i2vEnabled: String(process.env.VIDEO_JOB_I2V_ENABLED || '').toLowerCase() === 'true',
     t2vEnabled: String(process.env.VIDEO_JOB_T2V_ENABLED || '').toLowerCase() === 'true',
-    i2vSecondCostUsd: envNumber('VIDEO_JOB_I2V_SECOND_COST_USD', 0.10)
+    i2vSecondCostUsd: envNumber('VIDEO_JOB_I2V_SECOND_COST_USD', 0.10),
+    // photo-story (front docs/planning/video-photo-story-plan.md §12 の 2): 8 photos.
+    photoStoryMaxPhotos: envNumber('VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS', 8)
 });
 
 // i2v / t2v (video-i2v-plan §2). The host decides model, resolution and the
@@ -81,6 +83,18 @@ const I2V_API_MAX_SECONDS = 15;
 const I2V_DEFAULT_MAX_SECONDS = 5;
 const I2V_PROMPT_MAX = 5000;
 const SCENE_PROMPT_MAX = 1000;
+
+// photo-story (front docs/planning/video-photo-story-plan.md §3, §4, §7):
+// photos in any number, one narration (`lines` not tied to a photo), one prompt
+// and a voice. The worker makes N-1 links (photo k -> photo k+1) and decides the
+// shape, motion and fit itself, so the payload carries none of them.
+const STORY_TEMPLATE = 'photo-story';
+const STORY_FIELDS = new Set(['template_id', 'template_version', 'lang', 'scenes', 'lines', 'voice', 'i2v', 'base_job_id']);
+const STORY_SCENE_FIELDS = new Set(['key', 'image_asset_id']);
+const STORY_LINE_FIELDS = new Set(['key', 'text']);
+const STORY_I2V_FIELDS = new Set(['model', 'prompt', 'resolution', 'duck_model_audio', 'people_consent']);
+// A link's seconds when there is no narration (plan §4: today's default).
+const STORY_SILENT_LINK_SECONDS = 5;
 
 const fail = (message, code = 'VIDEO_JOB_INVALID_PAYLOAD') => {
     throw new errors.ValidationError({message, code});
@@ -158,6 +172,24 @@ const readingSeconds = scene => ([...`${scene.title || ''}${scene.body || ''}`.r
 const wholeSeconds = seconds => Math.ceil(Math.round(seconds * 10) / 10);
 
 const isClipPayload = payload => isObject(payload) && payload.template_id === CLIP_TEMPLATE && isObject(payload.clip);
+const isStoryPayload = payload => isObject(payload) && payload.template_id === STORY_TEMPLATE;
+
+// photo-story's layout (plan §4): K = max(1, N-1) links, each
+// d = clamp(ceil((S + 0.6) / K), 2, 15) seconds where S is the narration's
+// estimated speech; 5 s without narration. `tooLong`: the narration does not fit
+// in K x 15 s. The worker recounts d from the voice it made.
+const storyLayout = (payload) => {
+    const photos = Array.isArray(payload.scenes) ? payload.scenes.filter(isObject).length : 0;
+    const links = Math.max(1, photos - 1);
+    const rate = speechRate(payload);
+    const lines = Array.isArray(payload.lines) ? payload.lines : [];
+    const spoken = lines.reduce((acc, line) => acc + lineSeconds(line, rate), 0);
+    const needed = spoken > 0 ? spoken + SCENE_GAP_SECONDS : 0;
+    const linkSeconds = spoken > 0
+        ? Math.min(I2V_API_MAX_SECONDS, Math.max(I2V_MIN_SECONDS, wholeSeconds(needed / links)))
+        : STORY_SILENT_LINK_SECONDS;
+    return {photos, links, linkSeconds, needed, tooLong: needed > links * I2V_API_MAX_SECONDS};
+};
 
 // The clip's length after the trim (seconds).
 const clipSeconds = (clip) => {
@@ -210,6 +242,10 @@ const videoSeconds = (payload) => {
     if (isClipPayload(payload)) {
         return wholeSeconds(clipVideoSeconds(payload));
     }
+    if (isStoryPayload(payload)) {
+        const {links, linkSeconds} = storyLayout(payload);
+        return links * linkSeconds;
+    }
     if (!isObject(payload) || !Array.isArray(payload.scenes)) {
         return 0;
     }
@@ -237,6 +273,12 @@ const clipCap = (payload) => {
  */
 const genSeconds = (payload) => {
     const out = {i2v_clips: 0, i2v_seconds: 0, t2v_clips: 0, t2v_seconds: 0};
+    if (isStoryPayload(payload)) {
+        const {links, linkSeconds} = storyLayout(payload);
+        out.i2v_clips = links;
+        out.i2v_seconds = links * linkSeconds;
+        return out;
+    }
     if (!hasKind(payload)) {
         return out;
     }
@@ -363,6 +405,110 @@ const validateGen = (payload, cfg) => {
     }
 };
 
+const validateVoice = (payload) => {
+    if (payload.voice === undefined || payload.voice === null) {
+        return;
+    }
+    if (!isObject(payload.voice)) {
+        fail('voice must be an object.');
+    }
+    if (payload.voice.provider !== undefined && !VOICE_PROVIDERS.includes(payload.voice.provider)) {
+        fail(`voice.provider must be one of ${VOICE_PROVIDERS.join(', ')}.`);
+    }
+    optionalText(payload.voice.voice, 'voice.voice', 100);
+    const tempo = payload.voice.tempo;
+    if (tempo !== undefined && (typeof tempo !== 'number' || tempo < 0.5 || tempo > 2)) {
+        fail('voice.tempo must be a number between 0.5 and 2.');
+    }
+};
+
+const onlyFields = (value, allowed, field) => {
+    Object.keys(value).forEach((name) => {
+        if (!allowed.has(name)) {
+            fail(`${field}${name} is not allowed for ${STORY_TEMPLATE}.`);
+        }
+    });
+};
+
+// The length and cost checks every template shares (after its shape is checked).
+const assertLengthAndCost = (payload, cfg, cost) => {
+    const maxVideoSeconds = serviceLimits().maxVideoSeconds;
+    if (cost.video_seconds > maxVideoSeconds) {
+        fail(`The video would be about ${cost.video_seconds} seconds; at most ${maxVideoSeconds} seconds are allowed.`, 'VIDEO_JOB_TOO_LONG');
+    }
+    if (cost.cost_usd > cfg.maxCostUsd) {
+        fail(`Estimated cost ${cost.cost_usd} USD is over the limit of ${cfg.maxCostUsd} USD.`, 'VIDEO_JOB_BUDGET_EXCEEDED');
+    }
+};
+
+// photo-story (plan §7). Returns the same shape as validateVideoJobPayload.
+const validatePhotoStory = (payload, cfg) => {
+    onlyFields(payload, STORY_FIELDS, '');
+    const maxPhotos = cfg.photoStoryMaxPhotos;
+    if (!Array.isArray(payload.scenes) || payload.scenes.length < 1 || payload.scenes.length > maxPhotos) {
+        fail(`scenes must have 1-${maxPhotos} photos.`, 'VIDEO_JOB_TOO_LARGE');
+    }
+    uniqueKeys(payload.scenes, 'scenes');
+    const assetIds = payload.scenes.map((scene, index) => {
+        onlyFields(scene, STORY_SCENE_FIELDS, `scenes[${index}].`);
+        const id = optionalAssetId(scene.image_asset_id, `scenes[${index}].image_asset_id`);
+        if (!id) {
+            fail(`scenes[${index}].image_asset_id is required.`);
+        }
+        return id;
+    });
+
+    const lines = payload.lines === undefined ? [] : payload.lines;
+    if (!Array.isArray(lines) || lines.length > cfg.maxLines) {
+        fail(`lines must have at most ${cfg.maxLines} entries.`, 'VIDEO_JOB_TOO_LARGE');
+    }
+    uniqueKeys(lines, 'lines');
+    lines.forEach((line, index) => {
+        onlyFields(line, STORY_LINE_FIELDS, `lines[${index}].`);
+        if (typeof line.text !== 'string' || !line.text.trim() || line.text.length > cfg.maxLineChars) {
+            fail(`lines[${index}].text must be 1-${cfg.maxLineChars} characters. Split long lines.`, 'VIDEO_JOB_LINE_TOO_LONG');
+        }
+    });
+
+    validateVoice(payload);
+
+    if (!cfg.i2vEnabled) {
+        fail('Image-to-video is not enabled.', 'VIDEO_JOB_I2V_DISABLED');
+    }
+    const i2v = payload.i2v === undefined || payload.i2v === null ? {} : payload.i2v;
+    if (!isObject(i2v)) {
+        fail('i2v must be an object.');
+    }
+    onlyFields(i2v, STORY_I2V_FIELDS, 'i2v.');
+    if (i2v.model !== undefined && (typeof i2v.model !== 'string' || !MODEL.test(i2v.model))) {
+        fail('i2v.model must be a model name.');
+    }
+    optionalText(i2v.prompt, 'i2v.prompt', I2V_PROMPT_MAX);
+    optionalChoice(i2v.resolution, 'i2v.resolution', RESOLUTIONS);
+    if (i2v.resolution === undefined || i2v.resolution === null) {
+        i2v.resolution = '720P';
+    }
+    if (i2v.duck_model_audio === undefined) {
+        i2v.duck_model_audio = true;
+    } else if (typeof i2v.duck_model_audio !== 'boolean') {
+        fail('i2v.duck_model_audio must be true or false.');
+    }
+    if (i2v.people_consent !== true) {
+        fail('A photo video needs the creator to confirm that the people in the photos agreed (i2v.people_consent).', 'VIDEO_JOB_PEOPLE_CONSENT_REQUIRED');
+    }
+    payload.i2v = i2v;
+
+    const baseJobId = optionalAssetId(payload.base_job_id, 'base_job_id');
+
+    if (storyLayout(payload).tooLong) {
+        fail('The narration is too long for these photos. Shorten it or add photos.', 'narration_too_long');
+    }
+    const cost = estimate(payload);
+    assertLengthAndCost(payload, cfg, cost);
+
+    return {payload, consentId: null, photoAssetId: null, baseJobId, assetIds: [...new Set(assetIds)], clipAssetId: null, estimate: cost};
+};
+
 const nonNegativeNumber = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 // The clip-presenter fields (allow-listed). Returns the video's asset id; the
@@ -452,6 +598,9 @@ const validateVideoJobPayload = (payload) => {
         fail(`aspect must be one of ${ASPECTS.join(', ')}.`);
     }
     optionalText(payload.lang, 'lang', 16);
+    if (payload.template_id === STORY_TEMPLATE) {
+        return validatePhotoStory(payload, cfg);
+    }
 
     if (!Array.isArray(payload.scenes) || payload.scenes.length < 1 || payload.scenes.length > cfg.maxScenes) {
         fail(`scenes must have 1-${cfg.maxScenes} entries.`, 'VIDEO_JOB_TOO_LARGE');
@@ -494,19 +643,7 @@ const validateVideoJobPayload = (payload) => {
     const clipAssetId = isClip ? validateClip(payload, lines, cfg) : null;
     validateGen(payload, cfg);
 
-    if (payload.voice !== undefined && payload.voice !== null) {
-        if (!isObject(payload.voice)) {
-            fail('voice must be an object.');
-        }
-        if (payload.voice.provider !== undefined && !VOICE_PROVIDERS.includes(payload.voice.provider)) {
-            fail(`voice.provider must be one of ${VOICE_PROVIDERS.join(', ')}.`);
-        }
-        optionalText(payload.voice.voice, 'voice.voice', 100);
-        const tempo = payload.voice.tempo;
-        if (tempo !== undefined && (typeof tempo !== 'number' || tempo < 0.5 || tempo > 2)) {
-            fail('voice.tempo must be a number between 0.5 and 2.');
-        }
-    }
+    validateVoice(payload);
 
     // avatar: absent / null = no presenter at all. With a photo it may be a still
     // presenter (lipsync false; a talking face is refused). `motion` is the
@@ -551,12 +688,7 @@ const validateVideoJobPayload = (payload) => {
     if (isClip && cost.video_seconds > maxVideoSeconds) {
         fail(`With the lines the video would be about ${cost.video_seconds} seconds; at most ${maxVideoSeconds} seconds are allowed.`, 'narration_too_long');
     }
-    if (cost.video_seconds > maxVideoSeconds) {
-        fail(`The video would be about ${cost.video_seconds} seconds; at most ${maxVideoSeconds} seconds are allowed.`, 'VIDEO_JOB_TOO_LONG');
-    }
-    if (cost.cost_usd > cfg.maxCostUsd) {
-        fail(`Estimated cost ${cost.cost_usd} USD is over the limit of ${cfg.maxCostUsd} USD.`, 'VIDEO_JOB_BUDGET_EXCEEDED');
-    }
+    assertLengthAndCost(payload, cfg, cost);
 
     // Every gallery asset the worker will read. The endpoint checks that the
     // creator may use each one (utils/video-asset-access.js).

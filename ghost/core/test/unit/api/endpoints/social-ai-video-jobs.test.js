@@ -640,6 +640,39 @@ describe('Video jobs and avatar consents', function () {
         });
     });
 
+    describe('photo-story (front video-photo-story-plan PR 1)', function () {
+        const story = (scenes, extra = {}) => ({
+            template_id: 'photo-story',
+            template_version: 1,
+            lang: 'ja',
+            scenes: scenes.map((id, index) => ({key: `p${index + 1}`, image_asset_id: id})),
+            lines: [{key: 'l1', text: 'あ'.repeat(15)}, {key: 'l2', text: 'い'.repeat(15)}],
+            voice: {provider: 'qwen', voice: 'Ono Anna', tempo: 0.85},
+            i2v: {model: 'wan2.7-i2v', prompt: 'a slow camera move', people_consent: true},
+            ...extra
+        });
+
+        it('accepts the creator\'s photos and a group photo, holds K x d seconds and one item per line', async function () {
+            process.env.VIDEO_JOB_I2V_ENABLED = 'true';
+            const job = await jobs.add.query(addFrame(USER, {payload: story([OWN_PHOTO, OTHER_IN_GROUP, OWN_PHOTO])}));
+            assert.equal(job.status, 'queued');
+            const row = await database('social_ai_video_jobs').where({id: job.id}).first();
+            // 2 links x 3 s x 0.10 + 2 lines x 0.002
+            assert.equal(Number(row.cost_estimate_micros), 604000);
+            assert.deepEqual(JSON.parse(row.items).map(item => item.key), ['l1', 'l2']);
+            assert.equal(JSON.parse(row.payload).i2v.resolution, '720P');
+        });
+
+        it('refuses another user\'s private photo, a video in place of a photo, and runs only when i2v is on', async function () {
+            process.env.VIDEO_JOB_I2V_ENABLED = 'true';
+            await rejects(jobs.add.query(addFrame(USER, {payload: story([OWN_PHOTO, OTHER_PRIVATE])})), {errorType: 'NoPermissionError'});
+            await rejects(jobs.add.query(addFrame(USER, {payload: story([OWN_PHOTO, OWN_VIDEO])})), {code: 'VIDEO_JOB_PHOTO_NOT_IMAGE'});
+            delete process.env.VIDEO_JOB_I2V_ENABLED;
+            await rejects(jobs.add.query(addFrame(USER, {payload: story([OWN_PHOTO])})), {code: 'VIDEO_JOB_I2V_DISABLED'});
+            assert.equal(await database('social_ai_video_jobs').first(), undefined);
+        });
+    });
+
     describe('gallery asset access (no IDOR through the worker)', function () {
         it('refuses another user\'s private scene image and avatar photo, lipsync or not', async function () {
             await rejects(jobs.add.query(addFrame(USER, {payload: basePayload({scenes: [{key: 's1', image_asset_id: OTHER_PRIVATE}]})})), {errorType: 'NoPermissionError'});
