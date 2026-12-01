@@ -511,12 +511,19 @@ const controller = {
                 throw new errors.ValidationError({message: 'user_id does not exist.'});
             }
             const ownership = await resolveOwnership(actor, payloadInput);
-            await assertAssetsUsable({
+            const usableAssets = await assertAssetsUsable({
                 knex: models.Base.knex,
                 // @ts-ignore
                 SocialGroup: models.SocialGroup,
                 isSystemAdmin
             }, actor, validated.assetIds);
+            // photo-story sends every scene to the image-to-video model as a
+            // frame, so each must be a photo (front video-photo-story-plan §3.3).
+            // Size and shape are checked by the screen and the worker (the gallery
+            // row has no width or height).
+            if (validated.payload.template_id === 'photo-story' && usableAssets.some(row => String(row.asset_type || '').trim().toLowerCase() !== 'image')) {
+                throw new errors.ValidationError({message: 'Every scene of a photo story must be a photo.', code: 'VIDEO_JOB_PHOTO_NOT_IMAGE'});
+            }
             if (validated.clipAssetId) {
                 await assertOwnVideo({knex: models.Base.knex}, actor, validated.clipAssetId);
             }
