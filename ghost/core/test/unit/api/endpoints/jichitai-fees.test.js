@@ -77,7 +77,8 @@ describe('Unit: jichitai-fees', function () {
         sinon.stub(models.JichitaiFeePayment, 'countForHousehold').resolves(0);
 
         sinon.stub(models.Member, 'findOne').resolves({id: 'f'.repeat(24)});
-        sinon.stub(models.JichitaiMemberHousehold, 'listWithMembers').resolves([]);
+        sinon.stub(models.JichitaiMemberHousehold, 'listWithMembers').resolves({members: [], total: 0, limit: 500});
+        sinon.stub(models.JichitaiMemberHousehold, 'countForHousehold').resolves(0);
         sinon.stub(models.JichitaiMemberHousehold, 'setForMember').resolves({member_id: 'f'.repeat(24), household_id: HOUSEHOLD_ID});
         sinon.stub(models.JichitaiMemberHousehold, 'removeForMember').resolves(1);
 
@@ -166,6 +167,14 @@ describe('Unit: jichitai-fees', function () {
             await fees.householdDestroy({params: {id: HOUSEHOLD_ID}}, res);
             should.equal(res.statusCode, 204);
         });
+
+        it('会員が結ばれている世帯も消せない（結びが黙って外れない）', async function () {
+            models.JichitaiMemberHousehold.countForHousehold.resolves(2);
+            const res = fakeRes();
+            await fees.householdDestroy({params: {id: HOUSEHOLD_ID}}, res);
+            should.equal(res.statusCode, 409);
+            should.equal(models.JichitaiHousehold.destroy.called, false);
+        });
     });
 
     describe('回', function () {
@@ -187,14 +196,19 @@ describe('Unit: jichitai-fees', function () {
     });
 
     describe('会員と世帯', function () {
-        it('一覧は会員と世帯の名前を返す（未結びも household_id: null で出る）', async function () {
-            models.JichitaiMemberHousehold.listWithMembers.resolves([
-                {member_id: 'f'.repeat(24), member_name: '山田', member_email: 'a@example.com', household_id: null, household_name: null}
-            ]);
+        it('一覧は会員と世帯の名前・全員の数を返す（未結びも household_id: null で出る）', async function () {
+            models.JichitaiMemberHousehold.listWithMembers.resolves({
+                members: [{member_id: 'f'.repeat(24), member_name: '山田', member_email: 'a@example.com', household_id: null, household_name: null}],
+                total: 700,
+                limit: 500
+            });
             const res = fakeRes();
             await fees.memberHouseholdsList({}, res);
             should.equal(res.statusCode, 200);
             should.equal(res.body.members[0].household_id, null);
+            // 上限で切ったことが分かる
+            should.equal(res.body.total, 700);
+            should.equal(res.body.limit, 500);
         });
 
         it('結ぶ: 会員・世帯の id を確かめ、無ければ 404', async function () {

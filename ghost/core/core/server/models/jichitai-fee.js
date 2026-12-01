@@ -42,41 +42,73 @@ const JichitaiMemberHousehold = ghostBookshelf.Model.extend({
         return await ghostBookshelf.knex('jichitai_member_households').where('member_id', memberId).first();
     },
 
-    /** 会員を世帯に結ぶ（1 人 1 世帯。既にあれば household_id を替える）。 */
+    /**
+     * 会員を世帯に結ぶ（1 人 1 世帯。既にあれば household_id を替える）。
+     * 同じ会員への PUT が同時に来て片方が UNIQUE に当たったときは、update でやり直す（upsert）。
+     */
     async setForMember(memberId, householdId) {
         const now = new Date();
+        const update = () => ghostBookshelf.knex('jichitai_member_households')
+            .where('member_id', memberId)
+            .update({household_id: householdId, updated_at: now});
         const existing = await this.findForMember(memberId);
         if (existing) {
-            await ghostBookshelf.knex('jichitai_member_households')
-                .where('member_id', memberId)
-                .update({household_id: householdId, updated_at: now});
+            await update();
         } else {
-            await ghostBookshelf.knex('jichitai_member_households').insert({
-                id: ObjectId().toHexString(),
-                member_id: memberId,
-                household_id: householdId,
-                created_at: now,
-                updated_at: now
-            });
+            try {
+                await ghostBookshelf.knex('jichitai_member_households').insert({
+                    id: ObjectId().toHexString(),
+                    member_id: memberId,
+                    household_id: householdId,
+                    created_at: now,
+                    updated_at: now
+                });
+            } catch (error) {
+                const code = String(error?.code || '');
+                const message = String(error?.message || '');
+                const duplicated = code === 'ER_DUP_ENTRY' || code === 'SQLITE_CONSTRAINT_UNIQUE' || message.includes('UNIQUE constraint failed');
+                if (!duplicated) {
+                    throw error;
+                }
+                // 同時に insert された（片方が先に作った）。update で同じ結果にする。
+                await update();
+            }
         }
         return await this.findForMember(memberId);
+    },
+
+    /** 世帯に結ばれている会員の数（世帯を消してよいかの確認）。 */
+    async countForHousehold(householdId) {
+        const row = await ghostBookshelf.knex('jichitai_member_households')
+            .where('household_id', householdId)
+            .count({count: '*'})
+            .first();
+        return Number(row?.count || 0);
     },
 
     async removeForMember(memberId) {
         return await ghostBookshelf.knex('jichitai_member_households').where('member_id', memberId).del();
     },
 
-    /** 机の一覧（会員全員。結んでいない会員も household_id が null で出る）。 */
-    async listWithMembers() {
-        return await ghostBookshelf.knex('members as m')
-            .leftJoin('jichitai_member_households as mh', 'mh.member_id', 'm.id')
-            .leftJoin('jichitai_households as h', 'mh.household_id', 'h.id')
-            .select(
-                'm.id as member_id', 'm.name as member_name', 'm.email as member_email',
-                'mh.household_id', 'h.name as household_name'
-            )
-            .orderBy([{column: 'm.created_at', order: 'asc'}])
-            .limit(500);
+    /**
+     * 机の一覧（会員全員。結んでいない会員も household_id が null で出る）。
+     * **上限（既定 500）で切ったことを分かるように、全員の数（total）も返す**
+     * （会員が 500 人を超えるテナントで、後から入った人が机に出ないことに気づけるように）。
+     */
+    async listWithMembers(limit = 500) {
+        const [rows, totalRow] = await Promise.all([
+            ghostBookshelf.knex('members as m')
+                .leftJoin('jichitai_member_households as mh', 'mh.member_id', 'm.id')
+                .leftJoin('jichitai_households as h', 'mh.household_id', 'h.id')
+                .select(
+                    'm.id as member_id', 'm.name as member_name', 'm.email as member_email',
+                    'mh.household_id', 'h.name as household_name'
+                )
+                .orderBy([{column: 'm.created_at', order: 'asc'}])
+                .limit(limit),
+            ghostBookshelf.knex('members').count({count: '*'}).first()
+        ]);
+        return {members: rows, total: Number(totalRow?.count || 0), limit};
     }
 });
 

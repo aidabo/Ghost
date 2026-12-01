@@ -202,6 +202,11 @@ async function householdDestroy(req, res) {
         if (count > 0) {
             return res.status(409).json({errors: [{message: '支払いの記録がある世帯は消せません（名前を変えて使ってください）。'}]});
         }
+        // 会員が結ばれている世帯も消さない（結びが黙って外れないように。先に結びを外す）
+        const linked = await models.JichitaiMemberHousehold.countForHousehold(id);
+        if (linked > 0) {
+            return res.status(409).json({errors: [{message: '会員が結ばれている世帯は消せません（先に結びを外してください）。'}]});
+        }
         await models.JichitaiHousehold.destroy({id});
         res.status(204).send();
     } catch (error) {
@@ -224,8 +229,9 @@ async function roundsList(req, res) {
 
 async function memberHouseholdsList(req, res) {
     try {
-        const rows = await models.JichitaiMemberHousehold.listWithMembers();
-        res.json({members: rows});
+        const result = await models.JichitaiMemberHousehold.listWithMembers();
+        // 上限で切ったことが分かるように total も返す（画面で「上位 500 人 / 全 N 人」と出す）
+        res.json({members: result.members, total: result.total, limit: result.limit});
     } catch (error) {
         sendError(res, error, 'Failed to read jichitai member households.');
     }
