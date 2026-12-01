@@ -9,6 +9,7 @@ const jichitaiOfficers = require('../../../../api/endpoints/jichitai-officers');
 const jichitaiFees = require('../../../../api/endpoints/jichitai-fees');
 const jichitaiDonations = require('../../../../api/endpoints/jichitai-donations');
 const jichitaiSchedule = require('../../../../api/endpoints/jichitai-schedule');
+const jichitaiEventShifts = require('../../../../api/endpoints/jichitai-event-shifts');
 const {requireDeskRole} = require('../../../../api/endpoints/utils/jichitai-desk-role');
 
 /**
@@ -65,6 +66,12 @@ module.exports = function customApiRoutes(router) {
 
     router.get('/jichitai/meetings/:post_id/attendance', mw.authAdminApi, requireDeskRole, jichitaiSchedule.attendanceList);
     router.put('/jichitai/meetings/:post_id/attendance/:officer_id', bodyParser.json({limit: '8kb'}), mw.authAdminApi, requireDeskRole, jichitaiSchedule.attendanceSet);
+
+    // 行事の当日表（時刻 × 何を × 役割。公開は is_public の行だけ）
+    router.get('/jichitai/events/:post_id/shifts', mw.authAdminApi, requireDeskRole, jichitaiEventShifts.list);
+    router.post('/jichitai/events/:post_id/shifts', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiEventShifts.add);
+    router.put('/jichitai/events/:post_id/shifts/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiEventShifts.edit);
+    router.del('/jichitai/events/:post_id/shifts/:id', mw.authAdminApi, requireDeskRole, jichitaiEventShifts.destroy);
 
     // 花代（寄付）。公開の口は is_public の行だけ・寄付者名は返さない
     router.get('/jichitai/donations', mw.authAdminApi, requireDeskRole, jichitaiDonations.list);

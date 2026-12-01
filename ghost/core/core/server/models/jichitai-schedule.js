@@ -171,7 +171,48 @@ const JichitaiMeetingAttendance = ghostBookshelf.Model.extend({
     }
 });
 
+const parseRoles = (value) => {
+    try {
+        const parsed = JSON.parse(String(value || '[]'));
+        return Array.isArray(parsed) ? parsed.filter(role => typeof role === 'string') : [];
+    } catch (error) {
+        return String(value || '').split(/[,、]/).map(role => role.trim()).filter(Boolean);
+    }
+};
+
+const JichitaiEventShift = ghostBookshelf.Model.extend({
+    tableName: 'jichitai_event_shifts',
+    defaults() {
+        return {...withId(), note: '', roles: '[]', is_public: false};
+    }
+}, {
+    permittedAttributes: ['id', 'event_post_id', 'date', 'start_time', 'end_time', 'title', 'note', 'roles', 'is_public', 'created_at', 'updated_at'],
+
+    /** 机の一覧（行事 1 本。時刻の順）。roles は配列にする。 */
+    async listForEvent(postId) {
+        const rows = await ghostBookshelf.knex('jichitai_event_shifts')
+            .select('id', 'event_post_id', 'date', 'start_time', 'end_time', 'title', 'note', 'roles', 'is_public')
+            .where('event_post_id', postId)
+            .orderBy([{column: 'start_time', order: 'asc'}, {column: 'created_at', order: 'asc'}]);
+        return rows.map(row => ({...row, roles: parseRoles(row.roles), is_public: Boolean(row.is_public)}));
+    },
+
+    /**
+     * 公開の口（is_public の行だけ）。**note（メモ）は返さない**（机の自由記述に氏名が入り得るため。
+     * 公開してよい文は title に書く）。
+     */
+    async listPublicForEvent(postId) {
+        const rows = await ghostBookshelf.knex('jichitai_event_shifts')
+            .select('id', 'date', 'start_time', 'end_time', 'title', 'roles')
+            .where('event_post_id', postId)
+            .andWhere('is_public', true)
+            .orderBy([{column: 'start_time', order: 'asc'}, {column: 'created_at', order: 'asc'}]);
+        return rows.map(row => ({...row, roles: parseRoles(row.roles)}));
+    }
+});
+
 module.exports = {
+    JichitaiEventShift: ghostBookshelf.model('JichitaiEventShift', JichitaiEventShift),
     JichitaiScheduleEntry: ghostBookshelf.model('JichitaiScheduleEntry', JichitaiScheduleEntry),
     JichitaiTodo: ghostBookshelf.model('JichitaiTodo', JichitaiTodo),
     JichitaiMeetingAttendance: ghostBookshelf.model('JichitaiMeetingAttendance', JichitaiMeetingAttendance)

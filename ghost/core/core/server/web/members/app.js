@@ -18,6 +18,7 @@ const jichitaiOfficers = require('../../api/endpoints/jichitai-officers');
 const jichitaiMemberFees = require('../../api/endpoints/jichitai-member-fees');
 const jichitaiDonations = require('../../api/endpoints/jichitai-donations');
 const jichitaiSchedule = require('../../api/endpoints/jichitai-schedule');
+const jichitaiEventShifts = require('../../api/endpoints/jichitai-event-shifts');
 const config = require('../../../shared/config');
 const {http} = require('@tryghost/api-framework');
 const api = require('../../api').endpoints;
@@ -83,6 +84,8 @@ module.exports = function setupMembersApp() {
     membersApp.get('/api/jichitai/fees', jichitaiMemberFees.mine);
     // 自治会の年間予定（公開の印の行だけ。未ログインでも読める）
     membersApp.get('/api/jichitai/schedule', jichitaiSchedule.publicSchedule);
+    // 行事の当日表（公開の印の行だけ。役割だけ・氏名なし）
+    membersApp.get('/api/jichitai/events/:post_id/shifts', jichitaiEventShifts.publicList);
     // 花代（公開の印の行だけ。寄付者名は返さない）
     membersApp.get('/api/jichitai/donations', jichitaiDonations.publicList);
     membersApp.get('/api/content-products', contentProducts.list);
