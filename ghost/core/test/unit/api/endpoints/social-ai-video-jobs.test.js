@@ -671,6 +671,20 @@ describe('Video jobs and avatar consents', function () {
             await rejects(jobs.add.query(addFrame(USER, {payload: story([OWN_PHOTO])})), {code: 'VIDEO_JOB_I2V_DISABLED'});
             assert.equal(await database('social_ai_video_jobs').first(), undefined);
         });
+
+        it('reads asset_type like the gallery does (trimmed, any case), and checks base_job_id access', async function () {
+            process.env.VIDEO_JOB_I2V_ENABLED = 'true';
+            const upper = 'f'.repeat(24);
+            await database('social_media_assets').insert({
+                id: upper, user_id: USER, group_id: null, owner_scope: 'user', storage_key: `gallery/${upper}.jpg`,
+                storage_key_hash: upper, storage_url: `https://example.test/${upper}.jpg`, asset_type: ' Image ', created_at: '2026-01-01 00:00:00'
+            });
+            const base = await jobs.add.query(addFrame(USER, {payload: story([OWN_PHOTO, upper])}));
+            assert.equal(base.status, 'queued');
+            const again = await jobs.add.query(addFrame(USER, {payload: story([OWN_PHOTO, upper], {base_job_id: base.id})}));
+            assert.equal(again.status, 'queued');
+            await rejects(jobs.add.query(addFrame(OTHER, {payload: story([OTHER_IN_GROUP], {base_job_id: base.id})})), {errorType: 'NoPermissionError'});
+        });
     });
 
     describe('gallery asset access (no IDOR through the worker)', function () {

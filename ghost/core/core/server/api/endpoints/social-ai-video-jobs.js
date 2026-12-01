@@ -521,7 +521,7 @@ const controller = {
             // frame, so each must be a photo (front video-photo-story-plan §3.3).
             // Size and shape are checked by the screen and the worker (the gallery
             // row has no width or height).
-            if (validated.payload.template_id === 'photo-story' && usableAssets.some(row => row.asset_type !== 'image')) {
+            if (validated.payload.template_id === 'photo-story' && usableAssets.some(row => String(row.asset_type || '').trim().toLowerCase() !== 'image')) {
                 throw new errors.ValidationError({message: 'Every scene of a photo story must be a photo.', code: 'VIDEO_JOB_PHOTO_NOT_IMAGE'});
             }
             if (validated.clipAssetId) {

@@ -88,6 +88,14 @@ Ghost 1 つが 1 テナントなので、「テナントの月の合計」はこ
   - job の `estimate` に `i2v_clips`・`i2v_seconds`・`t2v_clips`・`t2v_seconds` が出る。見込みは月の予算にそのまま足す。
   - 受け付けの検査: `kind`（`image_to_video`・`text_to_video`）、`i2v` は `model`・`prompt`（5000 字）・`max_seconds`（2〜15 の整数、既定 5。画面のプルダウンで選ぶ）・`resolution`（`720P`・`1080P`）・`duck_model_audio`（既定 true）・`people_consent`（true/false）だけ。無い `resolution`・`max_seconds`・`duck_model_audio` は見込みに使った既定を書き込む。`scenes[].i2v_prompt`（1000 字）、`scenes[].kind: 't2v'`（写真なし・job か場面の prompt が要る）。`image_to_video` は写真が 1 枚以上、`text_to_video` は全部の場面が t2v。`clip-presenter` には使えない。
   - env `VIDEO_JOB_I2V_ENABLED`・`VIDEO_JOB_T2V_ENABLED`（既定 false）。切なら 422 `VIDEO_JOB_I2V_DISABLED`・`VIDEO_JOB_T2V_DISABLED`。
+- 写真の物語 `photo-story`（front `docs/planning/video-photo-story-plan.md` PR 1、Ghost #121）: 写真 N 枚・語り 1 つ・prompt 1 つ・声。worker は写真 k → k+1 のつなぎを 1 本ずつ作る。
+  - 長さ: つなぎ K = max(1, N−1)、1 本 d = clamp(ceil((S + 0.6) ÷ K), 2, 15) 秒（S は語りの全部の行の声の見込みの秒＝下の「1 秒の字数」）、**語りが空なら d = 5**。`video_seconds` = K × d。
+  - 見込み: K × d × `VIDEO_JOB_I2V_SECOND_COST_USD`（1080P は 1.5 倍）＋ 行 × `VIDEO_JOB_VOICE_LINE_COST_USD`。`estimate.i2v_clips` = K、`i2v_seconds` = K × d。
+    例: 写真 3 枚・語り 15 秒 → K=2、d=8 → 1.60 USD。写真 4 枚・語り 30 秒 → K=3、d=11 → 3.30 USD（上限 3 USD を超えて 422 `VIDEO_JOB_BUDGET_EXCEEDED`）。
+    **語りが空なら 1 本 5 秒なので、既定の上限 3 USD で通るのは写真 7 枚（6 × 5 秒 = 3.00 USD、上限ちょうどは通す）まで**。8 枚は 3.50 USD で断る（語りが 1 文あれば 7 × 2 秒 = 1.40 USD で通る）。
+  - 断るもの（422）: 語りが K × 15 秒に入らない → `narration_too_long`（作る前に）。K × d が `VIDEO_JOB_MAX_SECONDS` を超える → `VIDEO_JOB_TOO_LONG`。写真が 1〜`VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS`（既定 8）枚でない → `VIDEO_JOB_TOO_LARGE`。写真でない asset（`asset_type` が image でない）→ `VIDEO_JOB_PHOTO_NOT_IMAGE`。`i2v.people_consent` が true でない → `VIDEO_JOB_PEOPLE_CONSENT_REQUIRED`。`VIDEO_JOB_I2V_ENABLED` が切 → `VIDEO_JOB_I2V_DISABLED`。
+  - 受け付けの検査: 一番上は `template_id`・`template_version`・`lang`・`scenes`・`lines`・`voice`・`i2v`・`base_job_id` だけ（`aspect`・`motion`・`fit`・`avatar`・`captions`・`kind`・`clip` は worker が決めるので断る）。`scenes[]` は `key`・`image_asset_id`（必須）だけ。`lines[]` は `key`・`text` だけ（`scene_key` は持たない）。`i2v` は `model`・`prompt`（空でよい・5000 字）・`resolution`（既定 720P を書き込む）・`duck_model_audio`（既定 true）・`people_consent` だけ（`max_seconds` は持たない）。
+  - 配る順: **video worker（photo-story を知る版）を先か同時に**。前の worker は知らないテンプレートを `unknown_template` で、声や動画を作る前に費用 0 で fail する（月の本数にも数えない）。
 
 ## API
 
@@ -151,10 +159,11 @@ i2v・t2v は off、上限は全部既定。入れる手順は front の `docs/o
 | `VIDEO_JOB_MONTHLY_MAX_COST_USD` | 30 | `utils/video-job-budget.js`（video job と `media_avatar` の合計） |
 | `VIDEO_JOB_MONTHLY_MAX_JOBS` | 30 | 同上 |
 | `VIDEO_JOB_MAX_COST_USD` / `VIDEO_JOB_MAX_SECONDS` | 3 / 60 | payload・budget・`media-avatar-payload.js` |
-| `VIDEO_JOB_I2V_SECOND_COST_USD` | 0.10 | i2v・t2v の 720P の秒の単価（1080P は 1.5 倍） |
+| `VIDEO_JOB_I2V_SECOND_COST_USD` | 0.10 | i2v・t2v・photo-story の 720P の秒の単価（1080P は 1.5 倍） |
+| `VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS` | 8 | `photo-story` の写真の枚数の上限（超えたら 422 `VIDEO_JOB_TOO_LARGE`） |
 | `MEDIA_AVATAR_FACE_SECOND_COST_USD` | 0.02 | `media-avatar-payload.js` |
 | `VIDEO_JOB_VOICE_LINE_COST_USD` | 0.002 | payload・`media-avatar-payload.js` |
-| `VIDEO_JOB_TEMPLATE_IDS`・`VIDEO_JOB_MAX_SCENES`・`VIDEO_JOB_MAX_LINES`・`VIDEO_JOB_MAX_CLIP_LINES`・`VIDEO_JOB_MAX_LINE_CHARS`・`VIDEO_JOB_CLIP_MAX_MB` | 上の表 | ふつうは渡さない（既定で動く） |
+| `VIDEO_JOB_TEMPLATE_IDS`（既定 `intro,memories,clip-presenter,photo-story`。渡すなら `photo-story` を入れる）・`VIDEO_JOB_MAX_SCENES`・`VIDEO_JOB_MAX_LINES`・`VIDEO_JOB_MAX_CLIP_LINES`・`VIDEO_JOB_MAX_LINE_CHARS`・`VIDEO_JOB_CLIP_MAX_MB` | 上の表 | ふつうは渡さない（既定で動く） |
 
 空の値（`VAR=`）は既定として読む（`Number('')` を 0 にしない）。なので compose には `${VAR:-}` の形で書いてよい:
 

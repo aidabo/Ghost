@@ -113,12 +113,19 @@ describe('video job payload: photo-story (video-photo-story-plan PR 1)', functio
         })), 'VIDEO_JOB_BUDGET_EXCEEDED');
     });
 
+    it('refuses a video over VIDEO_JOB_MAX_SECONDS (VIDEO_JOB_TOO_LONG)', function () {
+        process.env.VIDEO_JOB_MAX_SECONDS = '8';
+        failsWith(() => validateVideoJobPayload(story({lines: []})), 'VIDEO_JOB_TOO_LONG');
+    });
+
     it('takes 1 to 8 photos (VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS)', function () {
         // 8 photos with a short narration: 7 links x 2 s = 1.40 USD (§9).
         const {estimate: est} = validateVideoJobPayload(story({scenes: scenes(8), lines: [{key: 'l1', text: 'あ'}]}));
         assert.equal(est.i2v_seconds, 14);
         // Without narration each link is 5 s: 7 x 5 s = 3.50 USD, over the 3 USD cap.
         failsWith(() => validateVideoJobPayload(story({scenes: scenes(8), lines: []})), 'VIDEO_JOB_BUDGET_EXCEEDED');
+        // 7 photos without narration: 6 x 5 s = 3.00 USD, exactly the cap, which passes.
+        assert.equal(validateVideoJobPayload(story({scenes: scenes(7), lines: []})).estimate.cost_usd, 3);
         failsWith(() => validateVideoJobPayload(story({scenes: scenes(9), lines: []})), 'VIDEO_JOB_TOO_LARGE');
         process.env.VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS = '2';
         failsWith(() => validateVideoJobPayload(story({scenes: scenes(3), lines: []})), 'VIDEO_JOB_TOO_LARGE');
