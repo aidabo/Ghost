@@ -7,6 +7,7 @@ const memberPostSearch = require('../../../../api/endpoints/member-post-search')
 const postReads = require('../../../../api/endpoints/post-reads');
 const jichitaiOfficers = require('../../../../api/endpoints/jichitai-officers');
 const jichitaiFees = require('../../../../api/endpoints/jichitai-fees');
+const jichitaiDonations = require('../../../../api/endpoints/jichitai-donations');
 const {requireDeskRole} = require('../../../../api/endpoints/utils/jichitai-desk-role');
 
 /**
@@ -46,6 +47,12 @@ module.exports = function customApiRoutes(router) {
     router.get('/jichitai/member-households', mw.authAdminApi, requireDeskRole, jichitaiFees.memberHouseholdsList);
     router.put('/jichitai/member-households/:member_id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.memberHouseholdSet);
     router.del('/jichitai/member-households/:member_id', mw.authAdminApi, requireDeskRole, jichitaiFees.memberHouseholdDelete);
+
+    // 花代（寄付）。公開の口は is_public の行だけ・寄付者名は返さない
+    router.get('/jichitai/donations', mw.authAdminApi, requireDeskRole, jichitaiDonations.list);
+    router.post('/jichitai/donations', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiDonations.add);
+    router.put('/jichitai/donations/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiDonations.edit);
+    router.del('/jichitai/donations/:id', mw.authAdminApi, requireDeskRole, jichitaiDonations.destroy);
 
     // Update member last_seen_at via the existing LastSeenAtUpdater (throttled to once/day).
     // Called by the Next.js host when a subscriber member views a page, since the Ghost
