@@ -42,6 +42,11 @@ module.exports = function customApiRoutes(router) {
     router.post('/jichitai/fee-payments/:id/confirm', mw.authAdminApi, requireDeskRole, jichitaiFees.paymentConfirm);
     router.post('/jichitai/fee-payments/:id/reverse', mw.authAdminApi, requireDeskRole, jichitaiFees.paymentReverse);
 
+    // 会員と世帯の結び（机）。会員は Ghost の member（1 人 1 世帯）
+    router.get('/jichitai/member-households', mw.authAdminApi, requireDeskRole, jichitaiFees.memberHouseholdsList);
+    router.put('/jichitai/member-households/:member_id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.memberHouseholdSet);
+    router.del('/jichitai/member-households/:member_id', mw.authAdminApi, requireDeskRole, jichitaiFees.memberHouseholdDelete);
+
     // Update member last_seen_at via the existing LastSeenAtUpdater (throttled to once/day).
     // Called by the Next.js host when a subscriber member views a page, since the Ghost
     // monolithic frontend middleware (site.js) is bypassed in our Next.js setup.
