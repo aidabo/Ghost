@@ -21,6 +21,12 @@ const JichitaiHousehold = ghostBookshelf.Model.extend({
         return await ghostBookshelf.knex('jichitai_households')
             .select('id', 'name', 'created_at', 'updated_at')
             .orderBy('name', 'asc');
+    },
+
+    /** 読者面（会員の「自分の世帯」）用。名前だけ。 */
+    async findNameById(id) {
+        const row = await ghostBookshelf.knex('jichitai_households').select('id', 'name').where('id', id).first();
+        return row ? {id: row.id, name: row.name} : null;
     }
 });
 
@@ -30,7 +36,48 @@ const JichitaiMemberHousehold = ghostBookshelf.Model.extend({
         return withId();
     }
 }, {
-    permittedAttributes: ['id', 'member_id', 'household_id', 'created_at', 'updated_at']
+    permittedAttributes: ['id', 'member_id', 'household_id', 'created_at', 'updated_at'],
+
+    async findForMember(memberId) {
+        return await ghostBookshelf.knex('jichitai_member_households').where('member_id', memberId).first();
+    },
+
+    /** 会員を世帯に結ぶ（1 人 1 世帯。既にあれば household_id を替える）。 */
+    async setForMember(memberId, householdId) {
+        const now = new Date();
+        const existing = await this.findForMember(memberId);
+        if (existing) {
+            await ghostBookshelf.knex('jichitai_member_households')
+                .where('member_id', memberId)
+                .update({household_id: householdId, updated_at: now});
+        } else {
+            await ghostBookshelf.knex('jichitai_member_households').insert({
+                id: ObjectId().toHexString(),
+                member_id: memberId,
+                household_id: householdId,
+                created_at: now,
+                updated_at: now
+            });
+        }
+        return await this.findForMember(memberId);
+    },
+
+    async removeForMember(memberId) {
+        return await ghostBookshelf.knex('jichitai_member_households').where('member_id', memberId).del();
+    },
+
+    /** 机の一覧（会員全員。結んでいない会員も household_id が null で出る）。 */
+    async listWithMembers() {
+        return await ghostBookshelf.knex('members as m')
+            .leftJoin('jichitai_member_households as mh', 'mh.member_id', 'm.id')
+            .leftJoin('jichitai_households as h', 'mh.household_id', 'h.id')
+            .select(
+                'm.id as member_id', 'm.name as member_name', 'm.email as member_email',
+                'mh.household_id', 'h.name as household_name'
+            )
+            .orderBy([{column: 'm.created_at', order: 'asc'}])
+            .limit(500);
+    }
 });
 
 const JichitaiFeeRound = ghostBookshelf.Model.extend({

@@ -220,6 +220,58 @@ async function roundsList(req, res) {
     }
 }
 
+// ---- 会員と世帯の結び（机） ----
+
+async function memberHouseholdsList(req, res) {
+    try {
+        const rows = await models.JichitaiMemberHousehold.listWithMembers();
+        res.json({members: rows});
+    } catch (error) {
+        sendError(res, error, 'Failed to read jichitai member households.');
+    }
+}
+
+/** 会員を世帯に結ぶ（1 人 1 世帯。上書きする）。 */
+async function memberHouseholdSet(req, res) {
+    const memberId = asText(req.params.member_id);
+    const householdId = asText(req.body?.household_id);
+    if (!isId(memberId)) {
+        return res.status(404).json({errors: [{message: 'Member not found.'}]});
+    }
+    if (!isId(householdId)) {
+        return invalid(res, {household_id: '世帯を選んでください。'});
+    }
+    try {
+        const [member, household] = await Promise.all([
+            models.Member.findOne({id: memberId}, {require: false}),
+            models.JichitaiHousehold.findOne({id: householdId}, {require: false})
+        ]);
+        if (!member) {
+            return res.status(404).json({errors: [{message: 'Member not found.'}]});
+        }
+        if (!household) {
+            return res.status(404).json({errors: [{message: '世帯が見つかりません。'}]});
+        }
+        const link = await models.JichitaiMemberHousehold.setForMember(memberId, householdId);
+        res.json({member_household: link});
+    } catch (error) {
+        sendError(res, error, 'Failed to link jichitai member household.');
+    }
+}
+
+async function memberHouseholdDelete(req, res) {
+    const memberId = asText(req.params.member_id);
+    if (!isId(memberId)) {
+        return res.status(404).json({errors: [{message: 'Member not found.'}]});
+    }
+    try {
+        await models.JichitaiMemberHousehold.removeForMember(memberId);
+        res.status(204).send();
+    } catch (error) {
+        sendError(res, error, 'Failed to unlink jichitai member household.');
+    }
+}
+
 async function roundAdd(req, res) {
     const input = validateRoundInput(req.body);
     if (!input.ok) {
@@ -406,5 +458,6 @@ module.exports = {
     roundsList, roundAdd, roundEdit,
     paymentsList, paymentAdd, paymentEdit,
     paymentSubmit, paymentReturn, paymentConfirm, paymentReverse,
+    memberHouseholdsList, memberHouseholdSet, memberHouseholdDelete,
     validateRoundInput, validatePaymentInput
 };

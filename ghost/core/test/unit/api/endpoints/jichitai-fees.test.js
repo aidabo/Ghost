@@ -76,6 +76,11 @@ describe('Unit: jichitai-fees', function () {
         sinon.stub(models.JichitaiFeePayment, 'reverse').resolves(paymentRow({id: 'e'.repeat(24), amount: -6000, status: 'reversal'}));
         sinon.stub(models.JichitaiFeePayment, 'countForHousehold').resolves(0);
 
+        sinon.stub(models.Member, 'findOne').resolves({id: 'f'.repeat(24)});
+        sinon.stub(models.JichitaiMemberHousehold, 'listWithMembers').resolves([]);
+        sinon.stub(models.JichitaiMemberHousehold, 'setForMember').resolves({member_id: 'f'.repeat(24), household_id: HOUSEHOLD_ID});
+        sinon.stub(models.JichitaiMemberHousehold, 'removeForMember').resolves(1);
+
         sinon.stub(logging, 'error');
     });
 
@@ -178,6 +183,55 @@ describe('Unit: jichitai-fees', function () {
             const res = fakeRes();
             await fees.roundAdd({body: {year: 2026, round: 1, name: '第1回'}}, res);
             should.equal(res.statusCode, 409);
+        });
+    });
+
+    describe('会員と世帯', function () {
+        it('一覧は会員と世帯の名前を返す（未結びも household_id: null で出る）', async function () {
+            models.JichitaiMemberHousehold.listWithMembers.resolves([
+                {member_id: 'f'.repeat(24), member_name: '山田', member_email: 'a@example.com', household_id: null, household_name: null}
+            ]);
+            const res = fakeRes();
+            await fees.memberHouseholdsList({}, res);
+            should.equal(res.statusCode, 200);
+            should.equal(res.body.members[0].household_id, null);
+        });
+
+        it('結ぶ: 会員・世帯の id を確かめ、無ければ 404', async function () {
+            let res = fakeRes();
+            await fees.memberHouseholdSet({params: {member_id: 'bad'}, body: {household_id: HOUSEHOLD_ID}}, res);
+            should.equal(res.statusCode, 404);
+
+            res = fakeRes();
+            await fees.memberHouseholdSet({params: {member_id: 'f'.repeat(24)}, body: {household_id: 'bad'}}, res);
+            should.equal(res.statusCode, 400);
+
+            models.JichitaiHousehold.findOne.resolves(null);
+            res = fakeRes();
+            await fees.memberHouseholdSet({params: {member_id: 'f'.repeat(24)}, body: {household_id: HOUSEHOLD_ID}}, res);
+            should.equal(res.statusCode, 404);
+
+            models.JichitaiHousehold.findOne.resolves({id: HOUSEHOLD_ID});
+            models.Member.findOne.resolves(null);
+            res = fakeRes();
+            await fees.memberHouseholdSet({params: {member_id: 'f'.repeat(24)}, body: {household_id: HOUSEHOLD_ID}}, res);
+            should.equal(res.statusCode, 404);
+            should.equal(models.JichitaiMemberHousehold.setForMember.called, false);
+        });
+
+        it('結ぶ: 1 人 1 世帯で上書きする', async function () {
+            const res = fakeRes();
+            await fees.memberHouseholdSet({params: {member_id: 'f'.repeat(24)}, body: {household_id: HOUSEHOLD_ID}}, res);
+            should.equal(res.statusCode, 200);
+            should.equal(models.JichitaiMemberHousehold.setForMember.args[0][0], 'f'.repeat(24));
+            should.equal(models.JichitaiMemberHousehold.setForMember.args[0][1], HOUSEHOLD_ID);
+        });
+
+        it('結びを外す: 204', async function () {
+            const res = fakeRes();
+            await fees.memberHouseholdDelete({params: {member_id: 'f'.repeat(24)}}, res);
+            should.equal(res.statusCode, 204);
+            should.equal(models.JichitaiMemberHousehold.removeForMember.args[0][0], 'f'.repeat(24));
         });
     });
 
