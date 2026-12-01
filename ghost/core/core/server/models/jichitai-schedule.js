@@ -4,6 +4,7 @@
 //   `GET /members/api/jichitai/schedule`）が返す。役員向けの列（note など）は返さない
 // - ToDo: 机だけ。open を先に、期限の近い順、期限なしは後ろ
 // - 出欠: 理事会（下書きの Post 1 本）× 役員。本文（議題）は Post、表は出欠だけ
+const errors = require('@tryghost/errors');
 const ObjectId = require('bson-objectid').default;
 const ghostBookshelf = require('./base');
 
@@ -22,12 +23,14 @@ const JichitaiScheduleEntry = ghostBookshelf.Model.extend({
 
     /** 机の一覧（年度・日付・時刻の順）。 */
     async list() {
-        return await ghostBookshelf.knex('jichitai_schedule_entries')
+        const rows = await ghostBookshelf.knex('jichitai_schedule_entries')
             .select(
                 'id', 'fiscal_year', 'date', 'start_time', 'end_time', 'title', 'kind', 'place',
                 'note', 'is_public', 'post_id'
             )
             .orderBy([{column: 'date', order: 'asc'}, {column: 'start_time', order: 'asc'}]);
+        // knex は 0/1 を返す（bookshelf の応答は true/false）。画面が一覧の行をそのまま PUT に戻すので、ここでそろえる
+        return rows.map(row => ({...row, is_public: Boolean(row.is_public)}));
     },
 
     /**
@@ -41,8 +44,16 @@ const JichitaiScheduleEntry = ghostBookshelf.Model.extend({
             .orderBy([{column: 'date', order: 'asc'}, {column: 'start_time', order: 'asc'}]);
     },
 
-    /** 前年度から写す（机）。写す行の数を返す。 */
+    /**
+     * 前年度から写す（机）。写す行の数を返す。
+     * **写す先の年度に 1 行でもあれば 409**（2 回押して倍になるのを防ぐ。確かめてから消して写し直す）。
+     * 注: 日付は年だけずらす。第 2 日曜のような曜日で決まる行事は、写した後に人が確かめる。
+     */
     async copyFromYear(fromYear, toYear) {
+        const existing = await ghostBookshelf.knex('jichitai_schedule_entries').where('fiscal_year', toYear).first();
+        if (existing) {
+            throw new errors.ConflictError({message: `${toYear}年度にはもう予定があります（写す前に消してください）。`});
+        }
         const rows = await ghostBookshelf.knex('jichitai_schedule_entries')
             .select('date', 'start_time', 'end_time', 'title', 'kind', 'place', 'note', 'is_public', 'post_id')
             .where('fiscal_year', fromYear);

@@ -2,6 +2,7 @@ const should = require('should');
 const sinon = require('sinon');
 const models = require('../../../../core/server/models');
 const logging = require('@tryghost/logging');
+const errors = require('@tryghost/errors');
 const schedule = require('../../../../core/server/api/endpoints/jichitai-schedule');
 
 // 年間予定・ToDo・理事会の出欠（机）と、公開の口（is_public の行だけ）。
@@ -48,6 +49,8 @@ describe('Unit: jichitai-schedule', function () {
         sinon.stub(models.JichitaiTodo, 'findOne').resolves({id: ID});
         sinon.stub(models.JichitaiTodo, 'destroy').resolves();
 
+        sinon.stub(models.Post, 'findOne').resolves({id: ID});
+        sinon.stub(models.JichitaiOfficer, 'findOne').resolves({id: ID});
         sinon.stub(models.JichitaiMeetingAttendance, 'listForMeeting').resolves([]);
         sinon.stub(models.JichitaiMeetingAttendance, 'setFor').resolves();
 
@@ -92,15 +95,32 @@ describe('Unit: jichitai-schedule', function () {
             should.equal(options.context.user, USER_ID);
         });
 
-        it('前年度から写す: 年度を確かめ、写した行の数を返す', async function () {
+        it('前年度から写す: 年度（両方・2000〜2100）と from≠to を確かめ、写した行の数を返す', async function () {
             let res = fakeRes();
             await schedule.entriesCopy({body: {from_year: '2025', to_year: 2026}}, res);
+            should.equal(res.statusCode, 400);
+
+            res = fakeRes();
+            await schedule.entriesCopy({body: {from_year: 2026, to_year: 2026}}, res);
+            should.equal(res.statusCode, 400);
+            should.equal(Boolean(res.body.errors[0].details.year), true);
+
+            res = fakeRes();
+            await schedule.entriesCopy({body: {from_year: 1990, to_year: 2200}}, res);
             should.equal(res.statusCode, 400);
 
             res = fakeRes();
             await schedule.entriesCopy({body: {from_year: 2025, to_year: 2026}}, res);
             should.equal(res.statusCode, 200);
             should.equal(res.body.copied, 3);
+        });
+
+        it('前年度から写す: 写す先の年度に予定があれば 409', async function () {
+            models.JichitaiScheduleEntry.copyFromYear.rejects(new errors.ConflictError({message: '2026年度にはもう予定があります。'}));
+            const res = fakeRes();
+            await schedule.entriesCopy({body: {from_year: 2025, to_year: 2026}}, res);
+            should.equal(res.statusCode, 409);
+            should.equal(res.body.errors[0].message, '2026年度にはもう予定があります。');
         });
 
         it('削除: 行が無ければ 404、あれば 204', async function () {
@@ -153,6 +173,20 @@ describe('Unit: jichitai-schedule', function () {
             await schedule.attendanceSet({params: {post_id: ID, officer_id: ID}, body: {status: 'maybe'}}, res);
             should.equal(res.statusCode, 400);
             should.equal(models.JichitaiMeetingAttendance.setFor.called, false);
+        });
+
+        it('理事会・役員が無ければ 404（外部キー違反の 500 にしない）', async function () {
+            models.JichitaiOfficer.findOne.resolves(null);
+            let res = fakeRes();
+            await schedule.attendanceSet({params: {post_id: ID, officer_id: ID}, body: {status: 'present'}}, res);
+            should.equal(res.statusCode, 404);
+            should.equal(models.JichitaiMeetingAttendance.setFor.called, false);
+
+            models.JichitaiOfficer.findOne.resolves({id: ID});
+            models.Post.findOne.resolves(null);
+            res = fakeRes();
+            await schedule.attendanceSet({params: {post_id: ID, officer_id: ID}, body: {status: 'present'}}, res);
+            should.equal(res.statusCode, 404);
         });
 
         it('入れると同じ理事会の出欠を返す', async function () {

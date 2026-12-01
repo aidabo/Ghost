@@ -4,7 +4,7 @@ const {addTable} = require('../../utils');
 
 module.exports = addTable('jichitai_meeting_attendance', {
     id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-    meeting_post_id: {type: 'string', maxlength: 24, nullable: false, index: true},
+    meeting_post_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'posts.id', cascadeDelete: true},
     officer_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'jichitai_officers.id', cascadeDelete: true},
     status: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'absent'},
     created_at: {type: 'dateTime', nullable: false},

@@ -196,13 +196,21 @@ async function entryDestroy(req, res) {
 async function entriesCopy(req, res) {
     const fromYear = req.body?.from_year;
     const toYear = req.body?.to_year;
-    if (!Number.isInteger(fromYear) || !Number.isInteger(toYear) || fromYear < 2000 || toYear > 2100) {
-        return invalid(res, {year: '写す年度と写す先の年度を入れてください。'});
+    const validYear = value => Number.isInteger(value) && value >= 2000 && value <= 2100;
+    if (!validYear(fromYear) || !validYear(toYear)) {
+        return invalid(res, {year: '写す年度と写す先の年度を入れてください（2000〜2100）。'});
+    }
+    // 同じ年度への写しは行を倍にするだけなので止める
+    if (fromYear === toYear) {
+        return invalid(res, {year: '写す年度と写す先の年度が同じです。'});
     }
     try {
         const count = await models.JichitaiScheduleEntry.copyFromYear(fromYear, toYear);
         res.json({copied: count});
     } catch (error) {
+        if (error?.statusCode === 409 || error?.errorType === 'ConflictError') {
+            return res.status(409).json({errors: [{message: error.message}]});
+        }
         sendError(res, error, 'Failed to copy jichitai schedule entries.');
     }
 }
@@ -324,6 +332,14 @@ async function attendanceSet(req, res) {
         return invalid(res, {status: '出席・欠席・委任のどれかを送ってください。'});
     }
     try {
+        // 理事会の Post・役員の行があるかを先に確かめる（無いと外部キー違反で 500 になる）
+        const [post, officer] = await Promise.all([
+            models.Post.findOne({id: postId}, {context: {internal: true}, require: false}),
+            models.JichitaiOfficer.findOne({id: officerId}, {require: false})
+        ]);
+        if (!post || !officer) {
+            return notFound(res, 'Meeting or officer not found.');
+        }
         await models.JichitaiMeetingAttendance.setFor(postId, officerId, status);
         res.json({attendance: await models.JichitaiMeetingAttendance.listForMeeting(postId)});
     } catch (error) {
