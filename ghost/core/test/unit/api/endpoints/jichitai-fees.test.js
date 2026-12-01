@@ -164,6 +164,15 @@ describe('Unit: jichitai-fees', function () {
     });
 
     describe('回', function () {
+        it('追加は created_by を context で渡す（データ側で指定しない。行の id が入らないように）', async function () {
+            const res = fakeRes();
+            await fees.roundAdd({body: {year: 2026, round: 1, name: '第1回'}, user: {id: USER_ID}}, res);
+            should.equal(res.statusCode, 201);
+            const [data, options] = models.JichitaiFeeRound.add.args[0];
+            should.equal(data.created_by, undefined);
+            should.equal(options.context.user, USER_ID);
+        });
+
         it('同じ年度・回は 409', async function () {
             models.JichitaiFeeRound.add.rejects(Object.assign(new Error('ER_DUP_ENTRY'), {code: 'ER_DUP_ENTRY'}));
             const res = fakeRes();
