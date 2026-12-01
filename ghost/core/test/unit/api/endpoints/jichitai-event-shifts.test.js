@@ -30,7 +30,7 @@ const fakeModel = data => ({id: data.id, toJSON: () => data});
 // 公開の判定（isPubliclyReadablePost）は model の get を使う
 const fakePost = ({type = 'post', status = 'published', visibility = 'public', publicPost = true} = {}) => ({
     id: POST_ID,
-    get: (key) => ({type, status, visibility, public_post: publicPost}[key])
+    get: key => ({type, status, visibility, public_post: publicPost}[key])
 });
 
 describe('Unit: jichitai-event-shifts', function () {
@@ -123,12 +123,13 @@ describe('Unit: jichitai-event-shifts', function () {
 
         it('公開の口: model の公開の一覧をそのまま返す（役割だけ）', async function () {
             models.JichitaiEventShift.listPublicForEvent.resolves([
-                {id: ID, date: null, start_time: '15:10', end_time: null, title: '山車渡行', note: '', roles: ['進行', '救護']}
+                {id: ID, date: null, start_time: '15:10', end_time: null, title: '山車渡行', roles: ['進行', '救護']}
             ]);
             const res = fakeRes();
             await shifts.publicList({params: {post_id: POST_ID}}, res);
             should.equal(res.statusCode, 200);
             should.deepEqual(res.body.shifts[0].roles, ['進行', '救護']);
+            should.equal('note' in res.body.shifts[0], false);
         });
     });
 });

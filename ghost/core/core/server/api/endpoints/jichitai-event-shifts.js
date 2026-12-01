@@ -2,8 +2,8 @@
 //
 // - 机（staff＋requireDeskRole）: `GET/POST /jichitai/events/:post_id/shifts`、`PUT/DELETE /jichitai/events/:post_id/shifts/:id`
 // - 公開（members app・未ログイン可）: `GET /members/api/jichitai/events/:post_id/shifts` は
-//   **is_public が真の行だけ**を、時刻・何を・メモ・**役割だけ**で返す（氏名は持たない）。
-//   ただし **note（メモ）も外に出る**ので、机で書く人は個人名をメモに書かない（運用の注意）。
+//   **is_public が真の行だけ**を、時刻・何を・**役割だけ**で返す。**メモ（note）は返さない**
+//   （机の自由記述に氏名が入り得るため。公開してよい文は title に書く）。
 //   公開の口は行事の Post が**公開・掲載中**のときだけ返す（下書き・予約・members 限定は 404）。
 const logging = require('@tryghost/logging');
 const models = require('../../models');

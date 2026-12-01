@@ -197,10 +197,13 @@ const JichitaiEventShift = ghostBookshelf.Model.extend({
         return rows.map(row => ({...row, roles: parseRoles(row.roles), is_public: Boolean(row.is_public)}));
     },
 
-    /** 公開の口（is_public の行だけ。役割だけを持つ。氏名は持たない）。 */
+    /**
+     * 公開の口（is_public の行だけ）。**note（メモ）は返さない**（机の自由記述に氏名が入り得るため。
+     * 公開してよい文は title に書く）。
+     */
     async listPublicForEvent(postId) {
         const rows = await ghostBookshelf.knex('jichitai_event_shifts')
-            .select('id', 'date', 'start_time', 'end_time', 'title', 'note', 'roles')
+            .select('id', 'date', 'start_time', 'end_time', 'title', 'roles')
             .where('event_post_id', postId)
             .andWhere('is_public', true)
             .orderBy([{column: 'start_time', order: 'asc'}, {column: 'created_at', order: 'asc'}]);
