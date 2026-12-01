@@ -93,8 +93,9 @@ const STORY_FIELDS = new Set(['template_id', 'template_version', 'lang', 'scenes
 const STORY_SCENE_FIELDS = new Set(['key', 'image_asset_id']);
 const STORY_LINE_FIELDS = new Set(['key', 'text']);
 const STORY_I2V_FIELDS = new Set(['model', 'prompt', 'resolution', 'duck_model_audio', 'people_consent']);
-// A link's seconds when there is no narration (plan §4: today's default).
-const STORY_SILENT_LINK_SECONDS = 5;
+// A link's seconds when there is no narration. 4 s (2026-12-01 decision) so 8
+// photos (7 links = 28 s = 2.80 USD) fit in the 3 USD cap; the worker uses the same.
+const STORY_SILENT_LINK_SECONDS = 4;
 
 const fail = (message, code = 'VIDEO_JOB_INVALID_PAYLOAD') => {
     throw new errors.ValidationError({message, code});
@@ -176,7 +177,7 @@ const isStoryPayload = payload => isObject(payload) && payload.template_id === S
 
 // photo-story's layout (plan §4): K = max(1, N-1) links, each
 // d = clamp(ceil((S + 0.6) / K), 2, 15) seconds where S is the narration's
-// estimated speech; 5 s without narration. `tooLong`: the narration does not fit
+// estimated speech; 4 s without narration. `tooLong`: the narration does not fit
 // in K x 15 s. The worker recounts d from the voice it made.
 const storyLayout = (payload) => {
     const photos = Array.isArray(payload.scenes) ? payload.scenes.filter(isObject).length : 0;
