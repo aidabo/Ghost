@@ -196,12 +196,13 @@ module.exports = function customApiRoutes(router) {
 
     // ## ai reminders
     router.get('/social/ai/reminders', mw.authAdminApi, http(api.socialAiReminders.browse));
+    // 固定の語（dispatch）は /:id より前に置く。後ろだと id=dispatch の read になり 422 になる。
+    router.get('/social/ai/reminders/dispatch', mw.authAdminApi, http(api.socialAiReminderDispatch.browse));
     router.get('/social/ai/reminders/:id', mw.authAdminApi, http(api.socialAiReminders.read));
     router.post('/social/ai/reminders', mw.authAdminApi, http(api.socialAiReminders.add));
     router.put('/social/ai/reminders/:id', mw.authAdminApi, http(api.socialAiReminders.edit));
     router.get('/social/ai/reminder-events', mw.authAdminApi, http(api.socialAiReminderEvents.browse));
     router.post('/social/ai/reminder-events', mw.authAdminApi, http(api.socialAiReminderEvents.add));
-    router.get('/social/ai/reminders/dispatch', mw.authAdminApi, http(api.socialAiReminderDispatch.browse));
     router.get('/social/ai/user-phones', mw.authAdminApi, http(api.socialAiUserPhones.browse));
     router.post('/social/ai/user-phones', mw.authAdminApi, http(api.socialAiUserPhones.add));
     router.put('/social/ai/user-phones', mw.authAdminApi, http(api.socialAiUserPhones.edit));
