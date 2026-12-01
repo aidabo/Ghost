@@ -2418,6 +2418,21 @@ module.exports = {
         ]
     },
 
+    // 自治会の役員の名簿（表示のためだけ。権限の判定には使わない）
+    // 電話は tel_consent（本人の同意）がある行だけを、会員・役員のセッションで返す。
+    jichitai_officers: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        role: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
+        name: {type: 'string', maxlength: 191, nullable: false},
+        tel: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
+        tel_consent: {type: 'bool', nullable: false, defaultTo: false},
+        note: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+        term: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
+        sort_order: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false}
+    },
+
     social_ai_avatar_broadcast_selections: {
         post_id: {type: 'string', maxlength: 24, nullable: false, primary: true, references: 'posts.id', cascadeDelete: true},
         project_id: {type: 'string', maxlength: 24, nullable: true, references: 'social_ai_projects.id', setNullDelete: true},
