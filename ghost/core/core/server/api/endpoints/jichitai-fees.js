@@ -227,12 +227,14 @@ async function roundAdd(req, res) {
     }
     try {
         const now = new Date();
+        // `created_by` はベースモデル（events プラグイン）が options.context.user から入れる。
+        // **context を渡さないと、この列は行の id になってしまう**（contextUser が this.get('id') に落ちるため。
+        // 2026-12-01 に手元の Ghost で確認）。データ側で created_by を指定しても上書きされる。
         const round = await models.JichitaiFeeRound.add({
             ...input.value,
-            created_by: req.user?.id || null,
             created_at: now,
             updated_at: now
-        });
+        }, {context: {user: req.user?.id}});
         res.status(201).json({round: round.toJSON ? round.toJSON() : round});
     } catch (error) {
         if (error?.code === 'ER_DUP_ENTRY' || String(error?.message || '').includes('UNIQUE constraint failed')) {
