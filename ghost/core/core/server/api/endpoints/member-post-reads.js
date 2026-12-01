@@ -2,6 +2,7 @@
 //
 // 何度送っても 1 行（モデルの markRead が一意制約で守る。read_at は最初の 1 回のまま）。
 // **公開・掲載中（published）の Post だけ**を受ける（下書き・会員限定などに印を付けさせない）。
+// Page（`type: 'page'`）は対象外（`type: 'post'` だけ）。
 //
 // 呼び出し: `POST /members/api/posts/:post_id/read`（Cookie＝会員セッションが必須）。
 // 応答: 成功 `{"read": true}` / 403 会員セッションが無い / 404 記事が無い・公開でない。
@@ -29,8 +30,8 @@ async function readablePost(postId) {
     if (!post) {
         return null;
     }
-    // 対象は「公開・掲載中の Post」だけ（メール配信だけの `sent` や、会員限定・下書きは対象外）
-    if (post.get('status') !== 'published' || post.get('visibility') !== 'public') {
+    // 対象は「公開・掲載中の Post」だけ（メール配信だけの `sent`・会員限定・下書き・Page は対象外）
+    if (post.get('type') !== 'post' || post.get('status') !== 'published' || post.get('visibility') !== 'public') {
         return null;
     }
     return post;

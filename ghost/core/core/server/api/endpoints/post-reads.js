@@ -1,6 +1,7 @@
 // Post の既読の集計（Admin API のセッション/統合から）。どの機能の記事でも使える共通の仕組み。
 //
 // 返すのは**人数だけ**（既読 n 人 / 会員 m 人・率・集計時刻）。誰が読んだかは返さない（個人情報を出さない）。
+// 対象は公開・掲載中の **Post**（Page は対象外）。
 // 分母の「会員 m 人」はその時点の会員全員（削除は members の行が消えるので含まれない）。
 
 const errors = require('@tryghost/errors');
@@ -19,7 +20,7 @@ async function summary(req, res) {
         // 存在しない・公開していない Post に「0 人」を返さない（打ち間違いを誤表示しない）。
         // context を付けない findOne は既定の絞り込みが掛かるので、内部の context で引いて条件を明示する。
         const post = await models.Post.findOne({id: postId}, {context: {internal: true}});
-        if (!post || post.get('status') !== 'published' || post.get('visibility') !== 'public') {
+        if (!post || post.get('type') !== 'post' || post.get('status') !== 'published' || post.get('visibility') !== 'public') {
             throw new errors.NotFoundError({message: 'Post not found.'});
         }
         const readRow = await db.knex('members_post_reads')

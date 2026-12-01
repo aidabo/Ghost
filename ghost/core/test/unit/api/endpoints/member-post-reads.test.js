@@ -6,8 +6,8 @@ const memberReads = require('../../../../core/server/api/endpoints/member-post-r
 
 // 会員の「Post を読んだ」の口。会員セッション必須・公開の Post だけ・何度送っても 1 行。
 
-function fakePost({status = 'published', visibility = 'public'} = {}) {
-    return {id: 'a'.repeat(24), get: (key) => ({status, visibility}[key])};
+function fakePost({type = 'post', status = 'published', visibility = 'public'} = {}) {
+    return {id: 'a'.repeat(24), get: (key) => ({type, status, visibility}[key])};
 }
 
 function fakeRes() {
@@ -74,6 +74,10 @@ describe('Unit: member-post-reads', function () {
     it('公開でない・id の形が違う・Post が無いときは 404（既読を付けない）', async function () {
         postStub.resolves(fakePost({visibility: 'members'}));
         let res = await run({post_id: fakePost().id});
+        should.equal(res.statusCode, 404);
+
+        postStub.resolves(fakePost({type: 'page'}));
+        res = await run({post_id: fakePost().id});
         should.equal(res.statusCode, 404);
 
         res = await run({post_id: 'not-an-id'});

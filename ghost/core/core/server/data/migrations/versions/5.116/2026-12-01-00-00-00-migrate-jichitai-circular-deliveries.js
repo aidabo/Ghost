@@ -17,12 +17,12 @@ module.exports = createNonTransactionalMigration(
         }
         logging.info('Copying rows: jichitai_circular_deliveries -> members_post_reads');
         const rows = await connection('jichitai_circular_deliveries').select('id', 'post_id', 'member_id', 'read_at', 'created_at');
-        for (const row of rows) {
-            try {
-                await connection('members_post_reads').insert(row);
-            } catch (error) {
-                // 同じ (post_id, member_id) が既にある。写さない
-            }
+        if (rows.length > 0) {
+            // 同じ (post_id, member_id) だけ飛ばす。それ以外の失敗は投げて、旧表を残したまま migration を止める
+            await connection('members_post_reads')
+                .insert(rows)
+                .onConflict(['post_id', 'member_id'])
+                .ignore();
         }
         return connection.schema.dropTable('jichitai_circular_deliveries');
     },

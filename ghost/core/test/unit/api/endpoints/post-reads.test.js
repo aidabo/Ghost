@@ -7,8 +7,8 @@ const summaryEndpoint = require('../../../../core/server/api/endpoints/post-read
 
 // Post の既読の集計（人数だけ）。
 
-function fakePost({status = 'published', visibility = 'public'} = {}) {
-    return {id: 'a'.repeat(24), get: (key) => ({status, visibility, type: 'post'}[key]), visibility};
+function fakePost({type = 'post', status = 'published', visibility = 'public'} = {}) {
+    return {id: 'a'.repeat(24), get: (key) => ({type, status, visibility}[key]), visibility};
 }
 
 function fakeRes() {
@@ -87,6 +87,12 @@ describe('Unit: post-reads', function () {
         });
         const postStub = sinon.stub(models.Post, 'findOne').resolves(null);
         let res = fakeRes();
+        await summaryEndpoint.summary({params: {post_id: 'a'.repeat(24)}}, res);
+        should.equal(res.statusCode, 404);
+
+        // Page は対象外
+        postStub.resolves(fakePost({type: 'page'}));
+        res = fakeRes();
         await summaryEndpoint.summary({params: {post_id: 'a'.repeat(24)}}, res);
         should.equal(res.statusCode, 404);
 
