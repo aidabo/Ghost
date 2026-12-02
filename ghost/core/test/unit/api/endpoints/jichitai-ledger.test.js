@@ -184,8 +184,9 @@ describe('Jichitai ledger endpoint', function () {
         const entry = await handOff({account_id: ACCOUNT_2026, entry_date: '2026-05-10', amount: 100, kind: 'expense'});
         assert.equal(entry.fiscal_year, 2026);
         await rejects(
-            handOff({account_id: ACCOUNT_2026, entry_date: '2020-05-10', amount: 100, kind: 'expense'}),
-            {errorType: 'ValidationError'}
+            handOff({entry_date: '2020-05-10', amount: 100, kind: 'expense'}),
+            error => error.errorType === 'ValidationError'
+                && /before the configured fiscal years/.test(error.message)
         );
     });
 

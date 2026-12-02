@@ -35,7 +35,8 @@ const message = {
     amountInvalid: 'amount must be a non-negative integer.',
     kindInvalid: 'kind must be expense or income.',
     entryDateRequired: 'entry_date is required (YYYY-MM-DD).',
-    fiscalYearInvalid: 'fiscal_year must be an integer.'
+    fiscalYearInvalid: 'fiscal_year must be an integer.',
+    entryDateBeforeYears: 'entry_date is before the configured fiscal years.'
 };
 
 const nowSql = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -89,10 +90,11 @@ const deriveFiscalYear = (day, startMonth = DEFAULT_START_MONTH) => {
     return month >= startMonthOf(startMonth) ? year : year - 1;
 };
 
-// 年度の決まりを引く。年度の行があれば、その start_month で日付が入る年度が決まる。
-// 複数の年度に当てはまる設定（開始月が年度ごとに違う）でも結果が DB の順で変わらないよう、
-// **fiscal_year の大きい方（新しい年度）から**見て最初に当てはまった年度にする。
-// 年度の行が無ければ既定の 4 月で導出する（年度の行はまだ無くても受け渡しできる）。
+// 年度の決まりを引く。分かれ方は 4 通り:
+// 1. 当てはまる年度の行がある → その年度
+// 2. 複数の年度に当てはまる（開始月が年度ごとに違う） → fiscal_year の大きい方（新しい年度）
+// 3. どの年度にも当てはまらない → 日付より前で**いちばん近い年度**の開始月
+// 4. 設定したどの年度より前 → 422（entryDateBeforeYears）。年度の行が 1 つも無ければ既定の 4 月。
 const fiscalYearFor = async (day) => {
     const rows = await models.Base.knex(FISCAL_YEAR_TABLE)
         .select('fiscal_year', 'start_month')
