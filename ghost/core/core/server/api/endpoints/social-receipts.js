@@ -225,7 +225,7 @@ const controller = {
 
     browse: {
         headers: {cacheInvalidate: false},
-        options: ['status', 'q', 'from', 'to', 'category', 'asset_id', 'project_id', 'limit'],
+        options: ['status', 'q', 'from', 'to', 'category', 'asset_id', 'project_id', 'limit', 'order'],
         permissions: false,
         async query(frame) {
             await requireEditor(frame);
@@ -270,15 +270,23 @@ const controller = {
             const parsedLimit = Number.parseInt(frame.options?.limit, 10);
             const limit = Number.isNaN(parsedLimit) || parsedLimit <= 0 ? 100 : Math.min(parsedLimit, 200);
 
-            const rows = await query
+            // 全件数（CSV が 200 件で黙って欠けないように、host が total と比べる）。
+            const [{count: totalCount}] = await query.clone().clearOrder().clearSelect().count({count: '*'});
+            const total = Number(totalCount) || 0;
+
+            // 並びは doc_date（既定は新しい順）。CSV は古い順に出せるよう order=doc_date asc を受ける。
+            const order = String(frame.options?.order || '').trim().toLowerCase();
+            const ascending = order === 'doc_date asc';
+            const ordered = query
                 .orderByRaw('doc_date IS NULL')
-                .orderBy('doc_date', 'desc')
-                .orderBy('created_at', 'desc')
-                .limit(limit);
+                .orderBy('doc_date', ascending ? 'asc' : 'desc')
+                .orderBy('created_at', ascending ? 'asc' : 'desc');
+
+            const rows = await ordered.limit(limit);
 
             return {
                 data: await withAssets(rows),
-                meta: {count: rows.length}
+                meta: {count: rows.length, total}
             };
         }
     },
