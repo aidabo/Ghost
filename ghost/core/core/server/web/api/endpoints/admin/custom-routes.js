@@ -273,6 +273,18 @@ module.exports = function customApiRoutes(router) {
     router.delete('/social/ai/receipt/jobs/:id', mw.authAdminApi, http(api.socialAiReceiptJobs.destroy));
     router.delete('/social/ai/receipt/jobs/:id/', mw.authAdminApi, http(api.socialAiReceiptJobs.destroy));
 
+    // ## jichitai ledger（自治会の出納帳。確定した領収書の受け渡し。receipts-common-plan 10.16）
+    // 固定の語（accounts）と一覧を /:id より前に置く。
+    router.get('/jichitai/ledger/entries', mw.authAdminApi, http(api.jichitaiLedger.browse));
+    router.get('/jichitai/ledger/entries/', mw.authAdminApi, http(api.jichitaiLedger.browse));
+    router.post('/jichitai/ledger/entries', mw.authAdminApi, http(api.jichitaiLedger.add));
+    router.post('/jichitai/ledger/entries/', mw.authAdminApi, http(api.jichitaiLedger.add));
+    router.get('/jichitai/ledger/accounts', mw.authAdminApi, http(api.jichitaiLedger.accounts));
+    router.post('/jichitai/ledger/accounts', mw.authAdminApi, http(api.jichitaiLedger.addAccount));
+    router.post('/jichitai/ledger/accounts/', mw.authAdminApi, http(api.jichitaiLedger.addAccount));
+    router.get('/jichitai/ledger/entries/:id', mw.authAdminApi, http(api.jichitaiLedger.read));
+    router.get('/jichitai/ledger/entries/:id/', mw.authAdminApi, http(api.jichitaiLedger.read));
+
     // ## ai chats
     router.get('/social/ai/chats', mw.authAdminApi, http(api.socialAiChats.browse));
     router.get('/social/ai/chats/:id', mw.authAdminApi, http(api.socialAiChats.read));
