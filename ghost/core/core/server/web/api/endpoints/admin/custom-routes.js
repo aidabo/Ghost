@@ -280,6 +280,8 @@ module.exports = function customApiRoutes(router) {
     router.post('/jichitai/ledger/entries', mw.authAdminApi, http(api.jichitaiLedger.add));
     router.post('/jichitai/ledger/entries/', mw.authAdminApi, http(api.jichitaiLedger.add));
     router.get('/jichitai/ledger/accounts', mw.authAdminApi, http(api.jichitaiLedger.accounts));
+    router.post('/jichitai/ledger/accounts', mw.authAdminApi, http(api.jichitaiLedger.addAccount));
+    router.post('/jichitai/ledger/accounts/', mw.authAdminApi, http(api.jichitaiLedger.addAccount));
     router.get('/jichitai/ledger/entries/:id', mw.authAdminApi, http(api.jichitaiLedger.read));
     router.get('/jichitai/ledger/entries/:id/', mw.authAdminApi, http(api.jichitaiLedger.read));
 

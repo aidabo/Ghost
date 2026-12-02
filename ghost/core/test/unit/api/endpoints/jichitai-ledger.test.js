@@ -48,7 +48,7 @@ describe('Jichitai ledger endpoint', function () {
         }
     };
 
-    const handOff = (payload, user = USER) => api.add.query(staff(user, {jichitledger: [payload]}));
+    const handOff = (payload, user = USER) => api.add.query(staff(user, {jichitailedger: [payload]}));
 
     before(async function () {
         database = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
@@ -150,6 +150,25 @@ describe('Jichitai ledger endpoint', function () {
             handOff({account_id: ACCOUNT_2025, receipt_id: RECEIPT_CONFIRMED}),
             {errorType: 'ValidationError'}
         );
+    });
+
+    it('存在しない日付は 422・年度の start_month で年度が決まる', async function () {
+        await rejects(
+            handOff({account_id: ACCOUNT_2026, entry_date: '2026-02-31', amount: 100, kind: 'expense'}),
+            {errorType: 'ValidationError'}
+        );
+        await database('jichitai_fiscal_years').where({fiscal_year: 2026}).update({start_month: 1});
+        const entry = await handOff({account_id: ACCOUNT_2026, entry_date: '2026-02-10', amount: 500, kind: 'expense'});
+        assert.equal(entry.fiscal_year, 2026);
+    });
+
+    it('科目を作る: 同じ名前・年度は 1 行', async function () {
+        const created = await api.addAccount.query(staff(USER, {jichitailedger: [{name: '雑費', fiscal_year: 2026}]}));
+        assert.equal(created.created, true);
+        const again = await api.addAccount.query(staff(USER, {jichitailedger: [{name: '雑費', fiscal_year: 2026}]}));
+        assert.equal(again.id, created.id);
+        assert.equal(again.created, false);
+        assert.equal((await database('jichitai_ledger_accounts').where({name: '雑費'})).length, 1);
     });
 
     it('browse/accounts/read: 年度の行・科目・1 行を返す', async function () {

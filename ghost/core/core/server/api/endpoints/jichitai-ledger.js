@@ -39,7 +39,8 @@ const message = {
 };
 
 const nowSql = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
-const today = () => new Date().toISOString().slice(0, 10);
+// 日本時間の今日（UTC の 0〜9 時に前日にならない）
+const today = () => new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Tokyo'}).format(new Date());
 
 const currentUserId = frame => frame.options?.context?.user || null;
 
@@ -55,7 +56,15 @@ const requireEditor = async (frame) => {
     return userId;
 };
 
-const isDay = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
+const isDay = (value) => {
+    const text = String(value || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+        return false;
+    }
+    const [year, month, day] = text.split('-').map(Number);
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+};
 const isId = value => /^[0-9a-f]{24}$/i.test(String(value || ''));
 
 const textOrNull = (value, max, field) => {
@@ -80,11 +89,14 @@ const deriveFiscalYear = (day, startMonth = DEFAULT_START_MONTH) => {
     return month >= startMonthOf(startMonth) ? year : year - 1;
 };
 
-// 年度の決まりを引く。entry_date が入る年度の行があればその start_month を使い、
-// 無ければ既定の 4 月で導出する（年度の行はまだ無くても受け渡しできる）。
+// 年度の決まりを引く。年度の行があれば、その start_month で日付が入る年度が決まる。
+// 複数の年度に当てはまる設定（開始月が年度ごとに違う）でも結果が DB の順で変わらないよう、
+// **fiscal_year の大きい方（新しい年度）から**見て最初に当てはまった年度にする。
+// 年度の行が無ければ既定の 4 月で導出する（年度の行はまだ無くても受け渡しできる）。
 const fiscalYearFor = async (day) => {
     const rows = await models.Base.knex(FISCAL_YEAR_TABLE)
-        .select('fiscal_year', 'start_month');
+        .select('fiscal_year', 'start_month')
+        .orderBy('fiscal_year', 'desc');
     for (const row of rows) {
         if (deriveFiscalYear(day, row.start_month) === Number(row.fiscal_year)) {
             return Number(row.fiscal_year);
@@ -143,7 +155,7 @@ const requireAccount = async (accountId, fiscalYear) => {
 
 /** @type {import('@tryghost/api-framework').Controller} */
 const controller = {
-    docName: 'jichitledger',
+    docName: 'jichitailedger',
 
     browse: {
         headers: {cacheInvalidate: false},
@@ -202,6 +214,54 @@ const controller = {
         }
     },
 
+    // 科目を作る（5a で受け渡しを試せるように。資料の 22 科目の初期投入は 5b で行う）
+    addAccount: {
+        statusCode: 201,
+        headers: {cacheInvalidate: false},
+        options: [],
+        permissions: false,
+        async query(frame) {
+            const userId = await requireEditor(frame);
+            const wrapped = frame.data?.jichitailedger?.[0];
+            const payload = wrapped && typeof wrapped === 'object' ? wrapped : (frame.data || {});
+            const name = String(payload.name || '').trim();
+            if (!name || name.length > 100) {
+                throw new errors.ValidationError({message: 'name is required.'});
+            }
+            const fiscalYear = Number(payload.fiscal_year);
+            if (!Number.isInteger(fiscalYear)) {
+                throw new errors.ValidationError({message: message.fiscalYearInvalid});
+            }
+            const parsedOrder = Number(payload.sort_order);
+            const sortOrder = Number.isInteger(parsedOrder) ? parsedOrder : 0;
+            const knex = models.Base.knex;
+            const existing = await knex(ACCOUNT_TABLE).where({name, fiscal_year: fiscalYear}).first();
+            if (existing) {
+                return {...formatAccount(existing), created: false};
+            }
+            const id = ObjectId().toHexString();
+            const now = nowSql();
+            try {
+                await knex(ACCOUNT_TABLE).insert({
+                    id,
+                    name,
+                    fiscal_year: fiscalYear,
+                    sort_order: sortOrder,
+                    created_at: now,
+                    updated_at: now
+                });
+            } catch (insertError) {
+                const raced = await knex(ACCOUNT_TABLE).where({name, fiscal_year: fiscalYear}).first();
+                if (raced) {
+                    return {...formatAccount(raced), created: false};
+                }
+                throw insertError;
+            }
+            const saved = await knex(ACCOUNT_TABLE).where({id}).first();
+            return {...formatAccount(saved), created: true, created_by: userId};
+        }
+    },
+
     read: {
         headers: {cacheInvalidate: false},
         options: ['id'],
@@ -225,7 +285,7 @@ const controller = {
         async query(frame) {
             const userId = await requireEditor(frame);
             const knex = models.Base.knex;
-            const payload = frame.data.jichitledger?.[0] || {};
+            const payload = frame.data.jichitailedger?.[0] || {};
 
             const accountId = payload.account_id === null || payload.account_id === undefined
                 ? ''
