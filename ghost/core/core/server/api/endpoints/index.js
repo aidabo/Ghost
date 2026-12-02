@@ -334,6 +334,10 @@ module.exports = {
         return apiFramework.pipeline(require('./social-receipts'), localUtils);
     },
 
+    get socialAiReceiptJobs() {
+        return apiFramework.pipeline(require('./social-ai-receipt-jobs'), localUtils);
+    },
+
     get socialAiContentBundleJobs() {
         return apiFramework.pipeline(require('./social-ai-content-bundle-jobs'), localUtils);
     },

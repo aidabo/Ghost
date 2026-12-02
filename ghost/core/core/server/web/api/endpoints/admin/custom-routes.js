@@ -256,6 +256,23 @@ module.exports = function customApiRoutes(router) {
     router.put('/social/receipts/:id', mw.authAdminApi, http(api.socialReceipts.edit));
     router.put('/social/receipts/:id/', mw.authAdminApi, http(api.socialReceipts.edit));
 
+    // ## social ai receipt jobs（領収書のまとめ読み。receipts-common-plan 10.14）
+    // 固定の語（claim）は /:id より前に置く。
+    router.get('/social/ai/receipt/jobs', mw.authAdminApi, http(api.socialAiReceiptJobs.browse));
+    router.get('/social/ai/receipt/jobs/', mw.authAdminApi, http(api.socialAiReceiptJobs.browse));
+    router.post('/social/ai/receipt/jobs', mw.authAdminApi, http(api.socialAiReceiptJobs.add));
+    router.post('/social/ai/receipt/jobs/', mw.authAdminApi, http(api.socialAiReceiptJobs.add));
+    router.post('/social/ai/receipt/jobs/claim', mw.authAdminApi, http(api.socialAiReceiptJobs.claim));
+    router.post('/social/ai/receipt/jobs/claim/', mw.authAdminApi, http(api.socialAiReceiptJobs.claim));
+    router.get('/social/ai/receipt/jobs/:id', mw.authAdminApi, http(api.socialAiReceiptJobs.read));
+    router.get('/social/ai/receipt/jobs/:id/', mw.authAdminApi, http(api.socialAiReceiptJobs.read));
+    router.put('/social/ai/receipt/jobs/:id', mw.authAdminApi, http(api.socialAiReceiptJobs.progress));
+    router.put('/social/ai/receipt/jobs/:id/', mw.authAdminApi, http(api.socialAiReceiptJobs.progress));
+    router.post('/social/ai/receipt/jobs/:id/complete', mw.authAdminApi, http(api.socialAiReceiptJobs.complete));
+    router.post('/social/ai/receipt/jobs/:id/fail', mw.authAdminApi, http(api.socialAiReceiptJobs.fail));
+    router.delete('/social/ai/receipt/jobs/:id', mw.authAdminApi, http(api.socialAiReceiptJobs.destroy));
+    router.delete('/social/ai/receipt/jobs/:id/', mw.authAdminApi, http(api.socialAiReceiptJobs.destroy));
+
     // ## ai chats
     router.get('/social/ai/chats', mw.authAdminApi, http(api.socialAiChats.browse));
     router.get('/social/ai/chats/:id', mw.authAdminApi, http(api.socialAiChats.read));
