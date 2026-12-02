@@ -149,6 +149,20 @@ describe('Social receipts endpoint', function () {
         assert.equal(confirmed.confirmed_by_id, USER);
     });
 
+    it('browse: total を返し、order=doc_date asc で古い順に並べる', async function () {
+        const second = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP}]}));
+        await database('social_receipts').where({id: receiptId}).update({doc_date: '2026-12-02'});
+        await database('social_receipts').where({id: second.id}).update({doc_date: '2026-12-01'});
+
+        const page = await api.browse.query(staff(USER, {}, {limit: '1', order: 'doc_date asc'}));
+        assert.equal(page.meta.total, 2);
+        assert.equal(page.data.length, 1);
+        assert.equal(page.data[0].doc_date, '2026-12-01');
+
+        const newest = await api.browse.query(staff(USER, {}, {limit: '1'}));
+        assert.equal(newest.data[0].doc_date, '2026-12-02');
+    });
+
     it('Editor 未満は 403', async function () {
         await rejects(api.read.query(staff(NO_EDIT, {}, {id: receiptId})), {errorType: 'NoPermissionError'});
         await rejects(api.add.query(staff(NO_EDIT, {socialreceipts: [{asset_id: OWN_ASSET}]})), {errorType: 'NoPermissionError'});
