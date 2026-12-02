@@ -135,7 +135,7 @@ front の `docs/planning/video-i2v-plan.md` §8.1・PR 6a-G。手元の動画に
 |---|---|
 | 1 本の上限 | video job と同じ `VIDEO_JOB_MAX_COST_USD`（既定 3）。受け付けで 422 `VIDEO_JOB_BUDGET_EXCEEDED` |
 | 月の上限・本数 | video job と**合わせて**数える（`social_ai_media_jobs` にも `cost_month` などの 4 列。翻訳の job は空＝どの月にも数えない） |
-| 見込み | 声の行 × `VIDEO_JOB_VOICE_LINE_COST_USD` ＋ 顔の秒 × `MEDIA_AVATAR_FACE_SECOND_COST_USD`（既定 0.02、6c で本物の値段を確かめる）。原稿があれば行ごとに字数から秒（2〜15 秒）、無ければ切った後の動画の秒を全部話す見込み（10 秒に 1 行） |
+| 見込み | 声の行 × `VIDEO_JOB_VOICE_LINE_COST_USD` ＋ 顔の秒 × `MEDIA_AVATAR_FACE_SECOND_COST_USD`（既定 0.02、6c で本物の値段を確かめる）。原稿があれば行をつないだ**通しの語り**（頭 0.3 秒＋行の字数からの秒＋行の間 0.3 秒）を、行の境で 15 秒まで詰めた**かたまり**の数で数える: 顔の秒＝切り上げ（語りの秒＋かたまり数 × 1.5 秒）（1.5 秒＝切り上げと、Wan3 の遅れのために 1 秒多く頼む分。15 秒を超える 1 行は 切り上げ(秒 / 15) かたまり）。無ければ切った後の動画の秒を全部話す見込み（10 秒に 1 行、かたまりは 13 秒で数える）。`estimate.narration_seconds` に語りの秒（2026-12-02、front `media-avatar-continuous-lipsync-plan.md`） |
 | 長さ | 切った後の動画が `VIDEO_JOB_MAX_SECONDS`（既定 60）まで。原稿は `VIDEO_JOB_MAX_CLIP_LINES` 行・`VIDEO_JOB_MAX_LINE_CHARS` 字まで |
 | 実費 | runner が `complete`・`fail` の `cost_usd` で渡す（下げない・断らない） |
 | 取り消し | だれも取っていない queued は予約を 0 に戻す |
@@ -143,8 +143,16 @@ front の `docs/planning/video-i2v-plan.md` §8.1・PR 6a-G。手元の動画に
 | 案内役 | news の案内役（`status: active`・`rights_status: approved`・有効な版に画像）か、作る人が使える写真（`people_consent: true` が必須）。画像の URL は Ghost が決める（頼みの中の URL は使わない） |
 | 動画 | `avatar.video_asset_id`。移行の間は、id の無い古い front の `file_url` も受ける（その URL を `storage_url` に持つ、本人の自分の場所の動画を探して同じ確かめをする。見つからなければ 403。front が皆 id を送るようになったら外す）。clip-presenter と同じ `assertOwnVideo`: 頼んだ本人が自分の場所（`owner_scope` user・group なし）に上げた動画だけ（管理者も他人の動画は使えない。管理者が `user_id` で他人の job を作るときも 403。integration は `user_id` で名指しした人の自分の動画だけ、`user_id` 無しは 403）。`input_asset_url`・`input_file_name` に入れる値は資産の行から Ghost が決める（頼みの `file_url` は、移行中に本人の資産を探す手がかりにだけ使い、そのまま入れない。`input_file_name` は使わない）。無い id は 404、動画でない資産は 422（2026-11-30、front `video-i2v-plan.md` §9.2） |
 | claim | runner が `job_types` に `media_avatar` を書いたときだけ渡す（書かない古い runner は翻訳だけ。知らない種類を書いたら 422 `MEDIA_JOB_INVALID_TYPE`） |
-| 原稿の 1 行 | 字数から 15 秒（Wan3 の 1 回）を超える行は 422 `MEDIA_AVATAR_LINE_TOO_LONG`（分けてもらう） |
+| 原稿の 1 行 | 字数から 30 秒を超える行は 422 `MEDIA_AVATAR_LINE_TOO_LONG`（分けてもらう）。15〜30 秒の行は runner がいちばん静かな所で 2 つのかたまりに分ける（2026-12-02 に 15 秒から緩めた） |
+| 語りが動画より長い | 原稿の通しの語り ＞ 切った後の動画の秒 なら 422 `MEDIA_AVATAR_SCRIPT_TOO_LONG`。`errors[0].details` に `{narration_seconds, video_seconds, over_seconds, over_chars}`（秒は小数 1 桁、`over_seconds` は 0.1 以上、`over_chars` は ja・zh・ko は字・en は語＝6 字で 1 語、1 以上）。message にも同じ数（details を見ない MCP など向け）。原稿なしは runner が実の声で確かめ、顔の前に `script_too_long` で止める（`avatar_result.too_long`） |
+| 字幕 | `captions` が無ければ `narration`（字幕を出す。2026-12-02 に `none` から変えた。画面は前から必ず送る） |
 | 一覧 | `?job_type=media_avatar` で絞る |
+
+### 配る順（2026-12-02、口合わせ PR 2・3）
+
+1. **front の runner を先に（または同時に）**: 15 秒を超える行をかたまりで分ける runner（front の口合わせ PR 3）。古い runner は 15 秒を超える行を止まった顔（写真＋声）にする（job は止めない）ので、Ghost を先に配っても壊れはしないが、その行の口が動かない。
+2. **Ghost**（この見込み・30 秒・`MEDIA_AVATAR_SCRIPT_TOO_LONG`・字幕の既定）。
+3. front の画面（dialog の赤字と送れないボタン）。古い画面のまま Ghost が断っても、今の「作れませんでした」の文に Ghost の理由（英語、数入り）が添えて出る。
 
 ## 本番の env（compose で Ghost のコンテナに渡すもの、2026-11-30）
 

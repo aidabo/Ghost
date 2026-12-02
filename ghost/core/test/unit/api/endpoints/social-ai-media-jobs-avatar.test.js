@@ -216,35 +216,130 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(avatarPayload.validateMediaAvatarInput(avatarInput({source_duration_seconds: 90, trim_start: 40}), {lang: 'ja'}).avatar.used_seconds, 50);
         });
 
-        it('keeps the dialog defaults: speed 0.85, original sound 0 with a script and 1 without, no captions, portrait', function () {
+        it('keeps the dialog defaults: speed 0.85, original sound 0 with a script and 1 without, captions on, portrait', function () {
             const scripted = avatarPayload.validateMediaAvatarInput({video_asset_id: OWN_VIDEO, presenter: {profile_id: PROFILE_OK}, lines: ['一言'], source_duration_seconds: 10}, {lang: 'ja'}).avatar;
             assert.equal(scripted.voice.speed, 0.85);
             assert.equal(scripted.original_audio_volume, 0);
-            assert.equal(scripted.captions, 'none');
+            // Captions default to the narration, as the dialog does (plan 5.4): a job made without the dialog (MCP) gets them too.
+            assert.equal(scripted.captions, 'narration');
             assert.equal(scripted.aspect, '9:16');
             assert.equal(scripted.fit, 'contain-blur');
             const transcribed = avatarPayload.validateMediaAvatarInput({video_asset_id: OWN_VIDEO, presenter: {profile_id: PROFILE_OK}, source_duration_seconds: 10}, {lang: 'ja'}).avatar;
             assert.equal(transcribed.original_audio_volume, 1);
         });
 
-        it('estimates voice lines and face seconds, and refuses over the per-job cap shared with video jobs', function () {
-            // 22 chars at 7 chars/s × 0.85 = 3.7 s → 4 face seconds; 1 voice line.
+        it('estimates voice lines and face seconds by chunks, and refuses over the per-job cap shared with video jobs', function () {
+            // 21 chars at 7 chars/s × 0.85 = 3.5 s; narration 0.3 + 3.5 = 3.8 s, 1 chunk:
+            // face = ceil(3.8 + 1.5) = 6 s (rounding up + the 1 s asked beyond the chunk); 1 voice line.
             const one = avatarPayload.validateMediaAvatarInput(avatarInput(), {lang: 'ja'}).estimate;
-            assert.deepEqual([one.voice_lines, one.face_seconds, one.total_usd], [1, 4, 0.082]);
-            // No script: the trimmed video (20 s) may be spoken, 2 lines.
+            assert.deepEqual([one.voice_lines, one.face_seconds, one.total_usd], [1, 6, 0.122]);
+            assert.equal(one.narration_seconds, 3.8);
+            // No script: the trimmed video (20 s) may be spoken, 2 lines, 2 chunks: ceil(20 + 3) = 23.
             const whole = avatarPayload.validateMediaAvatarInput(avatarInput({lines: []}), {lang: 'ja'}).estimate;
-            assert.deepEqual([whole.voice_lines, whole.face_seconds, whole.total_usd], [2, 20, 0.404]);
+            assert.deepEqual([whole.voice_lines, whole.face_seconds, whole.total_usd], [2, 23, 0.464]);
             process.env.VIDEO_JOB_MAX_COST_USD = '0.1';
             assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines: []}), {lang: 'ja'}),
                 error => error.code === 'VIDEO_JOB_BUDGET_EXCEEDED');
         });
 
-        it('refuses a line longer than one Wan3 call (15 s) instead of counting it as 15 s', function () {
+        it('counts the sentence gaps (0.3 s) as face seconds: a 2-minute narration is about 9 chunks', function () {
+            process.env.VIDEO_JOB_MAX_SECONDS = '120';
+            process.env.VIDEO_JOB_MAX_CLIP_LINES = '40';
+            // 28 lines of 23 chars ≈ 3.87 s each: 0.3 + 28 × 3.87 + 27 × 0.3 = 116.6 s.
+            const lines = Array.from({length: 28}, () => ({text: 'あ'.repeat(23)}));
+            const estimate = avatarPayload.validateMediaAvatarInput(avatarInput({lines, source_duration_seconds: 120}), {lang: 'ja'}).estimate;
+            assert.equal(estimate.narration_seconds, 116.6);
+            // Packed up to 15 s: 3 lines a chunk → 10 chunks: ceil(116.6 + 15) = 132.
+            assert.equal(estimate.face_seconds, 132);
+            assert.equal(avatarPayload.narrationPlan(lines, 7 * 0.85).chunks, 10);
+        });
+
+        it('counts the chunks the runner makes (packed between lines up to 15 s), never fewer', function () {
+            // 7 lines of 48 chars ≈ 8.07 s: two do not fit in 15 s, so 7 calls (not ceil(58.6 / 13) = 5).
+            const lines = Array.from({length: 7}, () => ({text: 'あ'.repeat(48)}));
+            assert.equal(avatarPayload.narrationPlan(lines, 7 * 0.85).chunks, 7);
+            const estimate = avatarPayload.validateMediaAvatarInput(avatarInput({lines, source_duration_seconds: 60}), {lang: 'ja'}).estimate;
+            assert.equal(estimate.face_seconds, Math.ceil(estimate.narration_seconds + 7 * 1.5));
+            // A 20 s line takes 2 chunks.
+            assert.equal(avatarPayload.narrationPlan([{text: 'あ'.repeat(119)}], 7 * 0.85).chunks, 2);
+        });
+
+        it('refuses a script longer than the video before anything is made, with the numbers to fix it (plan 4.1)', function () {
+            // 10 lines of 40 chars ≈ 6.72 s each: 0.3 + 67.2 + 2.7 = 70.2 s for a 60 s video.
+            const lines = Array.from({length: 10}, () => ({text: 'あ'.repeat(40)}));
+            let caught;
+            try {
+                avatarPayload.validateMediaAvatarInput(avatarInput({lines, source_duration_seconds: 60}), {lang: 'ja'});
+            } catch (error) {
+                caught = error;
+            }
+            assert.equal(caught?.code, 'MEDIA_AVATAR_SCRIPT_TOO_LONG');
+            assert.deepEqual(caught.errorDetails, {narration_seconds: 70.2, video_seconds: 60, over_seconds: 10.2, over_chars: 61});
+            // Trimmed to fewer seconds than the narration: refused too.
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines: lines.slice(0, 2), source_duration_seconds: 60, trim_end: 10}), {lang: 'ja'}),
+                error => error.code === 'MEDIA_AVATAR_SCRIPT_TOO_LONG' && error.errorDetails.video_seconds === 10);
+            // English counts words (about 6 characters a word).
+            let english;
+            try {
+                avatarPayload.validateMediaAvatarInput(avatarInput({lines: [{text: 'word '.repeat(60).trim()}], source_duration_seconds: 10}), {lang: 'en'});
+            } catch (error) {
+                english = error;
+            }
+            assert.equal(english?.code, 'MEDIA_AVATAR_SCRIPT_TOO_LONG');
+            // 299 chars at 14 × 0.85 = 25.1 s + 0.3 = 25.4 s; 15.4 s over = 183 chars ≈ 31 words.
+            assert.deepEqual(english.errorDetails, {narration_seconds: 25.4, video_seconds: 10, over_seconds: 15.4, over_chars: 31});
+            // Without a script the runner checks the real voice (it is placed at the video's own times).
+            assert.doesNotThrow(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines: [], source_duration_seconds: 10}), {lang: 'ja'}));
+        });
+
+        it('the endpoint refuses a script longer than the video and adds nothing; the API answer carries errors[0].details', async function () {
+            const lines = Array.from({length: 10}, () => ({text: 'あ'.repeat(40)}));
+            let caught;
+            await assert.rejects(jobs.add.query(addAvatar(USER, avatarInput({lines, source_duration_seconds: 60}))), (error) => {
+                caught = error;
+                return error.code === 'MEDIA_AVATAR_SCRIPT_TOO_LONG';
+            });
+            assert.equal((await database('social_ai_media_jobs')).length, 0);
+            // Ghost's JSON error renderer (the one the admin API uses) puts errorDetails in errors[0].details.
+            const {jsonErrorRenderer} = require('@tryghost/mw-error-handler');
+            let body;
+            jsonErrorRenderer(caught, {method: 'POST', url: '/ghost/api/admin/social/ai/media/jobs/'}, {json: (value) => {
+                body = value;
+            }}, () => {});
+            assert.equal(body.errors[0].code, 'MEDIA_AVATAR_SCRIPT_TOO_LONG');
+            assert.deepEqual(body.errors[0].details, {narration_seconds: 70.2, video_seconds: 60, over_seconds: 10.2, over_chars: 61});
+            // The message has the numbers too (for MCP and other callers that do not show details).
+            assert.match(caught.message, /about 10\.2 s longer .* Cut about 61 characters/);
+        });
+
+        it('a narration exactly as long as the video passes; a tiny excess still asks to cut at least 1 character', function () {
+            // 1 line: 0.3 + 59.5 chars / 5.95 = 10.3 s → a 10.3 s video passes.
+            const line = {text: 'あ'.repeat(60)};
+            const exact = 0.3 + 60 / (7 * 0.85);
+            assert.doesNotThrow(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines: [line], source_duration_seconds: exact + 1e-6}), {lang: 'ja'}));
+            let caught;
+            try {
+                avatarPayload.validateMediaAvatarInput(avatarInput({lines: [line], source_duration_seconds: exact - 0.01}), {lang: 'ja'});
+            } catch (error) {
+                caught = error;
+            }
+            assert.equal(caught?.code, 'MEDIA_AVATAR_SCRIPT_TOO_LONG');
+            assert.equal(caught.errorDetails.over_seconds, 0.1);
+            assert.equal(caught.errorDetails.over_chars, 1);
+        });
+
+        it('captions none asked explicitly is kept; a 15 to 30 s line goes all the way through add', async function () {
+            assert.equal(avatarPayload.validateMediaAvatarInput(avatarInput({captions: 'none'}), {lang: 'ja'}).avatar.captions, 'none');
+            const created = (await jobs.add.query(addAvatar(USER, avatarInput({lines: [{text: 'あ'.repeat(119)}], source_duration_seconds: 30})))).toJSON();
+            assert.equal(JSON.parse(created.settings_json).avatar.lines[0].text.length, 119);
+        });
+
+        it('refuses a line longer than 30 s (the runner splits a line over 15 s at its quietest point)', function () {
             // 300 Japanese characters at 7 × 0.85 chars/s = 50 s.
-            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines: [{text: 'あ'.repeat(300)}]}), {lang: 'ja'}),
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines: [{text: 'あ'.repeat(300)}], source_duration_seconds: 60}), {lang: 'ja'}),
                 error => error.code === 'MEDIA_AVATAR_LINE_TOO_LONG');
-            // 89 chars ≈ 14.96 s: still one call.
-            assert.equal(avatarPayload.validateMediaAvatarInput(avatarInput({lines: [{text: 'あ'.repeat(89)}]}), {lang: 'ja'}).estimate.face_seconds, 15);
+            // 178 chars ≈ 29.9 s: allowed now (it was over the old 15 s).
+            assert.equal(avatarPayload.validateMediaAvatarInput(avatarInput({lines: [{text: 'あ'.repeat(178)}], source_duration_seconds: 60}), {lang: 'ja'}).estimate.narration_seconds, 30.2);
         });
 
         it('lets an old runner (no job_types) claim translations only', function () {
@@ -264,13 +359,13 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(created.job_type, 'media_avatar');
             assert.equal(created.tts_voice, 'Ono Anna');
             assert.equal(created.cost_month.length, 7);
-            assert.equal(created.cost_estimate_micros, 82000);
-            assert.equal(created.cost_reserved_micros, 82000);
+            assert.equal(created.cost_estimate_micros, 122000);
+            assert.equal(created.cost_reserved_micros, 122000);
             const settings = JSON.parse(created.settings_json);
             assert.equal(settings.avatar.presenter.image_url, `https://cdn.example.test/${PROFILE_IMAGE}.jpg`);
             assert.equal(settings.avatar.presenter.display_name, '案内役 1');
             assert.equal(settings.avatar.voice.voice, 'Ono Anna');
-            assert.equal(settings.avatar.estimate.total_usd, 0.082);
+            assert.equal(settings.avatar.estimate.total_usd, 0.122);
         });
 
         it('takes the video from the creator\'s own gallery asset, not from the request\'s file_url', async function () {
@@ -367,7 +462,7 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
         });
 
         it('refuses over the monthly budget (video jobs and avatar jobs share it) and adds nothing', async function () {
-            process.env.VIDEO_JOB_MONTHLY_MAX_COST_USD = '0.1';
+            process.env.VIDEO_JOB_MONTHLY_MAX_COST_USD = '0.15';
             await jobs.add.query(addAvatar(USER, avatarInput()));
             await rejects(jobs.add.query(addAvatar(USER, avatarInput())), {code: 'VIDEO_JOB_MONTHLY_BUDGET_EXCEEDED'});
             assert.equal((await database('social_ai_media_jobs')).length, 1);
@@ -397,7 +492,7 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             const claimed = await jobs.claim.query(worker({worker_id: 'new', job_types: ['media_translation', 'media_avatar']}));
             assert.equal(claimed.job_type, 'media_avatar');
             assert.equal(claimed.avatar.presenter.profile_id, PROFILE_OK);
-            assert.equal(claimed.cost_estimate_usd, 0.082);
+            assert.equal(claimed.cost_estimate_usd, 0.122);
             // The runner gets the checked gallery URL, never the request's file_url.
             assert.equal(claimed.input_asset_url, `https://cdn.example.test/${OWN_VIDEO}.mp4`);
         });
@@ -439,7 +534,7 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(translation.claim_worker_id, null);
             const avatar = (await jobs.add.query(addAvatar(USER, avatarInput(), forged))).toJSON();
             assert.equal(avatar.cost_actual_micros, null);
-            assert.equal(avatar.cost_reserved_micros, 82000);
+            assert.equal(avatar.cost_reserved_micros, 122000);
             assert.equal(avatar.status, 'queued');
             assert.equal(avatar.retry_count, 0);
         });
@@ -481,7 +576,7 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             } finally {
                 models.SocialAiMediaJob.findOne = original;
             }
-            assert.equal((await database('social_ai_media_jobs').where({id: a.id}).first()).cost_reserved_micros, 82000);
+            assert.equal((await database('social_ai_media_jobs').where({id: a.id}).first()).cost_reserved_micros, 122000);
         });
 
         it('estimates with the same language it stores (no target_lang = ja)', async function () {
@@ -489,11 +584,11 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             delete frame.data.socialaimediajobs[0].target_lang;
             const created = (await jobs.add.query(frame)).toJSON();
             assert.equal(created.target_lang, 'ja');
-            assert.equal(created.cost_estimate_micros, 82000);
+            assert.equal(created.cost_estimate_micros, 122000);
         });
 
         it('an avatar job\'s hold counts against a video job of the same month', async function () {
-            process.env.VIDEO_JOB_MONTHLY_MAX_COST_USD = '0.1';
+            process.env.VIDEO_JOB_MONTHLY_MAX_COST_USD = '0.15';
             await jobs.add.query(addAvatar(USER, avatarInput()));
             const budget = require('../../../../core/server/api/endpoints/utils/video-job-budget');
             const month = budget.monthOf(new Date(), 'Asia/Tokyo');
