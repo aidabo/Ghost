@@ -286,9 +286,11 @@ const controller = {
             if (!asset) {
                 throw new errors.NotFoundError({message: message.assetNotFound});
             }
-            // 自分の画像（自分が上げた gallery / project の行）だけを行にできる。
-            // 他人の private な asset を領収書に結び、一覧・CSV から画像 URL を取る道を塞ぐ。
-            if (asset.user_id !== userId) {
+            // 自分の画像で、**group に上げていない**行だけを行にできる。
+            // group の行は user_id に上げた本人が入るので、user_id だけでは足りない。
+            // 他人の private な asset・group の画像を領収書に結び、一覧・CSV から
+            // 画像 URL を取る道を塞ぐ（canLinkReceiptAsset と同じ条件）。
+            if (asset.user_id !== userId || asset.group_id) {
                 throw new errors.NoPermissionError({message: message.assetNotOwned});
             }
             // 同じ画像を送り直したら既存の行（行を増やさない・409 にしない）。
@@ -301,16 +303,25 @@ const controller = {
             const projectId = isId(payload.project_id) ? String(payload.project_id) : (asset.project_id || null);
             const id = ObjectId().toHexString();
             const now = nowSql();
-            await knex(TABLE).insert({
-                id,
-                asset_id: assetId,
-                project_id: projectId,
-                status: 'uploaded',
-                source,
-                created_by_user_id: userId,
-                created_at: now,
-                updated_at: now
-            });
+            try {
+                await knex(TABLE).insert({
+                    id,
+                    asset_id: assetId,
+                    project_id: projectId,
+                    status: 'uploaded',
+                    source,
+                    created_by_user_id: userId,
+                    created_at: now,
+                    updated_at: now
+                });
+            } catch (insertError) {
+                // 同時の 2 本: 片方が asset_id の一意制約で失敗する。読み直して既存を返す。
+                const raced = await knex(TABLE).where({asset_id: assetId}).first();
+                if (raced) {
+                    return {...formatReceipt(raced), created: false};
+                }
+                throw insertError;
+            }
             return {...formatReceipt(await knex(TABLE).where({id}).first()), created: true};
         }
     },
