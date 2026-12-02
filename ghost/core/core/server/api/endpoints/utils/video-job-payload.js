@@ -659,7 +659,8 @@ const validateVideoJobPayload = (payload) => {
         && (!Number.isSafeInteger(payload.template_version) || payload.template_version < 1)) {
         fail('template_version must be a positive integer.');
     }
-    if (payload.aspect !== undefined && !ASPECTS.includes(payload.aspect)) {
+    // photo-story has its own shapes (validatePhotoStory), so its message tells them.
+    if (payload.template_id !== STORY_TEMPLATE && payload.aspect !== undefined && !ASPECTS.includes(payload.aspect)) {
         fail(`aspect must be one of ${ASPECTS.join(', ')}.`);
     }
     optionalText(payload.lang, 'lang', 16);

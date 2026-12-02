@@ -169,7 +169,20 @@ describe('video job payload: photo-story (video-photo-story-plan PR 1)', functio
         });
         assert.equal('aspect' in validateVideoJobPayload(story()).payload, false);
         ['1:1', 'auto', '', null, 916].forEach((aspect) => {
-            failsWith(() => validateVideoJobPayload(story({aspect})), 'VIDEO_JOB_INVALID_PAYLOAD');
+            assert.throws(() => validateVideoJobPayload(story({aspect})), (err) => {
+                assert.equal(err.code, 'VIDEO_JOB_INVALID_PAYLOAD');
+                assert.match(err.message, /16:9, 9:16 for photo-story \(or left out/);
+                return true;
+            });
+        });
+    });
+
+    it('costs the same with or without a shape (16:9 or 9:16 does not change the seconds or USD)', function () {
+        const auto = validateVideoJobPayload(story()).estimate;
+        ['16:9', '9:16'].forEach((aspect) => {
+            const picked = validateVideoJobPayload(story({aspect})).estimate;
+            assert.equal(picked.video_seconds, auto.video_seconds);
+            assert.equal(picked.cost_usd, auto.cost_usd);
         });
     });
 
