@@ -5,6 +5,7 @@ const knex = require('knex');
 const commands = require('../../../../core/server/data/schema/commands');
 const schema = require('../../../../core/server/data/schema/schema');
 const avatarPayload = require('../../../../core/server/api/endpoints/utils/media-avatar-payload');
+const budgetUtils = require('../../../../core/server/api/endpoints/utils/video-job-budget');
 
 const jobsPath = require.resolve('../../../../core/server/api/endpoints/social-ai-media-jobs');
 
@@ -486,6 +487,34 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(translation.cost_month, null);
             await rejects(jobs.add.query(staff(USER, {socialaimediajobs: [{file_url: 'https://example.test/a.mp4', target_lang: 'en', avatar: avatarInput()}]})),
                 {code: 'MEDIA_AVATAR_INVALID_INPUT'});
+        });
+    });
+
+    // front docs/planning/video-limits-simplify-plan.md §1, §10: a translation
+    // (a long video, about 6 minutes) is outside every video limit — the
+    // per-job USD, the month's USD and count, and the length — and counts in
+    // no month. Fixed here before the limits are reworked.
+    describe('media_translation is outside the video limits', function () {
+        it('adds translations under caps that refuse any avatar, with no cost_month and nothing in the month', async function () {
+            process.env.VIDEO_JOB_MAX_COST_USD = '0.001';
+            process.env.VIDEO_JOB_MONTHLY_MAX_COST_USD = '0';
+            process.env.VIDEO_JOB_MONTHLY_MAX_JOBS = '0';
+            process.env.VIDEO_JOB_MAX_SECONDS = '1';
+            for (let index = 0; index < 3; index += 1) {
+                const translation = (await jobs.add.query(staff(USER, {socialaimediajobs: [{
+                    file_url: `https://example.test/long-${index}.mp4`, target_lang: 'en', source_duration_seconds: 360
+                }]}))).toJSON();
+                assert.equal(translation.job_type, 'media_translation');
+                assert.equal(translation.cost_month, null);
+                assert.equal(Number(translation.cost_estimate_micros || 0), 0);
+                assert.equal(Number(translation.cost_reserved_micros || 0), 0);
+            }
+            assert.equal((await database('social_ai_media_jobs').where({job_type: 'media_translation'})).length, 3);
+            const usage = await budgetUtils.monthUsage(database, budgetUtils.monthOf(new Date(), 'Asia/Tokyo'));
+            assert.deepEqual(usage, {micros: 0, jobs: 0});
+            // The same caps do refuse an avatar job (so they were in effect).
+            await rejects(jobs.add.query(addAvatar(USER, avatarInput())),
+                error => ['VIDEO_JOB_BUDGET_EXCEEDED', 'VIDEO_JOB_TOO_LONG', 'VIDEO_JOB_MONTHLY_BUDGET_EXCEEDED', 'VIDEO_JOB_MONTHLY_COUNT_EXCEEDED'].includes(error.code));
         });
     });
 
