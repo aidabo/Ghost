@@ -1,0 +1,330 @@
+/* eslint-disable ghost/ghost-custom/max-api-complexity -- 1 行を受け取る前に、領収書・科目・年度を確かめる（複雑さは意図どおり） */
+const errors = require('@tryghost/errors');
+const ObjectId = require('bson-objectid').default;
+const models = require('../../models');
+const {isEditorOrAbove} = require('./utils/staff-scope');
+
+// 自治会の出納帳の口。計画: receipts-common-plan 10.16（段階 5a）。
+// - 確定した領収書（social_receipts）を 1 枚ずつ受け取る。receipt_id の一意で二重を防ぐ
+//   （2 回目は 200 で同じ行を返す。created は host が 200/201 を決める印）。
+// - 領収書から渡すときの金額は確定額（税込）だけ。画面からは受け取らない
+// - 年度は entry_date と jichitai_fiscal_years.start_month（既定 4 月）で決める。
+//   科目は同じ年度のものだけを使える
+// - 手で入れる行（manual）だけ kind（expense / income）と金額を受け取る
+// - staff（Editor 以上）のセッションだけ。会員・ゲストは触れない
+
+const ENTRY_TABLE = 'jichitai_ledger_entries';
+const ACCOUNT_TABLE = 'jichitai_ledger_accounts';
+const FISCAL_YEAR_TABLE = 'jichitai_fiscal_years';
+const RECEIPT_TABLE = 'social_receipts';
+const DEFAULT_START_MONTH = 4;
+const MAX_AMOUNT = 1000000000;
+const KINDS = new Set(['expense', 'income']);
+
+const message = {
+    userRequired: 'No login user authentication.',
+    editorRequired: 'You are not allowed to use the jichitai ledger (Editor or above).',
+    notFound: 'Ledger entry not found.',
+    receiptRequired: 'receipt_id must be a 24-character id.',
+    receiptNotFound: 'Receipt not found.',
+    receiptNotConfirmed: 'Only a confirmed receipt can be handed off to the ledger.',
+    receiptAmountMissing: 'The receipt has no amount.',
+    accountNotFound: 'Ledger account not found.',
+    accountYearMismatch: 'The account belongs to a different fiscal year.',
+    amountRequired: 'amount is required.',
+    amountInvalid: 'amount must be a non-negative integer.',
+    kindInvalid: 'kind must be expense or income.',
+    entryDateRequired: 'entry_date is required (YYYY-MM-DD).',
+    fiscalYearInvalid: 'fiscal_year must be an integer.'
+};
+
+const nowSql = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
+const today = () => new Date().toISOString().slice(0, 10);
+
+const currentUserId = frame => frame.options?.context?.user || null;
+
+/** staff（Editor 以上）だけ。開いていない役割は 403。 */
+const requireEditor = async (frame) => {
+    const userId = currentUserId(frame);
+    if (!userId) {
+        throw new errors.NoPermissionError({message: message.userRequired});
+    }
+    if (!(await isEditorOrAbove(userId))) {
+        throw new errors.NoPermissionError({message: message.editorRequired});
+    }
+    return userId;
+};
+
+const isDay = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
+const isId = value => /^[0-9a-f]{24}$/i.test(String(value || ''));
+
+const textOrNull = (value, max, field) => {
+    if (value === null || value === undefined) {
+        return null;
+    }
+    const text = String(value).trim();
+    if (text.length > max) {
+        throw new errors.ValidationError({message: `${field} is too long.`});
+    }
+    return text || null;
+};
+
+const startMonthOf = (value) => {
+    const month = Number(value);
+    return Number.isInteger(month) && month >= 1 && month <= 12 ? month : DEFAULT_START_MONTH;
+};
+
+// 年度の導出: start_month が 4 なら 4 月〜翌 3 月が同じ年度。
+const deriveFiscalYear = (day, startMonth = DEFAULT_START_MONTH) => {
+    const [year, month] = String(day).split('-').map(Number);
+    return month >= startMonthOf(startMonth) ? year : year - 1;
+};
+
+// 年度の決まりを引く。entry_date が入る年度の行があればその start_month を使い、
+// 無ければ既定の 4 月で導出する（年度の行はまだ無くても受け渡しできる）。
+const fiscalYearFor = async (day) => {
+    const rows = await models.Base.knex(FISCAL_YEAR_TABLE)
+        .select('fiscal_year', 'start_month');
+    for (const row of rows) {
+        if (deriveFiscalYear(day, row.start_month) === Number(row.fiscal_year)) {
+            return Number(row.fiscal_year);
+        }
+    }
+    return deriveFiscalYear(day);
+};
+
+const formatEntry = row => ({
+    id: row.id,
+    fiscal_year: Number(row.fiscal_year),
+    entry_date: row.entry_date,
+    kind: row.kind,
+    account_id: row.account_id || null,
+    event: row.event || null,
+    amount: Number(row.amount),
+    memo: row.memo || null,
+    receipt_id: row.receipt_id || null,
+    source: row.source,
+    created_by: row.created_by || null,
+    updated_by: row.updated_by,
+    created_at: row.created_at,
+    updated_at: row.updated_at
+});
+
+const formatAccount = row => ({
+    id: row.id,
+    name: row.name,
+    fiscal_year: Number(row.fiscal_year),
+    sort_order: Number(row.sort_order),
+    created_at: row.created_at,
+    updated_at: row.updated_at
+});
+
+const findEntryById = async (id) => {
+    if (!isId(id)) {
+        return null;
+    }
+    return models.Base.knex(ENTRY_TABLE).where({id}).first();
+};
+
+/** 科目を引き、年度が同じかを確かめる（違えば 422）。 */
+const requireAccount = async (accountId, fiscalYear) => {
+    if (!isId(accountId)) {
+        throw new errors.ValidationError({message: message.accountNotFound});
+    }
+    const account = await models.Base.knex(ACCOUNT_TABLE).where({id: String(accountId)}).first();
+    if (!account) {
+        throw new errors.ValidationError({message: message.accountNotFound});
+    }
+    if (Number(account.fiscal_year) !== Number(fiscalYear)) {
+        throw new errors.ValidationError({message: message.accountYearMismatch});
+    }
+    return account;
+};
+
+/** @type {import('@tryghost/api-framework').Controller} */
+const controller = {
+    docName: 'jichitledger',
+
+    browse: {
+        headers: {cacheInvalidate: false},
+        options: ['fiscal_year', 'limit'],
+        permissions: false,
+        async query(frame) {
+            await requireEditor(frame);
+            const knex = models.Base.knex;
+
+            const rawYear = frame.options?.fiscal_year;
+            let fiscalYear;
+            if (rawYear === undefined || rawYear === null || rawYear === '') {
+                fiscalYear = await fiscalYearFor(today());
+            } else {
+                fiscalYear = Number(rawYear);
+                if (!Number.isInteger(fiscalYear)) {
+                    throw new errors.ValidationError({message: message.fiscalYearInvalid});
+                }
+            }
+
+            const parsedLimit = Number.parseInt(frame.options?.limit, 10);
+            const limit = Number.isNaN(parsedLimit) || parsedLimit <= 0 ? 100 : Math.min(parsedLimit, 500);
+
+            const rows = await knex(ENTRY_TABLE)
+                .where({fiscal_year: fiscalYear})
+                .orderBy('entry_date', 'desc')
+                .orderBy('created_at', 'desc')
+                .limit(limit);
+
+            return {
+                data: rows.map(formatEntry),
+                meta: {count: rows.length}
+            };
+        }
+    },
+
+    accounts: {
+        headers: {cacheInvalidate: false},
+        options: ['fiscal_year'],
+        permissions: false,
+        async query(frame) {
+            await requireEditor(frame);
+            const query = models.Base.knex(ACCOUNT_TABLE);
+
+            const rawYear = frame.options?.fiscal_year;
+            if (rawYear !== undefined && rawYear !== null && rawYear !== '') {
+                const fiscalYear = Number(rawYear);
+                if (!Number.isInteger(fiscalYear)) {
+                    throw new errors.ValidationError({message: message.fiscalYearInvalid});
+                }
+                query.where({fiscal_year: fiscalYear});
+            }
+
+            const rows = await query.orderBy('sort_order', 'asc').orderBy('name', 'asc');
+            return {data: rows.map(formatAccount)};
+        }
+    },
+
+    read: {
+        headers: {cacheInvalidate: false},
+        options: ['id'],
+        permissions: false,
+        async query(frame) {
+            await requireEditor(frame);
+            const row = await findEntryById(frame.options.id);
+            if (!row) {
+                throw new errors.NotFoundError({message: message.notFound});
+            }
+            return formatEntry(row);
+        }
+    },
+
+    add: {
+        statusCode: 201,
+        headers: {cacheInvalidate: false},
+        options: [],
+        data: ['account_id', 'event', 'entry_date', 'receipt_id', 'memo', 'amount', 'kind'],
+        permissions: false,
+        async query(frame) {
+            const userId = await requireEditor(frame);
+            const knex = models.Base.knex;
+            const payload = frame.data.jichitledger?.[0] || {};
+
+            const accountId = payload.account_id === null || payload.account_id === undefined
+                ? ''
+                : String(payload.account_id).trim();
+            const event = textOrNull(payload.event, 100, 'event');
+            const memo = textOrNull(payload.memo, 500, 'memo');
+            const receiptId = payload.receipt_id === null || payload.receipt_id === undefined || payload.receipt_id === ''
+                ? null
+                : String(payload.receipt_id).trim();
+
+            let entryDate;
+            let kind;
+            let amount;
+            let source;
+
+            if (receiptId) {
+                // 領収書から渡す: 金額は確定額だけ（画面からは受け取らない）。
+                if (!isId(receiptId)) {
+                    throw new errors.ValidationError({message: message.receiptRequired});
+                }
+                const receipt = await knex(RECEIPT_TABLE).where({id: receiptId}).first();
+                if (!receipt) {
+                    throw new errors.ValidationError({message: message.receiptNotFound});
+                }
+                if (receipt.status !== 'confirmed') {
+                    throw new errors.ValidationError({message: message.receiptNotConfirmed});
+                }
+                if (receipt.amount === null || receipt.amount === undefined) {
+                    throw new errors.ValidationError({message: message.receiptAmountMissing});
+                }
+                // 同じ領収書を渡し直したら既存の行（増やさない・409 にしない）。
+                const existing = await knex(ENTRY_TABLE).where({receipt_id: receiptId}).first();
+                if (existing) {
+                    return {...formatEntry(existing), created: false};
+                }
+                entryDate = isDay(receipt.doc_date) ? receipt.doc_date : today();
+                kind = 'expense';
+                amount = Number(receipt.amount);
+                source = 'receipt';
+            } else {
+                // 手で入れる行。
+                if (!isDay(payload.entry_date)) {
+                    throw new errors.ValidationError({message: message.entryDateRequired});
+                }
+                entryDate = String(payload.entry_date);
+                kind = String(payload.kind || '').trim();
+                if (!KINDS.has(kind)) {
+                    throw new errors.ValidationError({message: message.kindInvalid});
+                }
+                const parsedAmount = Number(payload.amount);
+                if (payload.amount === null || payload.amount === undefined || payload.amount === ''
+                    || !Number.isInteger(parsedAmount) || parsedAmount < 0 || parsedAmount > MAX_AMOUNT) {
+                    throw new errors.ValidationError({
+                        message: payload.amount === null || payload.amount === undefined
+                            ? message.amountRequired
+                            : message.amountInvalid
+                    });
+                }
+                amount = parsedAmount;
+                source = 'manual';
+            }
+
+            const fiscalYear = await fiscalYearFor(entryDate);
+            await requireAccount(accountId, fiscalYear);
+
+            const id = ObjectId().toHexString();
+            const now = nowSql();
+            try {
+                await knex(ENTRY_TABLE).insert({
+                    id,
+                    fiscal_year: fiscalYear,
+                    entry_date: entryDate,
+                    kind,
+                    account_id: accountId,
+                    event,
+                    amount,
+                    memo,
+                    receipt_id: receiptId,
+                    source,
+                    created_by: userId,
+                    updated_by: userId,
+                    created_at: now,
+                    updated_at: now
+                });
+            } catch (insertError) {
+                // 同時の 2 本: 片方が receipt_id の一意制約で失敗する。読み直して既存を返す。
+                if (receiptId) {
+                    const raced = await knex(ENTRY_TABLE).where({receipt_id: receiptId}).first();
+                    if (raced) {
+                        return {...formatEntry(raced), created: false};
+                    }
+                }
+                throw insertError;
+            }
+
+            const saved = await knex(ENTRY_TABLE).where({id}).first();
+            return {...formatEntry(saved), created: true};
+        }
+    }
+};
+
+module.exports = controller;

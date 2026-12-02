@@ -338,6 +338,10 @@ module.exports = {
         return apiFramework.pipeline(require('./social-ai-receipt-jobs'), localUtils);
     },
 
+    get jichitaiLedger() {
+        return apiFramework.pipeline(require('./jichitai-ledger'), localUtils);
+    },
+
     get socialAiContentBundleJobs() {
         return apiFramework.pipeline(require('./social-ai-content-bundle-jobs'), localUtils);
     },
