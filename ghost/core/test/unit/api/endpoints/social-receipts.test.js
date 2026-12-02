@@ -163,6 +163,12 @@ describe('Social receipts endpoint', function () {
         assert.equal(newest.data[0].doc_date, '2026-12-02');
     });
 
+    it('捨てる（discarded）は直せる・捨てた後は直せない', async function () {
+        const discarded = await api.edit.query(staff(USER, {socialreceipts: [{status: 'discarded'}]}, {id: receiptId}));
+        assert.equal(discarded.status, 'discarded');
+        await rejects(api.edit.query(staff(USER, {socialreceipts: [{memo: 'x'}]}, {id: receiptId})), {errorType: 'ValidationError'});
+    });
+
     it('Editor 未満は 403', async function () {
         await rejects(api.read.query(staff(NO_EDIT, {}, {id: receiptId})), {errorType: 'NoPermissionError'});
         await rejects(api.add.query(staff(NO_EDIT, {socialreceipts: [{asset_id: OWN_ASSET}]})), {errorType: 'NoPermissionError'});

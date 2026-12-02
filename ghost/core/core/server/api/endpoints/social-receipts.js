@@ -14,7 +14,10 @@ const {isEditorOrAbove} = require('./utils/staff-scope');
 
 const CONFIRMABLE = new Set(['uploaded', 'extracted', 'needs_review', 'draft']);
 const EDITABLE_STATUS = new Set(['uploaded', 'extracted', 'needs_review', 'draft']);
-const EDIT_STATUS_VALUES = new Set(['extracted', 'needs_review', 'draft']);
+// 更新後の状態として許すもの（捨てたも含む。確定は編集では作れない）
+const POST_EDIT_STATUS = new Set([...EDITABLE_STATUS, 'discarded']);
+// 画面から変えてよい状態（捨てるを含む）。確定は専用の口だけ。
+const EDIT_STATUS_VALUES = new Set(['extracted', 'needs_review', 'draft', 'discarded']);
 const SOURCES = new Set(['ai', 'manual']);
 const TAX_KINDS = new Set(['10', '8']);
 const EXTRACT_ERRORS = new Set(['vision', 'timeout', 'fetch']);
@@ -401,7 +404,7 @@ const controller = {
             if (!latest) {
                 throw new errors.NotFoundError({message: message.notFound});
             }
-            if (!EDITABLE_STATUS.has(latest.status)) {
+            if (!POST_EDIT_STATUS.has(latest.status)) {
                 throw new errors.ValidationError({message: message.confirmedImmutable});
             }
             return formatWithAsset(latest, await loadAsset(latest.asset_id));
