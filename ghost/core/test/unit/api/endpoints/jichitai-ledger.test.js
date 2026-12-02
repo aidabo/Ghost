@@ -196,13 +196,20 @@ describe('Jichitai ledger endpoint', function () {
         const created = await api.addYear.query(staff(USER, {jichitailedger: [{fiscal_year: 2027, start_month: 4, opening_balance: 5000}]}));
         assert.equal(created.created, true);
         assert.equal(created.opening_balance, 5000);
+        // 開始月だけ更新しても、開始残高は戻らない
+        const monthOnly = await api.addYear.query(staff(USER, {jichitailedger: [{fiscal_year: 2027, start_month: 1}]}));
+        assert.equal(monthOnly.start_month, 1);
+        assert.equal(monthOnly.opening_balance, 5000);
+        // 開始残高だけ更新しても、開始月は戻らない
         const again = await api.addYear.query(staff(USER, {jichitailedger: [{fiscal_year: 2027, opening_balance: 6000}]}));
         assert.equal(again.id, created.id);
         assert.equal(again.created, false);
         assert.equal(again.opening_balance, 6000);
+        assert.equal(again.start_month, 1);
         await rejects(api.addYear.query(staff(NO_EDIT, {jichitailedger: [{fiscal_year: 2028}]})), {errorType: 'NoPermissionError'});
         await rejects(api.addYear.query(staff(USER, {jichitailedger: [{fiscal_year: 2027, start_month: 13}]})), {errorType: 'ValidationError'});
         await rejects(api.addYear.query(staff(USER, {jichitailedger: [{fiscal_year: 2027, opening_balance: 'x'}]})), {errorType: 'ValidationError'});
+        await rejects(api.addYear.query(staff(USER, {jichitailedger: [{fiscal_year: 2027, opening_balance: 1000000000000}]})), {errorType: 'ValidationError'});
     });
 
     it('browse/accounts/read: 年度の行・科目・1 行を返す', async function () {

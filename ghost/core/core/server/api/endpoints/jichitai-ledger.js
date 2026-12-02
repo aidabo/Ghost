@@ -37,7 +37,7 @@ const message = {
     entryDateRequired: 'entry_date is required (YYYY-MM-DD).',
     fiscalYearInvalid: 'fiscal_year must be an integer between 2000 and 2100.',
     startMonthInvalid: 'start_month must be 1..12.',
-    openingBalanceInvalid: 'opening_balance must be an integer.',
+    openingBalanceInvalid: `opening_balance must be an integer within ±${MAX_AMOUNT}.`,
     entryDateBeforeYears: 'entry_date is before the configured fiscal years.'
 };
 
@@ -57,6 +57,14 @@ const requireEditor = async (frame) => {
         throw new errors.NoPermissionError({message: message.editorRequired});
     }
     return userId;
+};
+
+const parseFiscalYear = (value) => {
+    const year = Number(value);
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+        throw new errors.ValidationError({message: message.fiscalYearInvalid});
+    }
+    return year;
 };
 
 const isDay = (value) => {
@@ -196,10 +204,7 @@ const controller = {
             if (rawYear === undefined || rawYear === null || rawYear === '') {
                 fiscalYear = await fiscalYearFor(today());
             } else {
-                fiscalYear = Number(rawYear);
-                if (!Number.isInteger(fiscalYear)) {
-                    throw new errors.ValidationError({message: message.fiscalYearInvalid});
-                }
+                fiscalYear = parseFiscalYear(rawYear);
             }
 
             const parsedLimit = Number.parseInt(frame.options?.limit, 10);
@@ -228,10 +233,7 @@ const controller = {
 
             const rawYear = frame.options?.fiscal_year;
             if (rawYear !== undefined && rawYear !== null && rawYear !== '') {
-                const fiscalYear = Number(rawYear);
-                if (!Number.isInteger(fiscalYear)) {
-                    throw new errors.ValidationError({message: message.fiscalYearInvalid});
-                }
+                const fiscalYear = parseFiscalYear(rawYear);
                 query.where({fiscal_year: fiscalYear});
             }
 
@@ -254,10 +256,7 @@ const controller = {
             if (!name || name.length > 100) {
                 throw new errors.ValidationError({message: 'name is required.'});
             }
-            const fiscalYear = Number(payload.fiscal_year);
-            if (!Number.isInteger(fiscalYear)) {
-                throw new errors.ValidationError({message: message.fiscalYearInvalid});
-            }
+            const fiscalYear = parseFiscalYear(payload.fiscal_year);
             const parsedOrder = Number(payload.sort_order);
             const sortOrder = Number.isInteger(parsedOrder) ? parsedOrder : 0;
             const knex = models.Base.knex;
@@ -310,10 +309,7 @@ const controller = {
             await requireEditor(frame);
             const wrapped = frame.data?.jichitailedger?.[0];
             const payload = wrapped && typeof wrapped === 'object' ? wrapped : (frame.data || {});
-            const fiscalYear = Number(payload.fiscal_year);
-            if (!Number.isInteger(fiscalYear) || fiscalYear < 2000 || fiscalYear > 2100) {
-                throw new errors.ValidationError({message: message.fiscalYearInvalid});
-            }
+            const fiscalYear = parseFiscalYear(payload.fiscal_year);
             const rawStartMonth = payload.start_month;
             const hasStartMonth = rawStartMonth !== undefined && rawStartMonth !== null && rawStartMonth !== '';
             const parsedStartMonth = Number(rawStartMonth);
@@ -321,22 +317,26 @@ const controller = {
                 throw new errors.ValidationError({message: message.startMonthInvalid});
             }
             const startMonth = hasStartMonth ? parsedStartMonth : DEFAULT_START_MONTH;
-            const openingBalance = payload.opening_balance === undefined || payload.opening_balance === null || payload.opening_balance === ''
-                ? 0
-                : Number(payload.opening_balance);
-            if (!Number.isInteger(openingBalance)) {
+            const rawOpening = payload.opening_balance;
+            const hasOpeningBalance = rawOpening !== undefined && rawOpening !== null && rawOpening !== '';
+            const openingBalance = hasOpeningBalance ? Number(rawOpening) : 0;
+            if (hasOpeningBalance && (!Number.isInteger(openingBalance) || Math.abs(openingBalance) > MAX_AMOUNT)) {
                 throw new errors.ValidationError({message: message.openingBalanceInvalid});
             }
             const knex = models.Base.knex;
             const now = nowSql();
             const existing = await knex(FISCAL_YEAR_TABLE).where({fiscal_year: fiscalYear}).first();
             if (existing) {
-                // 既にある年度は、渡された欄だけ直す（開始残高を後から入れる）
-                await knex(FISCAL_YEAR_TABLE).where({id: existing.id}).update({
-                    start_month: startMonth,
-                    opening_balance: openingBalance,
-                    updated_at: now
-                });
+                // 既にある年度は、**渡された欄だけ**直す（開始残高だけ・開始月だけの更新で
+                // もう片方を既定値に戻さない）
+                const update = {updated_at: now};
+                if (hasStartMonth) {
+                    update.start_month = startMonth;
+                }
+                if (hasOpeningBalance) {
+                    update.opening_balance = openingBalance;
+                }
+                await knex(FISCAL_YEAR_TABLE).where({id: existing.id}).update(update);
                 return {...formatFiscalYear(await knex(FISCAL_YEAR_TABLE).where({id: existing.id}).first()), created: false};
             }
             const id = ObjectId().toHexString();
