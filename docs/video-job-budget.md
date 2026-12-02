@@ -129,8 +129,9 @@ front の `docs/planning/video-limits-simplify-plan.md`（決め §11）。**人
     例（動画の分。声の行は別に 1 行 0.002 USD）: 写真 3 枚・語り 15 秒 → K=2、d=8 → 1.60 USD。写真 4 枚・語り 30 秒 → K=3、d=11 → 3.30 USD（上限 3 USD を超えて 422 `VIDEO_JOB_BUDGET_EXCEEDED`）。
     語りが空なら 1 本 4 秒なので、**720P なら**写真 8 枚でも 7 × 4 秒 = 2.80 USD で通る（1080P は 1.5 倍の 4.20 USD で `VIDEO_JOB_BUDGET_EXCEEDED`）。
   - 断るもの（422）: 語りが K × 15 秒に入らない → `narration_too_long`（作る前に）。K × d が `VIDEO_JOB_MAX_SECONDS` を超える → `VIDEO_JOB_TOO_LONG`。写真が 1〜`VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS`（既定 8）枚でない → `VIDEO_JOB_TOO_LARGE`。写真でない asset（`asset_type` が image でない）→ `VIDEO_JOB_PHOTO_NOT_IMAGE`。`i2v.people_consent` が true でない → `VIDEO_JOB_PEOPLE_CONSENT_REQUIRED`。`VIDEO_JOB_I2V_ENABLED` が切 → `VIDEO_JOB_I2V_DISABLED`。
-  - 受け付けの検査: 一番上は `template_id`・`template_version`・`lang`・`scenes`・`lines`・`voice`・`i2v`・`base_job_id` だけ（`aspect`・`motion`・`fit`・`avatar`・`captions`・`kind`・`clip` は worker が決めるので断る）。`scenes[]` は `key`・`image_asset_id`（必須）だけ。`lines[]` は `key`・`text` だけ（`scene_key` は持たない）。`i2v` は `model`・`prompt`（空でよい・5000 字）・`resolution`（既定 720P を書き込む）・`duck_model_audio`（既定 true）・`people_consent` だけ（`max_seconds` は持たない）。
+  - 受け付けの検査: 一番上は `template_id`・`template_version`・`lang`・`scenes`・`lines`・`voice`・`i2v`・`base_job_id`・`aspect` だけ（`motion`・`fit`・`avatar`・`captions`・`kind`・`clip` は worker が決めるので断る）。`aspect` は作る人が選ぶ形で `16:9`・`9:16` だけ（無ければ worker が最初の写真に合わせる。2026-12-02 決め、Ghost #138）。縦横で秒も費用も変わらない。`scenes[]` は `key`・`image_asset_id`（必須）だけ。`lines[]` は `key`・`text` だけ（`scene_key` は持たない）。`i2v` は `model`・`prompt`（空でよい・5000 字）・`resolution`（既定 720P を書き込む）・`duck_model_audio`（既定 true）・`people_consent` だけ（`max_seconds` は持たない）。
   - 配る順: **video worker（photo-story を知る版、語りなし 4 秒の版＝front #1000 の 2dc39832 以降）を先か同時に**。秒の決まりは Ghost（見込み）と worker（実際に作る秒）の両方にあるので、片方だけ変えると、Ghost の見込みで通った job を worker が上限超えで止めることがある。前の worker は知らないテンプレートを `unknown_template` で、声や動画を作る前に費用 0 で fail する（月の本数にも数えない）。
+  - `aspect` を受ける版（Ghost #138）も、**video worker（photo-story の 16:9 を知る版＝front の worker の PR）を先か同時に**。前の worker は photo-story の `16:9` を `invalid_payload` で、声や動画を作る前に費用 0 で fail する。画面（front の host の PR）は worker と Ghost がそろってから配る。
 
 ## API
 
