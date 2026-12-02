@@ -821,9 +821,14 @@ describe('Video jobs and avatar consents', function () {
             assert.equal(job.cost_estimate_usd, 0.002);
             assert.equal(job.cost_reserved_usd, 0.002);
             assert.equal(job.cost_actual_usd, null);
-            assert.deepEqual(await jobs.budget.query(staff(USER)), {
+            const answer = await jobs.budget.query(staff(USER));
+            assert.equal(answer.limits.max_cost_usd, 7);
+            assert.equal(answer.limits.monthly_max_usd, 30);
+            assert.equal(answer.limits.monthly_max_jobs, 30);
+            delete answer.limits;
+            assert.deepEqual(answer, {
                 month: '2026-11',
-                max_video_seconds: 60,
+                max_video_seconds: 180,
                 monthly_max_jobs: 30,
                 month_jobs: 1,
                 remaining_jobs: 29,
@@ -850,6 +855,74 @@ describe('Video jobs and avatar consents', function () {
             assert.equal(refused.length, 1);
             assert.equal(refused[0].reason.code, 'VIDEO_JOB_MONTHLY_BUDGET_EXCEEDED');
             assert.equal((await jobs.budget.query(staff(USER))).month_total_usd, 3);
+        });
+
+        // front docs/planning/video-limits-simplify-plan.md §6: the job keeps a
+        // copy of the limits it was accepted under; the worker sees it and
+        // reserve-cost compares with it, so changing env later never fails a
+        // job half-way.
+        it('writes a copy of the limits on the job and reserve-cost checks against the copy, not the env of now', async function () {
+            process.env.VIDEO_JOB_MAX_COST_USD = '3';
+            const job = await add();
+            assert.deepEqual(job.payload.limits, {
+                max_cost_usd: 3,
+                max_seconds: 180,
+                prices: {i2v_second_usd: 0.1, face_second_usd: 0.05, voice_line_usd: 0.002, resolution_rate: {'720P': 1, '1080P': 1.5}}
+            });
+            assert.equal(job.estimate.max_cost_usd, 3);
+            assert.equal(job.estimate.max_seconds, 180);
+            // The env changes after the job was accepted.
+            process.env.VIDEO_JOB_MAX_COST_USD = '1';
+            process.env.VIDEO_JOB_VOICE_LINE_COST_USD = '0.5';
+            const claim = await jobs.claim.query(worker({worker_id: 'video-1'}));
+            assert.equal(claim.estimate.max_cost_usd, 3);
+            assert.equal(claim.estimate.cost_usd, 0.002);
+            assert.equal((await reserve(claim, {total_usd: 2.5})).approved, true);
+            await rejects(reserve(claim, {total_usd: 3.01}), error => error.code === 'VIDEO_JOB_BUDGET_EXCEEDED'
+                && error.errorDetails.reason === 'job_cost' && error.errorDetails.max_job_usd === 3 && error.errorDetails.estimate_usd === 3.01);
+        });
+
+        it('a job from before the copies is checked with VIDEO_JOB_MAX_COST_USD of now', async function () {
+            const job = await add();
+            const payload = JSON.parse((await database('social_ai_video_jobs').where({id: job.id}).first()).payload);
+            delete payload.limits;
+            await database('social_ai_video_jobs').where({id: job.id}).update({payload: JSON.stringify(payload)});
+            process.env.VIDEO_JOB_MAX_COST_USD = '2';
+            const claim = await jobs.claim.query(worker({worker_id: 'video-1'}));
+            assert.equal(claim.estimate.max_cost_usd, 2);
+            await rejects(reserve(claim, {total_usd: 2.01}), {code: 'VIDEO_JOB_BUDGET_EXCEEDED'});
+        });
+
+        it('never takes a copy of the limits from the request', async function () {
+            process.env.VIDEO_JOB_MAX_COST_USD = '0.001';
+            const sneaky = basePayload({limits: {max_cost_usd: 999, max_seconds: 999, prices: {i2v_second_usd: 0, face_second_usd: 0, voice_line_usd: 0}}});
+            await rejects(jobs.add.query(addFrame(USER, {payload: sneaky})), {code: 'VIDEO_JOB_BUDGET_EXCEEDED'});
+            delete process.env.VIDEO_JOB_MAX_COST_USD;
+            const job = await jobs.add.query(addFrame(USER, {payload: basePayload({limits: {max_cost_usd: 999, prices: {voice_line_usd: 0}}})}));
+            assert.equal(job.payload.limits.max_cost_usd, 7);
+            assert.equal(job.payload.limits.prices.voice_line_usd, 0.002);
+        });
+
+        it('the budget answer carries the limits the screen counts with', async function () {
+            const {limits} = await jobs.budget.query(staff(USER));
+            assert.equal(limits.max_cost_usd, 7);
+            assert.deepEqual(limits.max_seconds, {media_avatar: 139, i2v: {'720P': 69, '1080P': 46}, voice_only: 180});
+            assert.equal(limits.max_photos, 6);
+            assert.equal(limits.max_clip_lines, 60);
+            assert.equal(limits.prices.face_second_usd, 0.05);
+            assert.equal(limits.monthly_max_usd, 30);
+            assert.equal(limits.monthly_max_jobs, 30);
+        });
+
+        it('a monthly refusal says which limit and the numbers (details)', async function () {
+            oneDollarJobs('1.5');
+            await add();
+            await rejects(add(), error => error.code === 'VIDEO_JOB_MONTHLY_BUDGET_EXCEEDED' && error.errorDetails.reason === 'month_cost'
+                && error.errorDetails.estimate_usd === 1 && error.errorDetails.month_remaining_usd === 0.5 && error.errorDetails.monthly_max_usd === 1.5);
+            process.env.VIDEO_JOB_MONTHLY_MAX_COST_USD = '30';
+            process.env.VIDEO_JOB_MONTHLY_MAX_JOBS = '1';
+            await rejects(add(), error => error.code === 'VIDEO_JOB_MONTHLY_COUNT_EXCEEDED' && error.errorDetails.reason === 'month_count'
+                && error.errorDetails.month_jobs === 1 && error.errorDetails.monthly_max_jobs === 1);
         });
 
         it('lets the worker reserve before a paid stage: raise within the month, refuse over it, lower always', async function () {
@@ -1140,14 +1213,23 @@ describe('Video jobs and avatar consents', function () {
             await rejects(jobs.add.query(addFrame(USER, {payload: clipPayload({size_bytes: 0})})), {errorType: 'ValidationError'});
         });
 
-        it('refuses a video over 60 seconds after the trim (VIDEO_JOB_TOO_LONG)', async function () {
+        it('refuses a video over 180 seconds after the trim (VIDEO_JOB_TOO_LONG), with the numbers in details', async function () {
+            assert.ok(await jobs.add.query(addFrame(USER, {payload: clipPayload({duration_seconds: 180})})));
+            await rejects(jobs.add.query(addFrame(USER, {payload: clipPayload({duration_seconds: 181})})),
+                error => error.code === 'VIDEO_JOB_TOO_LONG' && error.errorDetails.reason === 'too_long'
+                    && error.errorDetails.max_seconds === 180 && error.errorDetails.estimate_seconds === 181);
+        });
+
+        it('an old VIDEO_JOB_MAX_SECONDS still set wins when it is smaller (60)', async function () {
+            process.env.VIDEO_JOB_MAX_SECONDS = '60';
             assert.ok(await jobs.add.query(addFrame(USER, {payload: clipPayload({duration_seconds: 60})})));
             await rejects(jobs.add.query(addFrame(USER, {payload: clipPayload({duration_seconds: 61})})), {code: 'VIDEO_JOB_TOO_LONG'});
             assert.ok(await jobs.add.query(addFrame(USER, {payload: clipPayload({duration_seconds: 90, trim_start: 40})})));
             assert.ok(await jobs.add.query(addFrame(USER, {payload: clipPayload({duration_seconds: 90, trim_end: 55})})));
         });
 
-        it('refuses lines that make the video over 60 seconds as narration_too_long', function () {
+        it('refuses lines that make the video over 60 seconds as narration_too_long (old env 60)', function () {
+            process.env.VIDEO_JOB_MAX_SECONDS = '60';
             // 2 x 30 s + 0.3 s on a 20 s video
             assert.throws(() => validateVideoJobPayload(clipPayload({}, {lines: [line('l1', 210), line('l2', 210)]})), {code: 'narration_too_long'});
             assert.equal(validateVideoJobPayload(clipPayload({}, {lines: [line('l1', 210), line('l2', 207)]})).estimate.video_seconds, 60);
@@ -1159,7 +1241,7 @@ describe('Video jobs and avatar consents', function () {
             assert.throws(() => validateVideoJobPayload(clipPayload({duration_seconds: 61}, {lines})), {code: 'VIDEO_JOB_TOO_LONG', message: /video/});
         });
 
-        it('takes one scene "clip" without an image, lines only on it, 9:16 only, at most 20 lines', async function () {
+        it('takes one scene "clip" without an image, lines only on it, 9:16 only, at most 60 lines', async function () {
             const bad = [
                 clipPayload({}, {scenes: [{key: 'clip'}, {key: 's2'}]}),
                 clipPayload({}, {scenes: [{key: 'clip', image_asset_id: OWN_PHOTO}]}),
@@ -1170,9 +1252,9 @@ describe('Video jobs and avatar consents', function () {
             for (const payload of bad) {
                 await rejects(jobs.add.query(addFrame(USER, {payload})), {errorType: 'ValidationError'});
             }
-            const lines = Array.from({length: 21}, (unused, index) => line(`l${index}`, 1));
-            await rejects(jobs.add.query(addFrame(USER, {payload: clipPayload({}, {lines})})), {code: 'VIDEO_JOB_TOO_LARGE'});
-            assert.ok(await jobs.add.query(addFrame(USER, {payload: clipPayload({}, {lines: lines.slice(0, 20)})})));
+            const lines = Array.from({length: 61}, (unused, index) => line(`l${index}`, 1));
+            await rejects(jobs.add.query(addFrame(USER, {payload: clipPayload({duration_seconds: 120}, {lines})})), {code: 'VIDEO_JOB_TOO_LARGE'});
+            assert.ok(await jobs.add.query(addFrame(USER, {payload: clipPayload({duration_seconds: 120}, {lines: lines.slice(0, 60)})})));
             process.env.VIDEO_JOB_MAX_CLIP_LINES = '2';
             await rejects(jobs.add.query(addFrame(USER, {payload: clipPayload({}, {lines: lines.slice(0, 3)})})), {code: 'VIDEO_JOB_TOO_LARGE'});
         });
@@ -1187,7 +1269,8 @@ describe('Video jobs and avatar consents', function () {
             assert.equal(volume(clipPayload({original_audio_volume: 1}, {lines: [line('l1', 7)]})), 1);
         });
 
-        it('a video over 60 s is accepted when the trimmed part is within 60 s', function () {
+        it('a video over 60 s is accepted when the trimmed part is within 60 s (old env 60)', function () {
+            process.env.VIDEO_JOB_MAX_SECONDS = '60';
             const result = validateVideoJobPayload(clipPayload({duration_seconds: 90, trim_start: 0, trim_end: 60}));
             assert.equal(result.estimate.video_seconds, 60);
             assert.throws(() => validateVideoJobPayload(clipPayload({duration_seconds: 90})), {code: 'VIDEO_JOB_TOO_LONG'});

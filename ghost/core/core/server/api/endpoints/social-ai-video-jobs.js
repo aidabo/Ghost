@@ -7,7 +7,8 @@ const ObjectId = require('bson-objectid').default;
 const storage = require('../../adapters/storage');
 const socialMediaAssets = require('./utils/social-media-assets');
 const staffScope = require('./utils/staff-scope');
-const {validateVideoJobPayload, estimate, limits} = require('./utils/video-job-payload');
+const {validateVideoJobPayload, estimate, copyOf} = require('./utils/video-job-payload');
+const videoLimits = require('./utils/video-limits');
 const {assertAssetsUsable, assertOwnVideo} = require('./utils/video-asset-access');
 const {isIntegrationRequest} = require('./utils/integration-context');
 const galleryKeyScope = require('./utils/gallery-key-scope');
@@ -764,7 +765,9 @@ const controller = {
     // or lower the job's hold to `total_usd`: everything the job will have spent
     // once this stage is done (spent so far + this stage, cached lines at 0).
     // Idempotent (a retry with the same total is the same answer). Refused with
-    // VIDEO_JOB_BUDGET_EXCEEDED over the per-job cap (VIDEO_JOB_MAX_COST_USD) and
+    // VIDEO_JOB_BUDGET_EXCEEDED over the per-job cap (the copy written on the job
+    // when it was accepted, so a later change of VIDEO_JOB_MAX_COST_USD never
+    // fails a job half-way; VIDEO_JOB_MAX_COST_USD for a job without one) and
     // VIDEO_JOB_MONTHLY_BUDGET_EXCEEDED over the month (then the worker does NOT
     // send the stage; it fails the job, keeping what is cached). Lowering always
     // passes. `cost_usd` (optional) reports the real spend so far.
@@ -781,11 +784,12 @@ const controller = {
             const totalMicros = budget.parseUsd(payloadInput.total_usd, 'total_usd');
             const patchActual = actualPatch(payloadInput, row);
             const actualMicros = patchActual.cost_actual_micros ?? Number(row.cost_actual_micros || 0);
-            const maxJobMicros = budget.toMicros(limits().maxCostUsd);
-            if (totalMicros > maxJobMicros) {
-                throw new errors.ValidationError({
-                    message: `A video job may cost at most ${limits().maxCostUsd} USD (asked ${budget.toUsd(totalMicros)} USD).`,
-                    code: 'VIDEO_JOB_BUDGET_EXCEEDED'
+            const maxJobUsd = videoLimits.snapshotMaxCostUsd(copyOf(parseJson(row.payload, {})));
+            if (totalMicros > budget.toMicros(maxJobUsd)) {
+                throw videoLimits.jobCostError({
+                    message: `A video job may cost at most ${maxJobUsd} USD (asked ${budget.toUsd(totalMicros)} USD).`,
+                    estimateUsd: budget.toUsd(totalMicros),
+                    maxUsd: maxJobUsd
                 });
             }
             const month = currentCostMonth();
@@ -815,7 +819,9 @@ const controller = {
         }
     },
 
-    // This month's use of the tenant budget (for the screen and the worker).
+    // This month's use of the tenant budget (for the screen and the worker),
+    // and `limits`: one job's cap, the prices and each kind's longest video, as
+    // Ghost checks them (video-limits.js). The screen counts with these.
     budget: {
         permissions: false,
         async query(frame) {
@@ -823,7 +829,15 @@ const controller = {
                 throw new errors.NoPermissionError({message: tpl(messages.userRequired)});
             }
             const month = currentCostMonth();
-            return budget.summary(month, await budget.monthUsage(models.Base.knex, month));
+            const totals = budget.summary(month, await budget.monthUsage(models.Base.knex, month));
+            return {
+                ...totals,
+                limits: {
+                    ...videoLimits.videoLimits(),
+                    monthly_max_usd: totals.monthly_max_usd,
+                    monthly_max_jobs: totals.monthly_max_jobs
+                }
+            };
         }
     },
 

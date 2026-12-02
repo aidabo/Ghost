@@ -6,7 +6,7 @@ const {validateVideoJobPayload, estimate, limits} = require('../../../../../core
 // voice), counts its seconds (§4) and cost (§9), and refuses what the worker
 // decides itself (aspect, motion, fit, avatar, captions, max_seconds).
 
-const PHOTOS = [...'abcdef0123'].map(ch => ch.repeat(24));
+const PHOTOS = Array.from({length: 24}, (unused, index) => (index < 10 ? '0123456789abcdef'.slice(index, index + 1).repeat(24) : (index + 1).toString(16).padStart(24, 'e')));
 const ENV = ['VIDEO_JOB_I2V_ENABLED', 'VIDEO_JOB_T2V_ENABLED', 'VIDEO_JOB_I2V_SECOND_COST_USD',
     'VIDEO_JOB_MAX_COST_USD', 'VIDEO_JOB_VOICE_LINE_COST_USD', 'VIDEO_JOB_TEMPLATE_IDS',
     'VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS', 'VIDEO_JOB_MAX_SECONDS'];
@@ -106,6 +106,7 @@ describe('video job payload: photo-story (video-photo-story-plan PR 1)', functio
 
     it('refuses a job over the cost cap (VIDEO_JOB_BUDGET_EXCEEDED): 4 photos and 30 s of narration', function () {
         // §9 example: K = 3, d = 11 -> 33 s x 0.10 = 3.30 USD > 3 USD.
+        process.env.VIDEO_JOB_MAX_COST_USD = '3';
         const text = 'あ'.repeat(178);
         failsWith(() => validateVideoJobPayload(story({
             scenes: scenes(4),
@@ -114,24 +115,40 @@ describe('video job payload: photo-story (video-photo-story-plan PR 1)', functio
     });
 
     it('refuses a video over VIDEO_JOB_MAX_SECONDS (VIDEO_JOB_TOO_LONG)', function () {
-        process.env.VIDEO_JOB_MAX_SECONDS = '7';
-        failsWith(() => validateVideoJobPayload(story({lines: []})), 'VIDEO_JOB_TOO_LONG');
-        // Exactly the limit passes: 8 photos without narration = 28 s.
-        process.env.VIDEO_JOB_MAX_SECONDS = '28';
-        assert.equal(validateVideoJobPayload(story({scenes: scenes(8), lines: []})).estimate.video_seconds, 28);
+        // An old VIDEO_JOB_MAX_SECONDS still set wins when it is smaller than
+        // the length one job's USD reaches. 2 photos without narration = 4 s.
+        process.env.VIDEO_JOB_MAX_SECONDS = '3';
+        failsWith(() => validateVideoJobPayload(story({scenes: scenes(2), lines: []})), 'VIDEO_JOB_TOO_LONG');
+        // Exactly the limit passes.
+        process.env.VIDEO_JOB_MAX_SECONDS = '4';
+        assert.equal(validateVideoJobPayload(story({scenes: scenes(2), lines: []})).estimate.video_seconds, 4);
     });
 
-    it('takes 1 to 8 photos (VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS)', function () {
-        // 8 photos with a short narration: 7 links x 2 s = 1.40 USD (§9).
-        const {estimate: est} = validateVideoJobPayload(story({scenes: scenes(8), lines: [{key: 'l1', text: 'あ'}]}));
-        assert.equal(est.i2v_seconds, 14);
-        // Without narration each link is 4 s: 8 photos = 7 x 4 s = 2.80 USD, under the 3 USD cap.
-        const silent = validateVideoJobPayload(story({scenes: scenes(8), lines: []})).estimate;
-        assert.equal(silent.i2v_seconds, 28);
-        assert.equal(silent.cost_usd, 2.8);
-        // Only at 720P: 1080P is 1.5x, 4.20 USD.
-        failsWith(() => validateVideoJobPayload(story({scenes: scenes(8), lines: [], i2v: {resolution: '1080P', people_consent: true}})), 'VIDEO_JOB_BUDGET_EXCEEDED');
-        failsWith(() => validateVideoJobPayload(story({scenes: scenes(9), lines: []})), 'VIDEO_JOB_TOO_LARGE');
+    it('takes the photos one job\'s USD reaches: 6 at 7 USD and 720P (front video-limits-simplify-plan §5)', function () {
+        // 6 photos with a short narration: 5 links x 2 s = 1.00 USD (§9).
+        const {estimate: est} = validateVideoJobPayload(story({scenes: scenes(6), lines: [{key: 'l1', text: 'あ'}]}));
+        assert.equal(est.i2v_seconds, 10);
+        // Without narration each link is 4 s: 6 photos = 5 x 4 s = 2.00 USD; 1080P is 1.5x.
+        const silent = validateVideoJobPayload(story({scenes: scenes(6), lines: []})).estimate;
+        assert.equal(silent.i2v_seconds, 20);
+        assert.equal(silent.cost_usd, 2);
+        assert.equal(silent.max_seconds, 69);
+        const hd = validateVideoJobPayload(story({scenes: scenes(6), lines: [], i2v: {resolution: '1080P', people_consent: true}})).estimate;
+        assert.equal(hd.cost_usd, 3);
+        assert.equal(hd.max_seconds, 46);
+        // 69 s at 720P needs ceil(69 / 15) + 1 = 6 photos; a 7th is refused.
+        failsWith(() => validateVideoJobPayload(story({scenes: scenes(7), lines: []})), 'VIDEO_JOB_TOO_LARGE');
+        // 14 USD (a 2-minute story) reaches 139 s: 11 photos.
+        process.env.VIDEO_JOB_MAX_COST_USD = '14';
+        assert.ok(validateVideoJobPayload(story({scenes: scenes(11), lines: []})));
+        failsWith(() => validateVideoJobPayload(story({scenes: scenes(12), lines: []})), 'VIDEO_JOB_TOO_LARGE');
+        // Over the USD is told as the USD, not as too many photos.
+        process.env.VIDEO_JOB_MAX_COST_USD = '0.5';
+        failsWith(() => validateVideoJobPayload(story({scenes: scenes(6), lines: []})), 'VIDEO_JOB_BUDGET_EXCEEDED');
+        delete process.env.VIDEO_JOB_MAX_COST_USD;
+        // The shape takes at most the technical 20.
+        failsWith(() => validateVideoJobPayload(story({scenes: scenes(21), lines: []})), 'VIDEO_JOB_TOO_LARGE');
+        // An old VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS still set wins when it is smaller.
         process.env.VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS = '2';
         failsWith(() => validateVideoJobPayload(story({scenes: scenes(3), lines: []})), 'VIDEO_JOB_TOO_LARGE');
     });
