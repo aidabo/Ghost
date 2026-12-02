@@ -116,6 +116,9 @@ describe('Social receipts endpoint', function () {
     });
 
     it('PUT（本文あり）は URL の id で行を直す', async function () {
+        // 設定の回帰: 本文があると frame.data は本文に置き換わるので :id は options で受ける
+        assert.ok(api.edit.options.includes('id'));
+        assert.ok(api.confirm.options.includes('id'));
         const edited = await api.edit.query(staff(USER, {socialreceipts: [{amount: 1200, payee: '○○商店'}]}, {id: receiptId}));
         assert.equal(edited.amount, 1200);
         assert.equal(edited.payee, '○○商店');

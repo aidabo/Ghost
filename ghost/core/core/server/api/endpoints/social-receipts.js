@@ -29,7 +29,8 @@ const message = {
     assetNotOwned: 'You can only use images you uploaded.',
     confirmedImmutable: 'A confirmed receipt cannot be changed. Add a reversal row instead.',
     statusNotEditable: 'This receipt status cannot be changed here.',
-    amountRequired: 'amount is required to confirm.'
+    amountRequired: 'amount is required to confirm.',
+    confirmChanged: 'The receipt changed while confirming. Reload and try again.'
 };
 
 const nowSql = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -353,12 +354,17 @@ const controller = {
                 return formatReceipt(row);
             }
             update.updated_at = nowSql();
-            // 読んだ後に別の人が確定したら上書きしない（状態も条件に入れる）
-            const updated = await knex(TABLE).where({id: row.id}).whereIn('status', [...EDITABLE_STATUS]).update(update);
-            if (!updated) {
+            // 読んだ後に別の人が確定したら上書きしない（状態も条件に入れる）。
+            // 更新の件数ではなく、更新後の状態で判定する（同じ内容の再送で件数 0 になるため）。
+            await knex(TABLE).where({id: row.id}).whereIn('status', [...EDITABLE_STATUS]).update(update);
+            const latest = await knex(TABLE).where({id: row.id}).first();
+            if (!latest) {
+                throw new errors.NotFoundError({message: message.notFound});
+            }
+            if (!EDITABLE_STATUS.has(latest.status)) {
                 throw new errors.ValidationError({message: message.confirmedImmutable});
             }
-            return formatReceipt(await knex(TABLE).where({id: row.id}).first());
+            return formatReceipt(latest);
         }
     },
 
@@ -385,20 +391,26 @@ const controller = {
                 throw new errors.ValidationError({message: message.amountRequired});
             }
             const now = nowSql();
-            const updated = await knex(TABLE).where({id: row.id}).whereIn('status', [...CONFIRMABLE]).update({
-                status: 'confirmed',
-                confirmed_by_kind: 'user',
-                confirmed_by_id: userId,
-                confirmed_at: now,
-                updated_at: now
-            });
+            // 読んだときの前提（状態・金額）を更新の条件にも入れる。
+            // 読み後に金額が消えた・変わった行を、確かめずに確定しない。
+            const updated = await knex(TABLE)
+                .where({id: row.id, amount: row.amount})
+                .whereIn('status', [...CONFIRMABLE])
+                .whereNotNull('amount')
+                .update({
+                    status: 'confirmed',
+                    confirmed_by_kind: 'user',
+                    confirmed_by_id: userId,
+                    confirmed_at: now,
+                    updated_at: now
+                });
             if (!updated) {
-                // 読んだ後に捨てられた・ほかの人が確定した
+                // 読んだ後に捨てられた・金額が変わった・ほかの人が確定した
                 const latest = await knex(TABLE).where({id: row.id}).first();
                 if (latest && latest.status === 'confirmed') {
                     return formatReceipt(latest);
                 }
-                throw new errors.ValidationError({message: message.statusNotEditable});
+                throw new errors.ValidationError({message: message.confirmChanged});
             }
             return formatReceipt(await knex(TABLE).where({id: row.id}).first());
         }
