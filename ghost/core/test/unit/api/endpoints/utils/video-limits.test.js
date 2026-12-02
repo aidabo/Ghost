@@ -51,6 +51,11 @@ describe('video limits (one job\'s USD and the price table)', function () {
         assert.equal(videoLimits.videoLimits().max_seconds.i2v['720P'], 180);
     });
 
+    it('voice only is the technical cap unless one job\'s USD is tiny (0.0002 USD a second of voice)', function () {
+        process.env.VIDEO_JOB_MAX_COST_USD = '0.01';
+        assert.equal(videoLimits.videoLimits().max_seconds.voice_only, 50);
+    });
+
     it('a price env overrides the code price (Ghost only) and moves the lengths', function () {
         process.env.MEDIA_AVATAR_FACE_SECOND_COST_USD = '0.02';
         process.env.VIDEO_JOB_I2V_SECOND_COST_USD = '0.2';

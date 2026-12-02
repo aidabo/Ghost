@@ -879,7 +879,8 @@ describe('Video jobs and avatar consents', function () {
             assert.equal(claim.estimate.cost_usd, 0.002);
             assert.equal((await reserve(claim, {total_usd: 2.5})).approved, true);
             await rejects(reserve(claim, {total_usd: 3.01}), error => error.code === 'VIDEO_JOB_BUDGET_EXCEEDED'
-                && error.errorDetails.reason === 'job_cost' && error.errorDetails.max_job_usd === 3 && error.errorDetails.estimate_usd === 3.01);
+                && error.errorDetails.reason === 'job_cost' && error.errorDetails.max_job_usd === 3 && error.errorDetails.estimate_usd === 3.01
+                && error.errorDetails.max_seconds === 180 && !('estimate_seconds' in error.errorDetails));
         });
 
         it('a job from before the copies is checked with VIDEO_JOB_MAX_COST_USD of now', async function () {
@@ -1267,6 +1268,12 @@ describe('Video jobs and avatar consents', function () {
             assert.equal(volume(clipPayload({original_audio_volume: 0.25}, {lines: [line('l1', 7)]})), 0.25);
             assert.equal(volume(clipPayload({original_audio_volume: 0})), 0);
             assert.equal(volume(clipPayload({original_audio_volume: 1}, {lines: [line('l1', 7)]})), 1);
+        });
+
+        it('a clip over both the USD and the length is told about the USD (job_cost first)', function () {
+            process.env.VIDEO_JOB_MAX_COST_USD = '0.001';
+            assert.throws(() => validateVideoJobPayload(clipPayload({duration_seconds: 200}, {lines: [line('l1', 7)]})),
+                error => error.code === 'VIDEO_JOB_BUDGET_EXCEEDED' && error.errorDetails.reason === 'job_cost');
         });
 
         it('a video over 60 s is accepted when the trimmed part is within 60 s (old env 60)', function () {

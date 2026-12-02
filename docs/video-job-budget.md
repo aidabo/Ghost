@@ -14,11 +14,27 @@ front の `docs/planning/video-limits-simplify-plan.md`（決め §11）。**人
 - **写真の物語の枚数** ＝ min(20, ceil(720P の長さ ÷ 15) ＋ 1)。7 USD で 6 枚。
 - **技術の上限**（コードの定数、env にしない）: 動画 180 秒・写真 20 枚・行（clip-presenter・アバター）60・Wan の 1 本 15 秒・顔の 1 かたまり 15 秒。
 - **古い長さの env**（`VIDEO_JOB_MAX_SECONDS`・`VIDEO_JOB_MAX_CLIP_LINES`・`VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS`）は要らない。書いてあれば上の値との**小さい方**（今より緩くならない）。起動して最初に読むときに 1 回だけ名前を log に出す（値は出さない）。
-- **判定の順**: 1 本の USD → 長さ（・写真の枚数）。USD を超えた job は USD の理由で断る。
+- **判定の順**: 中身の食い違い（写真の物語の語りが写真に入らない `narration_too_long`・アバターの `MEDIA_AVATAR_SCRIPT_TOO_LONG`。上限を上げても直らない）→ 1 本の USD → 長さ（・写真の枚数）。USD を超えた job は USD の理由で断る。
 - **job の写し**: 受け付けで、video job は `payload.limits`、`media_avatar` は `avatar.estimate` に `max_cost_usd`・`max_seconds`・`prices` を書く。`reserve-cost` と job の `estimate` は写しを使う（受け付けの後に env を変えても途中の job は落ちない）。写しの無い古い job は今の env。`payload.limits` は要求からは受け取らない（Ghost が消して書き直す）。
-- **422 の `details`**（code は今のまま）: `reason` が `job_cost`（`estimate_usd`・`max_job_usd`・`estimate_seconds`・`max_seconds`）・`too_long`（`estimate_seconds`・`max_seconds`。`VIDEO_JOB_TOO_LONG`・`narration_too_long`）・`month_cost`（`estimate_usd`・`monthly_max_usd`・`month_remaining_usd`）・`month_count`（`month_jobs`・`monthly_max_jobs`）。
+- **422 の `details`**（code は今のまま）: `reason` が `job_cost`（`estimate_usd`・`max_job_usd`・`estimate_seconds`・`max_seconds`。worker の `reserve-cost` は USD で頼むので `estimate_seconds` は無い）・`too_long`（`estimate_seconds`・`max_seconds`。`VIDEO_JOB_TOO_LONG`・`narration_too_long`）・`month_cost`（`estimate_usd`・`monthly_max_usd`・`month_remaining_usd`）・`month_count`（`month_jobs`・`monthly_max_jobs`）。
 - **`GET /social/ai/video/budget`** に `limits`（上の全部＋`monthly_max_usd`・`monthly_max_jobs`）。画面はこれで見込みと上限を出す。
 - **`media_translation`（長い動画の翻訳）はどれにも当たらない**（`cost_month` も入らない。試験で固定）。
+- **worker・runner も写しで比べる版と一緒に配る**（front jibunsee-react #1037）。この PR だけ先に配ると、worker・runner が自分の env（前の既定 3 USD・60 秒）で比べ直し、Ghost が通した job が途中で落ちうる。
+
+作り方と `max_seconds` の鍵:
+
+| 作り方 | `limits.max_seconds` の鍵 | 7 USD のとき |
+|---|---|---|
+| `media_avatar` | `media_avatar` | 139 |
+| `photo-story`・写真 → 動画・文字 → 動画 | `i2v["720P"]`・`i2v["1080P"]`（job の解像度） | 69・46 |
+| `intro`・`memories`・`clip-presenter`（声だけ） | `voice_only` | 180 |
+
+422 の例（`errors[0]`）:
+
+```json
+{"code": "VIDEO_JOB_BUDGET_EXCEEDED",
+ "details": {"reason": "job_cost", "estimate_usd": 8.4, "max_job_usd": 7, "estimate_seconds": 168, "max_seconds": 139}}
+```
 
 下の節の env の既定（3 USD・60 秒・20 行・8 枚・顔 0.02）は 2026-12-02 より前のもの。今は上のとおり。
 

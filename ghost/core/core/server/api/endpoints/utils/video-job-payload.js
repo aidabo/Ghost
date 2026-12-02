@@ -49,8 +49,6 @@ const limits = () => {
         ...baseLimits(),
         maxClipLines: shared.max_clip_lines,
         maxCostUsd: shared.max_cost_usd,
-        voiceLineCostUsd: shared.prices.voice_line_usd,
-        i2vSecondCostUsd: shared.prices.i2v_second_usd,
         photoStoryMaxPhotos: shared.max_photos,
         shared
     };
@@ -100,8 +98,9 @@ const STORY_FIELDS = new Set(['template_id', 'template_version', 'lang', 'scenes
 const STORY_SCENE_FIELDS = new Set(['key', 'image_asset_id']);
 const STORY_LINE_FIELDS = new Set(['key', 'text']);
 const STORY_I2V_FIELDS = new Set(['model', 'prompt', 'resolution', 'duck_model_audio', 'people_consent']);
-// A link's seconds when there is no narration. 4 s (2026-12-01 decision) so 8
-// photos (7 links = 28 s = 2.80 USD) fit in the 3 USD cap; the worker uses the same.
+// A link's seconds when there is no narration. 4 s (2026-12-01 decision; the
+// worker uses the same): 6 photos (the default 7 USD reaches, video-limits.js)
+// are 5 links = 20 s = 2.00 USD.
 const STORY_SILENT_LINK_SECONDS = 4;
 
 const fail = (message, code = 'VIDEO_JOB_INVALID_PAYLOAD') => {
@@ -552,6 +551,9 @@ const validatePhotoStory = (payload, cfg) => {
 
     const baseJobId = optionalAssetId(payload.base_job_id, 'base_job_id');
 
+    // The narration not fitting the photos is a mismatch of the content (like
+    // MEDIA_AVATAR_SCRIPT_TOO_LONG): told before any limit, since raising a
+    // limit does not fix it.
     if (storyLayout(payload).tooLong) {
         fail('The narration is too long for these photos. Shorten it or add photos.', 'narration_too_long');
     }
@@ -736,6 +738,8 @@ const validateVideoJobPayload = (payload) => {
     const baseJobId = optionalAssetId(payload.base_job_id, 'base_job_id');
 
     const cost = estimate(payload);
+    // The USD first (plan §5): a job over both is told about the money.
+    assertCost(cfg, cost);
     const maxVideoSeconds = cost.max_seconds;
     // The video alone (trimmed) over the limit is the video's fault; only when
     // the lines push it over is it narration_too_long.

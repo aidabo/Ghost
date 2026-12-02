@@ -108,7 +108,8 @@ const secondsFor = (capUsd, perSecondUsd, techSeconds) => (perSecondUsd > 0
  *
  *   max_seconds.media_avatar  the trimmed video of an avatar job
  *   max_seconds.i2v[res]      a photo story / photo or text to video at res
- *   max_seconds.voice_only    memories / intro / clip-presenter (voice only)
+ *   max_seconds.voice_only    memories / intro / clip-presenter (voice only:
+ *                             the technical cap unless one job's USD is tiny)
  *
  * @param {{maxCostUsd?: number}} [options] another one-job cap (tests)
  */
@@ -128,7 +129,7 @@ const videoLimits = ({maxCostUsd: cap = maxCostUsd()} = {}) => {
         max_seconds: {
             media_avatar: secondsFor(cap, price.face_second_usd + voicePerSecond, techSeconds),
             i2v,
-            voice_only: techSeconds
+            voice_only: secondsFor(cap, voicePerSecond, techSeconds)
         },
         max_photos: atMost(photos, 'VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS'),
         max_clip_lines: atMost(TECH.maxLines, 'VIDEO_JOB_MAX_CLIP_LINES'),

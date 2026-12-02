@@ -784,12 +784,15 @@ const controller = {
             const totalMicros = budget.parseUsd(payloadInput.total_usd, 'total_usd');
             const patchActual = actualPatch(payloadInput, row);
             const actualMicros = patchActual.cost_actual_micros ?? Number(row.cost_actual_micros || 0);
-            const maxJobUsd = videoLimits.snapshotMaxCostUsd(copyOf(parseJson(row.payload, {})));
+            const copy = copyOf(parseJson(row.payload, {}));
+            const maxJobUsd = videoLimits.snapshotMaxCostUsd(copy);
             if (totalMicros > budget.toMicros(maxJobUsd)) {
+                // The worker asks in USD only: details carry no estimate_seconds.
                 throw videoLimits.jobCostError({
                     message: `A video job may cost at most ${maxJobUsd} USD (asked ${budget.toUsd(totalMicros)} USD).`,
                     estimateUsd: budget.toUsd(totalMicros),
-                    maxUsd: maxJobUsd
+                    maxUsd: maxJobUsd,
+                    maxSeconds: copy && typeof copy.max_seconds === 'number' ? copy.max_seconds : null
                 });
             }
             const month = currentCostMonth();
