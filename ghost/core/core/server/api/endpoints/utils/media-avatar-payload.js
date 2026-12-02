@@ -24,8 +24,22 @@ const FIELDS = new Set(['video_asset_id', 'presenter', 'lines', 'voice', 'origin
 const PRESENTER_FIELDS = new Set(['profile_id', 'photo_asset_id', 'people_consent']);
 const VOICE_FIELDS = new Set(['provider', 'voice', 'tone', 'speed']);
 // Wan3 makes 2 to 15 seconds per call (news lipsync-model-catalog max_seconds).
+// The runner joins the lines into one narration and sends it in chunks of up
+// to 15 s cut between sentences (front docs/planning/
+// media-avatar-continuous-lipsync-plan.md 3.3); a line over 15 s is split at
+// its quietest point, so a line may be up to 30 s.
 const FACE_MIN_SECONDS = 2;
-const FACE_MAX_SECONDS = 15;
+const LINE_MAX_SECONDS = 30;
+// The narration: 0.3 s before the first line, 0.3 s between lines (plan 3.2).
+const NARRATION_LEAD_SECONDS = 0.3;
+const NARRATION_GAP_SECONDS = 0.3;
+// Estimate: a chunk is about 13 s; each Wan3 call is the chunk rounded up
+// plus 1 s (Wan3 delays the voice by up to ~0.8 s, plan 10.1), so about
+// 1.5 s more per chunk.
+const ESTIMATE_CHUNK_SECONDS = 13;
+const ESTIMATE_EXTRA_SECONDS_PER_CHUNK = 1.5;
+// "Cut about N characters": English counts words (about 6 characters a word).
+const CHARS_PER_WORD = {en: 6};
 const DEFAULT_SPEED = 0.85;
 // Without a script the runner writes the lines from the video's own speech:
 // about one line per 10 s of video.
@@ -98,6 +112,19 @@ const charsPerSecond = (lang) => {
 
 const lineSeconds = (text, rate) => [...text.trim()].length / rate;
 
+const round1 = value => Math.round(value * 10) / 10;
+
+/** Seconds of the joined narration of a script (lead + lines + gaps). */
+const narrationSeconds = (lines, rate) => (lines.length
+    ? NARRATION_LEAD_SECONDS + lines.reduce((sum, line) => sum + lineSeconds(line.text, rate), 0) + NARRATION_GAP_SECONDS * (lines.length - 1)
+    : 0);
+
+/** Face seconds sent to Wan3 for a narration of `seconds`, in chunks. */
+const chunkedFaceSeconds = (seconds) => {
+    const chunks = Math.max(1, Math.ceil(seconds / ESTIMATE_CHUNK_SECONDS));
+    return Math.max(FACE_MIN_SECONDS, Math.ceil(seconds + chunks * ESTIMATE_EXTRA_SECONDS_PER_CHUNK - 1e-9));
+};
+
 const money = value => Math.round(value * 10000) / 10000;
 
 /**
@@ -145,20 +172,20 @@ const estimate = (avatar, lang) => {
     const cfg = limits();
     const rate = charsPerSecond(lang) * (avatar.voice.speed || DEFAULT_SPEED);
     let lines;
-    let faceSeconds;
+    let spoken;
     if (avatar.lines.length) {
         lines = avatar.lines.length;
-        // validateMediaAvatarInput refuses a line over FACE_MAX_SECONDS first.
-        faceSeconds = avatar.lines.reduce((sum, line) => sum + Math.max(FACE_MIN_SECONDS, Math.ceil(lineSeconds(line.text, rate))), 0);
+        spoken = narrationSeconds(avatar.lines, rate);
     } else {
-        const spoken = avatar.used_seconds;
+        spoken = avatar.used_seconds;
         lines = Math.max(1, Math.ceil(spoken / SECONDS_PER_TRANSCRIBED_LINE));
-        faceSeconds = Math.max(FACE_MIN_SECONDS, Math.ceil(spoken));
     }
+    const faceSeconds = chunkedFaceSeconds(spoken);
     const voiceUsd = money(lines * cfg.voiceLineCostUsd);
     const faceUsd = money(faceSeconds * cfg.faceSecondCostUsd);
     return {
         voice_lines: lines,
+        narration_seconds: round1(spoken),
         face_seconds: faceSeconds,
         voice_usd: voiceUsd,
         face_usd: faceUsd,
@@ -281,7 +308,8 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
         },
         // With a script the original sound is off by default (§8.1).
         original_audio_volume: optionalNumber(input.original_audio_volume, 'avatar.original_audio_volume', 0, 1) ?? (lines.length ? 0 : 1),
-        captions: choice(input.captions, 'avatar.captions', CAPTIONS, 'none'),
+        // Captions on unless asked off, as the dialog (plan 5.4).
+        captions: choice(input.captions, 'avatar.captions', CAPTIONS, 'narration'),
         trim_start: trimStart,
         trim_end: trimEnd,
         aspect: choice(input.aspect, 'avatar.aspect', ASPECTS, '9:16'),
@@ -291,14 +319,35 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
         base_job_id: baseJobId
     };
 
-    // One line is one Wan3 call of at most 15 s: a longer line would be
-    // under-counted (and could not get a talking face), so it is refused.
+    // A line over 30 s cannot be split into two Wan3 calls: refused.
     const rate = charsPerSecond(lang) * speed;
     lines.forEach((line, index) => {
-        if (lineSeconds(line.text, rate) > FACE_MAX_SECONDS) {
-            fail(`avatar.lines[${index}] is too long for one talking-face clip (${FACE_MAX_SECONDS} s); split it.`, 'MEDIA_AVATAR_LINE_TOO_LONG');
+        if (lineSeconds(line.text, rate) > LINE_MAX_SECONDS) {
+            fail(`avatar.lines[${index}] is too long for the avatar to say at once (${LINE_MAX_SECONDS} s); split it.`, 'MEDIA_AVATAR_LINE_TOO_LONG');
         }
     });
+
+    // A narration longer than the (trimmed) video would be cut at its end:
+    // refused before anything is made, with the numbers the dialog shows
+    // (plan 4.1). Without a script the runner checks the real voice.
+    if (lines.length) {
+        const narration = narrationSeconds(lines, rate);
+        if (narration > usedSeconds) {
+            const over = narration - usedSeconds;
+            const base = String(lang || '').toLowerCase().split(/[-_]/)[0];
+            const overChars = Math.ceil(round1(over) * rate / (CHARS_PER_WORD[base] || 1) - 1e-9);
+            throw new errors.ValidationError({
+                message: `The narration (about ${round1(narration)} s) is longer than the video (${round1(usedSeconds)} s).`,
+                code: 'MEDIA_AVATAR_SCRIPT_TOO_LONG',
+                errorDetails: {
+                    narration_seconds: round1(narration),
+                    video_seconds: round1(usedSeconds),
+                    over_seconds: round1(over),
+                    over_chars: overChars
+                }
+            });
+        }
+    }
 
     const cost = estimate(avatar, lang);
     if (cost.total_usd > cfg.maxCostUsd) {
@@ -314,5 +363,6 @@ module.exports = {
     claimableJobTypes,
     validateMediaAvatarInput,
     estimate,
+    narrationSeconds,
     limits
 };
