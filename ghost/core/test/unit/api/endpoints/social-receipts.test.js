@@ -1,0 +1,149 @@
+const assert = require('assert/strict');
+const Module = require('module');
+const sinon = require('sinon');
+const knex = require('knex');
+const commands = require('../../../../core/server/data/schema/commands');
+const schema = require('../../../../core/server/data/schema/schema');
+
+const endpointPath = require.resolve('../../../../core/server/api/endpoints/social-receipts');
+
+const USER = 'aaaaaaaaaaaaaaaaaaaaaaa1';
+const OTHER = 'aaaaaaaaaaaaaaaaaaaaaaa2';
+const NO_EDIT = 'aaaaaaaaaaaaaaaaaaaaaaa3';
+const OWN_ASSET = 'ddddddddddddddddddddddd1';
+const OTHER_ASSET = 'ddddddddddddddddddddddd2';
+const GROUP_ASSET = 'ddddddddddddddddddddddd3';
+const GROUP_PROJECT_ASSET = 'ddddddddddddddddddddddd4';
+const GROUP_PROJECT_ASSET_NO_GROUP = 'ddddddddddddddddddddddd5';
+const GROUP = 'bbbbbbbbbbbbbbbbbbbbbbb1';
+const RECEIPTS_PROJECT = 'ccccccccccccccccccccccc1';
+const GROUP_PROJECT = 'ccccccccccccccccccccccc2';
+
+// api-framework の frame を最小限で作る。PUT/POST は本文があるので、URL の :id は
+// options に入る（frame.data は本文だけ）。この形で edit/confirm を呼ぶのが回帰の核。
+const staff = (user, data = {}, options = {}) => ({data, options: {...options, context: {user}}});
+
+const rejects = (promise, expected) => assert.rejects(promise, error => (typeof expected === 'function'
+    ? expected(error)
+    : Object.entries(expected).every(([key, value]) => error[key] === value)) || assert.fail(`${error.errorType}/${error.code}: ${error.message}`));
+
+describe('Social receipts endpoint', function () {
+    let database;
+    let models;
+    let api;
+    let receiptId;
+
+    const load = () => {
+        const originalLoad = Module._load;
+        const stub = sinon.stub(Module, '_load').callsFake(function (request, parent, isMain) {
+            if (parent && parent.filename === endpointPath) {
+                if (request === '../../models') {
+                    return models;
+                }
+                if (request === './utils/staff-scope') {
+                    return {isEditorOrAbove: async id => id !== NO_EDIT};
+                }
+            }
+            return originalLoad.call(this, request, parent, isMain);
+        });
+        try {
+            delete require.cache[endpointPath];
+            return require(endpointPath);
+        } finally {
+            stub.restore();
+            delete require.cache[endpointPath];
+        }
+    };
+
+    before(async function () {
+        database = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
+        for (const table of ['users', 'social_media_assets', 'social_ai_projects', 'social_receipts']) {
+            await commands.createTable(table, database, schema[table]);
+        }
+        models = {Base: {knex: database}};
+        api = load();
+    });
+
+    beforeEach(async function () {
+        for (const table of ['social_receipts', 'social_ai_projects', 'social_media_assets']) {
+            await database(table).del();
+        }
+        const asset = (id, userId, extra = {}) => ({
+            id,
+            user_id: userId,
+            group_id: null,
+            owner_scope: 'user',
+            storage_key: `gallery/${id}.jpg`,
+            storage_url: `https://cdn.example.test/${id}.jpg`,
+            asset_type: 'image',
+            created_at: '2026-01-01 00:00:00',
+            ...extra
+        });
+        await database('social_media_assets').insert([
+            asset(OWN_ASSET, USER),
+            asset(OTHER_ASSET, OTHER),
+            asset(GROUP_ASSET, USER, {group_id: GROUP, owner_scope: 'group'}),
+            asset(GROUP_PROJECT_ASSET, USER, {project_id: GROUP_PROJECT}),
+            asset(GROUP_PROJECT_ASSET_NO_GROUP, USER, {project_id: RECEIPTS_PROJECT})
+        ]);
+        await database('social_ai_projects').insert([
+            {id: RECEIPTS_PROJECT, name: '領収書', group_id: null, created_by: USER, updated_by: USER, created_at: '2026-01-01 00:00:00', updated_at: '2026-01-01 00:00:00'},
+            {id: GROUP_PROJECT, name: '家族のプロジェクト', group_id: GROUP, created_by: USER, updated_by: USER, created_at: '2026-01-01 00:00:00', updated_at: '2026-01-01 00:00:00'}
+        ]);
+        const added = await api.add.query(staff(USER, {socialreceipts: [{asset_id: OWN_ASSET}]}));
+        receiptId = added.id;
+        assert.ok(receiptId);
+    });
+
+    after(async function () {
+        await database.destroy();
+    });
+
+    it('add: 同じ asset_id の 2 回目は created=false で同じ行', async function () {
+        const again = await api.add.query(staff(USER, {socialreceipts: [{asset_id: OWN_ASSET}]}));
+        assert.equal(again.id, receiptId);
+        assert.equal(again.created, false);
+        assert.equal((await database('social_receipts')).length, 1);
+    });
+
+    it('add: 他人の asset・group の asset・group project の asset は 403', async function () {
+        for (const assetId of [OTHER_ASSET, GROUP_ASSET, GROUP_PROJECT_ASSET]) {
+            await rejects(api.add.query(staff(USER, {socialreceipts: [{asset_id: assetId}]})), {errorType: 'NoPermissionError'});
+        }
+        // 自分の「領収書」project の行（group なし）は通る
+        const ok = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP}]}));
+        assert.equal(ok.created, true);
+    });
+
+    it('PUT（本文あり）は URL の id で行を直す', async function () {
+        const edited = await api.edit.query(staff(USER, {socialreceipts: [{amount: 1200, payee: '○○商店'}]}, {id: receiptId}));
+        assert.equal(edited.amount, 1200);
+        assert.equal(edited.payee, '○○商店');
+        const row = await database('social_receipts').where({id: receiptId}).first();
+        assert.equal(Number(row.amount), 1200);
+    });
+
+    it('confidence の空文字は null（0 にしない）', async function () {
+        const edited = await api.edit.query(staff(USER, {socialreceipts: [{confidence: ''}]}, {id: receiptId}));
+        assert.equal(edited.confidence, null);
+    });
+
+    it('確定済みの行は直せない', async function () {
+        await database('social_receipts').where({id: receiptId}).update({amount: 100, status: 'draft'});
+        await api.confirm.query(staff(USER, {}, {id: receiptId}));
+        await rejects(api.edit.query(staff(USER, {socialreceipts: [{amount: 200}]}, {id: receiptId})), {errorType: 'ValidationError'});
+    });
+
+    it('confirm: 金額が無いと断る・金額があれば確定できる', async function () {
+        await rejects(api.confirm.query(staff(USER, {}, {id: receiptId})), {errorType: 'ValidationError'});
+        await database('social_receipts').where({id: receiptId}).update({amount: 500});
+        const confirmed = await api.confirm.query(staff(USER, {}, {id: receiptId}));
+        assert.equal(confirmed.status, 'confirmed');
+        assert.equal(confirmed.confirmed_by_id, USER);
+    });
+
+    it('Editor 未満は 403', async function () {
+        await rejects(api.read.query(staff(NO_EDIT, {}, {id: receiptId})), {errorType: 'NoPermissionError'});
+        await rejects(api.add.query(staff(NO_EDIT, {socialreceipts: [{asset_id: OWN_ASSET}]})), {errorType: 'NoPermissionError'});
+    });
+});

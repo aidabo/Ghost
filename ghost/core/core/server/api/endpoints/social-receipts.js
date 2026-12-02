@@ -1,14 +1,17 @@
 const errors = require('@tryghost/errors');
 const ObjectId = require('bson-objectid').default;
 const models = require('../../models');
+const {isEditorOrAbove} = require('./utils/staff-scope');
 
 // 領収書（システム共通）の口。plan: receipts-common-plan（1 行 = 1 枚・要確認 → 確定）。
-// - staff（Editor 以上）のセッションだけ。会員・ゲストは触れない
+// - staff（Editor 以上）のセッションだけ。会員・ゲストは触れない。
+//   host はブラウザの staff セッションをそのまま渡す（context.user）。
+//   Staff Access Token（api_keys.user_id）でも context.user が入るので、agent/MCP の道も同じ口。
 // - 画像は gallery（social_media_assets）の行。asset_id は一意で、送り直しは既存の行を返す
 // - 直せるのは確定前だけ。確定した行は上書きしない（訂正は reversal の行で行う）
-// - 画面・agent・MCP の 3 か所は host の同じ関数を通す（この口を直接叩くのは host だけ）
+// - 画像を結んでよいかの条件は host と同じ（自分が上げた・group の行でない）。plan 10.5 の
+//   canLinkReceiptAsset をここに書き下したもの（共通パッケージができたら 1 つに寄せる）
 
-const EDITOR_ROLES = new Set(['Owner', 'Administrator', 'Editor', 'Super Editor']);
 const CONFIRMABLE = new Set(['uploaded', 'extracted', 'needs_review', 'draft']);
 const EDITABLE_STATUS = new Set(['uploaded', 'extracted', 'needs_review', 'draft']);
 const EDIT_STATUS_VALUES = new Set(['extracted', 'needs_review', 'draft']);
@@ -39,13 +42,7 @@ const requireEditor = async (frame) => {
     if (!userId) {
         throw new errors.NoPermissionError({message: message.userRequired});
     }
-    // @ts-ignore
-    const user = await models.User.findOne({id: userId}, {withRelated: ['roles']});
-    if (!user) {
-        throw new errors.NoPermissionError({message: message.userRequired});
-    }
-    const roles = user.related('roles')?.models || [];
-    if (!roles.some(role => EDITOR_ROLES.has(role.get('name')))) {
+    if (!(await isEditorOrAbove(userId))) {
         throw new errors.NoPermissionError({message: message.editorRequired});
     }
     return userId;
@@ -151,14 +148,14 @@ const editableFields = (payload) => {
     }
     if ('confidence' in payload) {
         const value = payload.confidence;
-        if (value !== null) {
+        if (value === null || value === '' || value === undefined) {
+            update.confidence = null;
+        } else {
             const parsed = Number(value);
             if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
                 throw new errors.ValidationError({message: 'confidence must be 0..1.'});
             }
             update.confidence = parsed;
-        } else {
-            update.confidence = null;
         }
     }
     if ('raw_json' in payload) {
@@ -336,13 +333,14 @@ const controller = {
 
     edit: {
         headers: {cacheInvalidate: false},
-        options: [],
+        // PUT は本文があるので、URL の :id は options で受ける（frame.data は本文に置き換わる）
+        options: ['id'],
         data: ['id', 'doc_date', 'payee', 'amount', 'tax_amount', 'tax_kind', 'tax_inclusive', 'category', 'memo', 'confidence', 'raw_json', 'extract_error', 'status'],
         permissions: false,
         async query(frame) {
             await requireEditor(frame);
             const knex = models.Base.knex;
-            const row = await findReceipt(frame.data.id);
+            const row = await findReceipt(frame.options.id);
             if (!row) {
                 throw new errors.NotFoundError({message: message.notFound});
             }
@@ -355,20 +353,25 @@ const controller = {
                 return formatReceipt(row);
             }
             update.updated_at = nowSql();
-            await knex(TABLE).where({id: row.id}).update(update);
+            // 読んだ後に別の人が確定したら上書きしない（状態も条件に入れる）
+            const updated = await knex(TABLE).where({id: row.id}).whereIn('status', [...EDITABLE_STATUS]).update(update);
+            if (!updated) {
+                throw new errors.ValidationError({message: message.confirmedImmutable});
+            }
             return formatReceipt(await knex(TABLE).where({id: row.id}).first());
         }
     },
 
     confirm: {
         headers: {cacheInvalidate: false},
-        options: [],
+        // POST も本文があることがあるので、:id は options で受ける
+        options: ['id'],
         data: ['id'],
         permissions: false,
         async query(frame) {
             const userId = await requireEditor(frame);
             const knex = models.Base.knex;
-            const row = await findReceipt(frame.data.id);
+            const row = await findReceipt(frame.options.id);
             if (!row) {
                 throw new errors.NotFoundError({message: message.notFound});
             }
@@ -382,13 +385,21 @@ const controller = {
                 throw new errors.ValidationError({message: message.amountRequired});
             }
             const now = nowSql();
-            await knex(TABLE).where({id: row.id}).update({
+            const updated = await knex(TABLE).where({id: row.id}).whereIn('status', [...CONFIRMABLE]).update({
                 status: 'confirmed',
                 confirmed_by_kind: 'user',
                 confirmed_by_id: userId,
                 confirmed_at: now,
                 updated_at: now
             });
+            if (!updated) {
+                // 読んだ後に捨てられた・ほかの人が確定した
+                const latest = await knex(TABLE).where({id: row.id}).first();
+                if (latest && latest.status === 'confirmed') {
+                    return formatReceipt(latest);
+                }
+                throw new errors.ValidationError({message: message.statusNotEditable});
+            }
             return formatReceipt(await knex(TABLE).where({id: row.id}).first());
         }
     }

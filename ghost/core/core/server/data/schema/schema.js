@@ -1393,7 +1393,8 @@ module.exports = {
     // migration: 2026-12-02-00-00-00-add-social-receipts-table.js
     social_receipts: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        asset_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'social_media_assets.id', cascadeDelete: true},
+        // 画像を消しても確定した行は残す（会計の証拠）。asset_id は null になる。
+        asset_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'social_media_assets.id', setNullDelete: true},
         project_id: {type: 'string', maxlength: 24, nullable: true, index: true},
         status: {type: 'string', maxlength: 32, nullable: false, defaultTo: 'uploaded', index: true},
         doc_date: {type: 'string', maxlength: 10, nullable: true, index: true},
@@ -1408,7 +1409,8 @@ module.exports = {
         extract_error: {type: 'string', maxlength: 32, nullable: true},
         raw_json: {type: 'text', maxlength: 1000000, nullable: true},
         source: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'ai'},
-        created_by_user_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'users.id', cascadeDelete: true},
+        // 退職などで人が消えても領収書は残す。created_by_user_id は null になる。
+        created_by_user_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'users.id', setNullDelete: true},
         confirmed_by_kind: {type: 'string', maxlength: 16, nullable: true},
         confirmed_by_id: {type: 'string', maxlength: 24, nullable: true},
         confirmed_at: {type: 'dateTime', nullable: true},
