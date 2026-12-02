@@ -29,11 +29,14 @@ const VOICE_FIELDS = new Set(['provider', 'voice', 'tone', 'speed']);
 // media-avatar-continuous-lipsync-plan.md 3.3); a line over 15 s is split at
 // its quietest point, so a line may be up to 30 s.
 const FACE_MIN_SECONDS = 2;
+const CHUNK_MAX_SECONDS = 15;
 const LINE_MAX_SECONDS = 30;
 // The narration: 0.3 s before the first line, 0.3 s between lines (plan 3.2).
 const NARRATION_LEAD_SECONDS = 0.3;
 const NARRATION_GAP_SECONDS = 0.3;
-// Estimate: a chunk is about 13 s; each Wan3 call is the chunk rounded up
+// Estimate: lines are packed into chunks of up to 15 s (with their gaps), as
+// the runner does; a line over 15 s takes ceil(s / 15) chunks. Without a
+// script a chunk is taken as 13 s. Each Wan3 call is the chunk rounded up
 // plus 1 s (Wan3 delays the voice by up to ~0.8 s, plan 10.1), so about
 // 1.5 s more per chunk.
 const ESTIMATE_CHUNK_SECONDS = 13;
@@ -114,18 +117,38 @@ const lineSeconds = (text, rate) => [...text.trim()].length / rate;
 
 const round1 = value => Math.round(value * 10) / 10;
 
-/** Seconds of the joined narration of a script (lead + lines + gaps). */
-const narrationSeconds = (lines, rate) => (lines.length
-    ? NARRATION_LEAD_SECONDS + lines.reduce((sum, line) => sum + lineSeconds(line.text, rate), 0) + NARRATION_GAP_SECONDS * (lines.length - 1)
-    : 0);
-
-/** Face seconds sent to Wan3 for a narration of `seconds`, in chunks. */
-const chunkedFaceSeconds = (seconds) => {
-    const chunks = Math.max(1, Math.ceil(seconds / ESTIMATE_CHUNK_SECONDS));
-    return Math.max(FACE_MIN_SECONDS, Math.ceil(seconds + chunks * ESTIMATE_EXTRA_SECONDS_PER_CHUNK - 1e-9));
+/**
+ * The joined narration of a script (lead + lines + gaps) and the chunks the
+ * runner sends to Wan3 for it (lines packed in order up to 15 s). The cost
+ * estimate and the length check both use this.
+ */
+const narrationPlan = (lines, rate) => {
+    let seconds = 0;
+    let chunks = 0;
+    let span = Infinity;
+    lines.forEach((line, index) => {
+        const speech = lineSeconds(line.text, rate);
+        const step = (index === 0 ? NARRATION_LEAD_SECONDS : NARRATION_GAP_SECONDS) + speech;
+        seconds += step;
+        if (speech > CHUNK_MAX_SECONDS) {
+            chunks += Math.ceil(speech / CHUNK_MAX_SECONDS);
+            span = Infinity;
+        } else if (span + step <= CHUNK_MAX_SECONDS) {
+            span += step;
+        } else {
+            chunks += 1;
+            span = step;
+        }
+    });
+    return {seconds, chunks};
 };
 
+const narrationSeconds = (lines, rate) => narrationPlan(lines, rate).seconds;
+
 const money = value => Math.round(value * 10000) / 10000;
+
+/** Face seconds sent to Wan3 for `seconds` of narration in `chunks` calls. */
+const chunkedFaceSeconds = (seconds, chunks) => Math.max(FACE_MIN_SECONDS, Math.ceil(seconds + chunks * ESTIMATE_EXTRA_SECONDS_PER_CHUNK - 1e-9));
 
 /**
  * The job type of a create request. Anything but the two known types is
@@ -164,7 +187,8 @@ const claimableJobTypes = (value) => {
 
 /**
  * Seconds and cost of an avatar job (an upper bound: nothing is cached yet).
- * With lines: each line is one Wan3 call of its speech length (2..15 s).
+ * With lines: the runner joins them into one narration and sends it to Wan3
+ * in chunks of up to 15 s cut between lines (narrationPlan).
  * Without lines: the runner transcribes the video, so the whole (trimmed)
  * video may be spoken.
  */
@@ -173,14 +197,16 @@ const estimate = (avatar, lang) => {
     const rate = charsPerSecond(lang) * (avatar.voice.speed || DEFAULT_SPEED);
     let lines;
     let spoken;
+    let chunks;
     if (avatar.lines.length) {
         lines = avatar.lines.length;
-        spoken = narrationSeconds(avatar.lines, rate);
+        ({seconds: spoken, chunks} = narrationPlan(avatar.lines, rate));
     } else {
         spoken = avatar.used_seconds;
         lines = Math.max(1, Math.ceil(spoken / SECONDS_PER_TRANSCRIBED_LINE));
+        chunks = Math.max(1, Math.ceil(spoken / ESTIMATE_CHUNK_SECONDS));
     }
-    const faceSeconds = chunkedFaceSeconds(spoken);
+    const faceSeconds = chunkedFaceSeconds(spoken, chunks);
     const voiceUsd = money(lines * cfg.voiceLineCostUsd);
     const faceUsd = money(faceSeconds * cfg.faceSecondCostUsd);
     return {
@@ -335,14 +361,17 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
         if (narration > usedSeconds) {
             const over = narration - usedSeconds;
             const base = String(lang || '').toLowerCase().split(/[-_]/)[0];
-            const overChars = Math.ceil(round1(over) * rate / (CHARS_PER_WORD[base] || 1) - 1e-9);
+            // From the unrounded seconds, at least 1 (never "cut 0 characters").
+            const overChars = Math.max(1, Math.ceil(over * rate / (CHARS_PER_WORD[base] || 1) - 1e-9));
+            const overSeconds = Math.max(0.1, round1(over));
+            const unit = CHARS_PER_WORD[base] ? 'words' : 'characters';
             throw new errors.ValidationError({
-                message: `The narration (about ${round1(narration)} s) is longer than the video (${round1(usedSeconds)} s).`,
+                message: `The narration (about ${round1(narration)} s) is about ${overSeconds} s longer than the video (${round1(usedSeconds)} s). Cut about ${overChars} ${unit} from the script, or use a longer part of the video.`,
                 code: 'MEDIA_AVATAR_SCRIPT_TOO_LONG',
                 errorDetails: {
                     narration_seconds: round1(narration),
                     video_seconds: round1(usedSeconds),
-                    over_seconds: round1(over),
+                    over_seconds: overSeconds,
                     over_chars: overChars
                 }
             });
@@ -364,5 +393,6 @@ module.exports = {
     validateMediaAvatarInput,
     estimate,
     narrationSeconds,
+    narrationPlan,
     limits
 };

@@ -249,8 +249,19 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             const lines = Array.from({length: 28}, () => ({text: 'あ'.repeat(23)}));
             const estimate = avatarPayload.validateMediaAvatarInput(avatarInput({lines, source_duration_seconds: 120}), {lang: 'ja'}).estimate;
             assert.equal(estimate.narration_seconds, 116.6);
-            // 9 chunks (13 s each): ceil(116.6 + 13.5) = 131.
-            assert.equal(estimate.face_seconds, 131);
+            // Packed up to 15 s: 3 lines a chunk → 10 chunks: ceil(116.6 + 15) = 132.
+            assert.equal(estimate.face_seconds, 132);
+            assert.equal(avatarPayload.narrationPlan(lines, 7 * 0.85).chunks, 10);
+        });
+
+        it('counts the chunks the runner makes (packed between lines up to 15 s), never fewer', function () {
+            // 7 lines of 48 chars ≈ 8.07 s: two do not fit in 15 s, so 7 calls (not ceil(58.6 / 13) = 5).
+            const lines = Array.from({length: 7}, () => ({text: 'あ'.repeat(48)}));
+            assert.equal(avatarPayload.narrationPlan(lines, 7 * 0.85).chunks, 7);
+            const estimate = avatarPayload.validateMediaAvatarInput(avatarInput({lines, source_duration_seconds: 60}), {lang: 'ja'}).estimate;
+            assert.equal(estimate.face_seconds, Math.ceil(estimate.narration_seconds + 7 * 1.5));
+            // A 20 s line takes 2 chunks.
+            assert.equal(avatarPayload.narrationPlan([{text: 'あ'.repeat(119)}], 7 * 0.85).chunks, 2);
         });
 
         it('refuses a script longer than the video before anything is made, with the numbers to fix it (plan 4.1)', function () {
@@ -281,11 +292,46 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.doesNotThrow(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines: [], source_duration_seconds: 10}), {lang: 'ja'}));
         });
 
-        it('the endpoint refuses a script longer than the video and adds nothing (errorDetails reach errors[0].details)', async function () {
+        it('the endpoint refuses a script longer than the video and adds nothing; the API answer carries errors[0].details', async function () {
             const lines = Array.from({length: 10}, () => ({text: 'あ'.repeat(40)}));
-            await assert.rejects(jobs.add.query(addAvatar(USER, avatarInput({lines, source_duration_seconds: 60}))),
-                error => error.code === 'MEDIA_AVATAR_SCRIPT_TOO_LONG' && error.errorDetails.over_seconds === 10.2);
+            let caught;
+            await assert.rejects(jobs.add.query(addAvatar(USER, avatarInput({lines, source_duration_seconds: 60}))), (error) => {
+                caught = error;
+                return error.code === 'MEDIA_AVATAR_SCRIPT_TOO_LONG';
+            });
             assert.equal((await database('social_ai_media_jobs')).length, 0);
+            // Ghost's JSON error renderer (the one the admin API uses) puts errorDetails in errors[0].details.
+            const {jsonErrorRenderer} = require('@tryghost/mw-error-handler');
+            let body;
+            jsonErrorRenderer(caught, {method: 'POST', url: '/ghost/api/admin/social/ai/media/jobs/'}, {json: (value) => {
+                body = value;
+            }}, () => {});
+            assert.equal(body.errors[0].code, 'MEDIA_AVATAR_SCRIPT_TOO_LONG');
+            assert.deepEqual(body.errors[0].details, {narration_seconds: 70.2, video_seconds: 60, over_seconds: 10.2, over_chars: 61});
+            // The message has the numbers too (for MCP and other callers that do not show details).
+            assert.match(caught.message, /about 10\.2 s longer .* Cut about 61 characters/);
+        });
+
+        it('a narration exactly as long as the video passes; a tiny excess still asks to cut at least 1 character', function () {
+            // 1 line: 0.3 + 59.5 chars / 5.95 = 10.3 s → a 10.3 s video passes.
+            const line = {text: 'あ'.repeat(60)};
+            const exact = 0.3 + 60 / (7 * 0.85);
+            assert.doesNotThrow(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines: [line], source_duration_seconds: exact + 1e-6}), {lang: 'ja'}));
+            let caught;
+            try {
+                avatarPayload.validateMediaAvatarInput(avatarInput({lines: [line], source_duration_seconds: exact - 0.01}), {lang: 'ja'});
+            } catch (error) {
+                caught = error;
+            }
+            assert.equal(caught?.code, 'MEDIA_AVATAR_SCRIPT_TOO_LONG');
+            assert.equal(caught.errorDetails.over_seconds, 0.1);
+            assert.equal(caught.errorDetails.over_chars, 1);
+        });
+
+        it('captions none asked explicitly is kept; a 15 to 30 s line goes all the way through add', async function () {
+            assert.equal(avatarPayload.validateMediaAvatarInput(avatarInput({captions: 'none'}), {lang: 'ja'}).avatar.captions, 'none');
+            const created = (await jobs.add.query(addAvatar(USER, avatarInput({lines: [{text: 'あ'.repeat(119)}], source_duration_seconds: 30})))).toJSON();
+            assert.equal(JSON.parse(created.settings_json).avatar.lines[0].text.length, 119);
         });
 
         it('refuses a line longer than 30 s (the runner splits a line over 15 s at its quietest point)', function () {
