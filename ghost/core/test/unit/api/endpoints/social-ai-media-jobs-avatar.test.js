@@ -5,6 +5,7 @@ const knex = require('knex');
 const commands = require('../../../../core/server/data/schema/commands');
 const schema = require('../../../../core/server/data/schema/schema');
 const avatarPayload = require('../../../../core/server/api/endpoints/utils/media-avatar-payload');
+const budgetUtils = require('../../../../core/server/api/endpoints/utils/video-job-budget');
 
 const jobsPath = require.resolve('../../../../core/server/api/endpoints/social-ai-media-jobs');
 
@@ -205,15 +206,20 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(ok.photoAssetId, OWN_PHOTO);
         });
 
-        it('refuses unknown fields, a bad shape and a video longer than VIDEO_JOB_MAX_SECONDS', function () {
+        it('refuses unknown fields, a bad shape and a video longer than the avatar length (139 s at 7 USD)', function () {
             assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({image_url: 'https://x'}), {lang: 'ja'}), /not a known field/);
             assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({aspect: '1:1'}), {lang: 'ja'}), /aspect/);
             assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({voice: {speed: 3}}), {lang: 'ja'}), /speed/);
             assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({source_duration_seconds: undefined}), {lang: 'ja'}), /source_duration_seconds/);
-            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({source_duration_seconds: 90}), {lang: 'ja'}),
-                error => error.code === 'VIDEO_JOB_TOO_LONG');
-            // Trimmed to 50 s of a 90 s video: allowed.
-            assert.equal(avatarPayload.validateMediaAvatarInput(avatarInput({source_duration_seconds: 90, trim_start: 40}), {lang: 'ja'}).avatar.used_seconds, 50);
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({source_duration_seconds: 140}), {lang: 'ja'}),
+                error => error.code === 'VIDEO_JOB_TOO_LONG' && error.errorDetails.reason === 'too_long' && error.errorDetails.max_seconds === 139);
+            assert.equal(avatarPayload.validateMediaAvatarInput(avatarInput({source_duration_seconds: 139}), {lang: 'ja'}).avatar.used_seconds, 139);
+            // Trimmed to 50 s of a 190 s video: allowed.
+            assert.equal(avatarPayload.validateMediaAvatarInput(avatarInput({source_duration_seconds: 190, trim_start: 140}), {lang: 'ja'}).avatar.used_seconds, 50);
+            // An old VIDEO_JOB_MAX_SECONDS still set wins when it is smaller.
+            process.env.VIDEO_JOB_MAX_SECONDS = '60';
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({source_duration_seconds: 61}), {lang: 'ja'}),
+                error => error.code === 'VIDEO_JOB_TOO_LONG' && error.errorDetails.max_seconds === 60);
         });
 
         it('keeps the dialog defaults: speed 0.85, original sound 0 with a script and 1 without, captions on, portrait', function () {
@@ -232,14 +238,20 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             // 21 chars at 7 chars/s × 0.85 = 3.5 s; narration 0.3 + 3.5 = 3.8 s, 1 chunk:
             // face = ceil(3.8 + 1.5) = 6 s (rounding up + the 1 s asked beyond the chunk); 1 voice line.
             const one = avatarPayload.validateMediaAvatarInput(avatarInput(), {lang: 'ja'}).estimate;
-            assert.deepEqual([one.voice_lines, one.face_seconds, one.total_usd], [1, 6, 0.122]);
+            assert.deepEqual([one.voice_lines, one.face_seconds, one.total_usd], [1, 6, 0.302]);
             assert.equal(one.narration_seconds, 3.8);
             // No script: the trimmed video (20 s) may be spoken, 2 lines, 2 chunks: ceil(20 + 3) = 23.
             const whole = avatarPayload.validateMediaAvatarInput(avatarInput({lines: []}), {lang: 'ja'}).estimate;
-            assert.deepEqual([whole.voice_lines, whole.face_seconds, whole.total_usd], [2, 23, 0.464]);
+            assert.deepEqual([whole.voice_lines, whole.face_seconds, whole.total_usd], [2, 23, 1.154]);
+            // The estimate carries the copy the runner checks against (plan §6).
+            assert.equal(one.max_cost_usd, 7);
+            assert.equal(one.max_seconds, 139);
+            assert.deepEqual(one.prices, {face_second_usd: 0.05, voice_line_usd: 0.002});
             process.env.VIDEO_JOB_MAX_COST_USD = '0.1';
+            // The USD is checked first (the length comes from it), with the numbers in details.
             assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines: []}), {lang: 'ja'}),
-                error => error.code === 'VIDEO_JOB_BUDGET_EXCEEDED');
+                error => error.code === 'VIDEO_JOB_BUDGET_EXCEEDED' && error.errorDetails.reason === 'job_cost'
+                    && error.errorDetails.estimate_usd === 1.154 && error.errorDetails.max_job_usd === 0.1);
         });
 
         it('counts the sentence gaps (0.3 s) as face seconds: a 2-minute narration is about 10 chunks', function () {
@@ -364,13 +376,13 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(created.job_type, 'media_avatar');
             assert.equal(created.tts_voice, 'Ono Anna');
             assert.equal(created.cost_month.length, 7);
-            assert.equal(created.cost_estimate_micros, 122000);
-            assert.equal(created.cost_reserved_micros, 122000);
+            assert.equal(created.cost_estimate_micros, 302000);
+            assert.equal(created.cost_reserved_micros, 302000);
             const settings = JSON.parse(created.settings_json);
             assert.equal(settings.avatar.presenter.image_url, `https://cdn.example.test/${PROFILE_IMAGE}.jpg`);
             assert.equal(settings.avatar.presenter.display_name, '案内役 1');
             assert.equal(settings.avatar.voice.voice, 'Ono Anna');
-            assert.equal(settings.avatar.estimate.total_usd, 0.122);
+            assert.equal(settings.avatar.estimate.total_usd, 0.302);
         });
 
         it('takes the video from the creator\'s own gallery asset, not from the request\'s file_url', async function () {
@@ -467,7 +479,7 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
         });
 
         it('refuses over the monthly budget (video jobs and avatar jobs share it) and adds nothing', async function () {
-            process.env.VIDEO_JOB_MONTHLY_MAX_COST_USD = '0.15';
+            process.env.VIDEO_JOB_MONTHLY_MAX_COST_USD = '0.35';
             await jobs.add.query(addAvatar(USER, avatarInput()));
             await rejects(jobs.add.query(addAvatar(USER, avatarInput())), {code: 'VIDEO_JOB_MONTHLY_BUDGET_EXCEEDED'});
             assert.equal((await database('social_ai_media_jobs')).length, 1);
@@ -489,6 +501,34 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
         });
     });
 
+    // front docs/planning/video-limits-simplify-plan.md §1, §10: a translation
+    // (a long video, about 6 minutes) is outside every video limit — the
+    // per-job USD, the month's USD and count, and the length — and counts in
+    // no month. Fixed here before the limits are reworked.
+    describe('media_translation is outside the video limits', function () {
+        it('adds translations under caps that refuse any avatar, with no cost_month and nothing in the month', async function () {
+            process.env.VIDEO_JOB_MAX_COST_USD = '0.001';
+            process.env.VIDEO_JOB_MONTHLY_MAX_COST_USD = '0';
+            process.env.VIDEO_JOB_MONTHLY_MAX_JOBS = '0';
+            process.env.VIDEO_JOB_MAX_SECONDS = '1';
+            for (let index = 0; index < 3; index += 1) {
+                const translation = (await jobs.add.query(staff(USER, {socialaimediajobs: [{
+                    file_url: `https://example.test/long-${index}.mp4`, target_lang: 'en', source_duration_seconds: 360
+                }]}))).toJSON();
+                assert.equal(translation.job_type, 'media_translation');
+                assert.equal(translation.cost_month, null);
+                assert.equal(Number(translation.cost_estimate_micros || 0), 0);
+                assert.equal(Number(translation.cost_reserved_micros || 0), 0);
+            }
+            assert.equal((await database('social_ai_media_jobs').where({job_type: 'media_translation'})).length, 3);
+            const usage = await budgetUtils.monthUsage(database, budgetUtils.monthOf(new Date(), 'Asia/Tokyo'));
+            assert.deepEqual(usage, {micros: 0, jobs: 0});
+            // The same caps do refuse an avatar job (so they were in effect).
+            await rejects(jobs.add.query(addAvatar(USER, avatarInput())),
+                error => ['VIDEO_JOB_BUDGET_EXCEEDED', 'VIDEO_JOB_TOO_LONG', 'VIDEO_JOB_MONTHLY_BUDGET_EXCEEDED', 'VIDEO_JOB_MONTHLY_COUNT_EXCEEDED'].includes(error.code));
+        });
+    });
+
     describe('claim, finish and cancel', function () {
         it('gives an avatar job only to a runner that names media_avatar', async function () {
             await jobs.add.query(addAvatar(USER, avatarInput()));
@@ -497,7 +537,7 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             const claimed = await jobs.claim.query(worker({worker_id: 'new', job_types: ['media_translation', 'media_avatar']}));
             assert.equal(claimed.job_type, 'media_avatar');
             assert.equal(claimed.avatar.presenter.profile_id, PROFILE_OK);
-            assert.equal(claimed.cost_estimate_usd, 0.122);
+            assert.equal(claimed.cost_estimate_usd, 0.302);
             // The runner gets the checked gallery URL, never the request's file_url.
             assert.equal(claimed.input_asset_url, `https://cdn.example.test/${OWN_VIDEO}.mp4`);
         });
@@ -539,7 +579,7 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(translation.claim_worker_id, null);
             const avatar = (await jobs.add.query(addAvatar(USER, avatarInput(), forged))).toJSON();
             assert.equal(avatar.cost_actual_micros, null);
-            assert.equal(avatar.cost_reserved_micros, 122000);
+            assert.equal(avatar.cost_reserved_micros, 302000);
             assert.equal(avatar.status, 'queued');
             assert.equal(avatar.retry_count, 0);
         });
@@ -581,7 +621,7 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             } finally {
                 models.SocialAiMediaJob.findOne = original;
             }
-            assert.equal((await database('social_ai_media_jobs').where({id: a.id}).first()).cost_reserved_micros, 122000);
+            assert.equal((await database('social_ai_media_jobs').where({id: a.id}).first()).cost_reserved_micros, 302000);
         });
 
         it('estimates with the same language it stores (no target_lang = ja)', async function () {
@@ -589,11 +629,11 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             delete frame.data.socialaimediajobs[0].target_lang;
             const created = (await jobs.add.query(frame)).toJSON();
             assert.equal(created.target_lang, 'ja');
-            assert.equal(created.cost_estimate_micros, 122000);
+            assert.equal(created.cost_estimate_micros, 302000);
         });
 
         it('an avatar job\'s hold counts against a video job of the same month', async function () {
-            process.env.VIDEO_JOB_MONTHLY_MAX_COST_USD = '0.15';
+            process.env.VIDEO_JOB_MONTHLY_MAX_COST_USD = '0.35';
             await jobs.add.query(addAvatar(USER, avatarInput()));
             const budget = require('../../../../core/server/api/endpoints/utils/video-job-budget');
             const month = budget.monthOf(new Date(), 'Asia/Tokyo');

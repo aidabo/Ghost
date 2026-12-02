@@ -1,5 +1,5 @@
 const errors = require('@tryghost/errors');
-const {serviceLimits} = require('./video-job-budget');
+const videoLimitsUtil = require('./video-limits');
 
 // Minimal validation of a video job's `payload` (front repo
 // docs/planning/video-job-runner-plan.md §4, §7). Ghost only refuses what must
@@ -7,7 +7,8 @@ const {serviceLimits} = require('./video-job-budget');
 // (removed), and a job whose cost estimate is over the cap. The worker
 // re-validates each template's props with its own schema before rendering.
 //
-// Every limit is an env value so it can be tuned per tenant without a release.
+// The cost and length limits come from utils/video-limits.js (one job's USD
+// and the price table); the payload-size limits below are env values.
 
 const ASSET_ID = /^[a-f0-9]{24}$/;
 const KEY = /^[A-Za-z0-9_-]{1,64}$/;
@@ -42,29 +43,33 @@ const envNumber = (name, fallback) => {
     return Number.isFinite(value) && value >= 0 ? value : fallback;
 };
 
-const limits = () => ({
+const limits = () => {
+    const shared = videoLimitsUtil.videoLimits();
+    return {
+        ...baseLimits(),
+        maxClipLines: shared.max_clip_lines,
+        maxCostUsd: shared.max_cost_usd,
+        photoStoryMaxPhotos: shared.max_photos,
+        shared
+    };
+};
+
+const baseLimits = () => ({
     templateIds: String(process.env.VIDEO_JOB_TEMPLATE_IDS || 'intro,memories,clip-presenter,photo-story')
         .split(',').map(id => id.trim()).filter(Boolean),
     maxScenes: envNumber('VIDEO_JOB_MAX_SCENES', 30),
-    maxLines: envNumber('VIDEO_JOB_MAX_LINES', 40),
-    maxClipLines: envNumber('VIDEO_JOB_MAX_CLIP_LINES', 20),
+    // All lines of a job; at least the clip / avatar line cap (video-limits.js
+    // TECH.maxLines, 60), so a clip-presenter can have its 60 lines.
+    maxLines: envNumber('VIDEO_JOB_MAX_LINES', videoLimitsUtil.TECH.maxLines),
     maxLineChars: envNumber('VIDEO_JOB_MAX_LINE_CHARS', 300),
-    // Cost estimate (USD); the cap is the plan's recommended 3 USD. The talking
-    // face (Wan3 lip-sync) was removed (front video-i2v-plan.md §7), so there is
-    // no face cost any more.
-    maxCostUsd: envNumber('VIDEO_JOB_MAX_COST_USD', 3),
-    voiceLineCostUsd: envNumber('VIDEO_JOB_VOICE_LINE_COST_USD', 0.002),
     // The phone video's size limit, read at run time by Ghost here and by the
     // worker (same env name), so it changes without a release.
     clipMaxBytes: envNumber('VIDEO_JOB_CLIP_MAX_MB', 500) * MIB,
     // Photo / text to video (front docs/planning/video-i2v-plan.md §2, §5). Off
     // until the worker can make them. One rate for i2v and t2v (720P); 1080P is
-    // 1.5x (the provider's price ratio).
+    // 1.5x (the provider's price ratio, video-limits.js).
     i2vEnabled: String(process.env.VIDEO_JOB_I2V_ENABLED || '').toLowerCase() === 'true',
-    t2vEnabled: String(process.env.VIDEO_JOB_T2V_ENABLED || '').toLowerCase() === 'true',
-    i2vSecondCostUsd: envNumber('VIDEO_JOB_I2V_SECOND_COST_USD', 0.10),
-    // photo-story (front docs/planning/video-photo-story-plan.md §12 の 2): 8 photos.
-    photoStoryMaxPhotos: envNumber('VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS', 8)
+    t2vEnabled: String(process.env.VIDEO_JOB_T2V_ENABLED || '').toLowerCase() === 'true'
 });
 
 // i2v / t2v (video-i2v-plan §2). The host decides model, resolution and the
@@ -76,7 +81,7 @@ const SCENE_KINDS = ['t2v'];
 // recorded on the job and checked by the worker right before it sends a photo.
 const I2V_FIELDS = new Set(['model', 'prompt', 'max_seconds', 'resolution', 'duck_model_audio', 'people_consent']);
 const RESOLUTIONS = ['720P', '1080P'];
-const RESOLUTION_RATE = {'720P': 1, '1080P': 1.5};
+const RESOLUTION_RATE = videoLimitsUtil.RESOLUTION_RATE;
 const MODEL = /^[A-Za-z0-9._-]{1,64}$/;
 const I2V_MIN_SECONDS = 2;
 const I2V_API_MAX_SECONDS = 15;
@@ -93,8 +98,9 @@ const STORY_FIELDS = new Set(['template_id', 'template_version', 'lang', 'scenes
 const STORY_SCENE_FIELDS = new Set(['key', 'image_asset_id']);
 const STORY_LINE_FIELDS = new Set(['key', 'text']);
 const STORY_I2V_FIELDS = new Set(['model', 'prompt', 'resolution', 'duck_model_audio', 'people_consent']);
-// A link's seconds when there is no narration. 4 s (2026-12-01 decision) so 8
-// photos (7 links = 28 s = 2.80 USD) fit in the 3 USD cap; the worker uses the same.
+// A link's seconds when there is no narration. 4 s (2026-12-01 decision; the
+// worker uses the same): 6 photos (the default 7 USD reaches, video-limits.js)
+// are 5 links = 20 s = 2.00 USD.
 const STORY_SILENT_LINK_SECONDS = 4;
 
 const fail = (message, code = 'VIDEO_JOB_INVALID_PAYLOAD') => {
@@ -298,23 +304,42 @@ const genSeconds = (payload) => {
     return out;
 };
 
+const resolutionOfPayload = payload => videoLimitsUtil.resolutionOf(isObject(payload) && isObject(payload.i2v) ? payload.i2v.resolution : null);
+
+/**
+ * The longest video this payload's kind may be (video-limits.js): a photo story
+ * and photo / text to video by their resolution, anything else (voice only) up
+ * to the technical cap.
+ */
+const maxSecondsOf = (payload, shared) => (isStoryPayload(payload) || hasKind(payload)
+    ? shared.max_seconds.i2v[resolutionOfPayload(payload)]
+    : shared.max_seconds.voice_only);
+
+// The copy of the limits Ghost wrote on the job when it was accepted (plan
+// §6). A request never sets it: validateVideoJobPayload drops one sent in.
+const copyOf = payload => (isObject(payload) && isObject(payload.limits) && isObject(payload.limits.prices) ? payload.limits : null);
+
 // The estimate is what the job WOULD cost if nothing were cached (the worker
-// skips cached lines, so the real cost is at most this).
+// skips cached lines, so the real cost is at most this). A job that carries a
+// copy of its limits is counted with the copy's prices and cap, so its
+// estimate never changes after it was accepted.
 const estimate = (payload) => {
-    const cfg = limits();
+    const copy = copyOf(payload);
+    const shared = copy ? null : videoLimitsUtil.videoLimits();
+    const price = copy ? copy.prices : shared.prices;
     const lines = isObject(payload) && Array.isArray(payload.lines) ? payload.lines.length : 0;
     const gen = isObject(payload) && Array.isArray(payload.scenes) ? genSeconds(payload) : genSeconds(null);
-    const resolution = isObject(payload) && isObject(payload.i2v) && RESOLUTION_RATE[payload.i2v.resolution]
-        ? payload.i2v.resolution
-        : '720P';
-    const genCost = (gen.i2v_seconds + gen.t2v_seconds) * cfg.i2vSecondCostUsd * RESOLUTION_RATE[resolution];
-    const cost = (lines * cfg.voiceLineCostUsd) + genCost;
+    const resolution = resolutionOfPayload(payload);
+    const genCost = (gen.i2v_seconds + gen.t2v_seconds) * price.i2v_second_usd * RESOLUTION_RATE[resolution];
+    const cost = (lines * price.voice_line_usd) + genCost;
     return {
         voice_lines: lines,
         ...gen,
         video_seconds: videoSeconds(payload),
         cost_usd: Math.round(cost * 10000) / 10000,
-        max_cost_usd: cfg.maxCostUsd
+        max_cost_usd: copy ? copy.max_cost_usd : shared.max_cost_usd,
+        max_seconds: copy ? copy.max_seconds : maxSecondsOf(payload, shared),
+        prices: price
     };
 };
 
@@ -431,23 +456,48 @@ const onlyFields = (value, allowed, field) => {
     });
 };
 
-// The length and cost checks every template shares (after its shape is checked).
-const assertLengthAndCost = (payload, cfg, cost) => {
-    const maxVideoSeconds = serviceLimits().maxVideoSeconds;
-    if (cost.video_seconds > maxVideoSeconds) {
-        fail(`The video would be about ${cost.video_seconds} seconds; at most ${maxVideoSeconds} seconds are allowed.`, 'VIDEO_JOB_TOO_LONG');
-    }
+// The cost and length checks every template shares (after its shape is
+// checked). The USD comes first: each kind's length is derived from it, so a
+// job over both is told about the money (plan §5). The refusals carry the
+// numbers the screen shows (plan §7).
+const assertCost = (cfg, cost) => {
     if (cost.cost_usd > cfg.maxCostUsd) {
-        fail(`Estimated cost ${cost.cost_usd} USD is over the limit of ${cfg.maxCostUsd} USD.`, 'VIDEO_JOB_BUDGET_EXCEEDED');
+        throw videoLimitsUtil.jobCostError({
+            message: `Estimated cost ${cost.cost_usd} USD is over the limit of ${cfg.maxCostUsd} USD.`,
+            estimateUsd: cost.cost_usd,
+            maxUsd: cfg.maxCostUsd,
+            estimateSeconds: cost.video_seconds,
+            maxSeconds: cost.max_seconds
+        });
     }
+};
+
+const assertLengthAndCost = (payload, cfg, cost) => {
+    assertCost(cfg, cost);
+    const maxVideoSeconds = cost.max_seconds;
+    if (cost.video_seconds > maxVideoSeconds) {
+        throw videoLimitsUtil.tooLongError({
+            message: `The video would be about ${cost.video_seconds} seconds; at most ${maxVideoSeconds} seconds are allowed.`,
+            estimateSeconds: cost.video_seconds,
+            maxSeconds: maxVideoSeconds
+        });
+    }
+};
+
+// Writes the copy of the limits on the payload (stored with the job).
+const withCopy = (payload, cfg, cost) => {
+    payload.limits = videoLimitsUtil.snapshot(cfg.shared, cost.max_seconds);
+    return {...cost, max_cost_usd: payload.limits.max_cost_usd, max_seconds: payload.limits.max_seconds, prices: payload.limits.prices};
 };
 
 // photo-story (plan §7). Returns the same shape as validateVideoJobPayload.
 const validatePhotoStory = (payload, cfg) => {
     onlyFields(payload, STORY_FIELDS, '');
-    const maxPhotos = cfg.photoStoryMaxPhotos;
-    if (!Array.isArray(payload.scenes) || payload.scenes.length < 1 || payload.scenes.length > maxPhotos) {
-        fail(`scenes must have 1-${maxPhotos} photos.`, 'VIDEO_JOB_TOO_LARGE');
+    // The shape takes up to the technical cap; the number this job's USD
+    // allows (cfg.photoStoryMaxPhotos) is checked after the cost.
+    const shapeMaxPhotos = videoLimitsUtil.TECH.maxPhotos;
+    if (!Array.isArray(payload.scenes) || payload.scenes.length < 1 || payload.scenes.length > shapeMaxPhotos) {
+        fail(`scenes must have 1-${shapeMaxPhotos} photos.`, 'VIDEO_JOB_TOO_LARGE');
     }
     uniqueKeys(payload.scenes, 'scenes');
     const assetIds = payload.scenes.map((scene, index) => {
@@ -501,13 +551,20 @@ const validatePhotoStory = (payload, cfg) => {
 
     const baseJobId = optionalAssetId(payload.base_job_id, 'base_job_id');
 
+    // The narration not fitting the photos is a mismatch of the content (like
+    // MEDIA_AVATAR_SCRIPT_TOO_LONG): told before any limit, since raising a
+    // limit does not fix it.
     if (storyLayout(payload).tooLong) {
         fail('The narration is too long for these photos. Shorten it or add photos.', 'narration_too_long');
     }
     const cost = estimate(payload);
+    assertCost(cfg, cost);
+    if (payload.scenes.length > cfg.photoStoryMaxPhotos) {
+        fail(`scenes must have 1-${cfg.photoStoryMaxPhotos} photos.`, 'VIDEO_JOB_TOO_LARGE');
+    }
     assertLengthAndCost(payload, cfg, cost);
 
-    return {payload, consentId: null, photoAssetId: null, baseJobId, assetIds: [...new Set(assetIds)], clipAssetId: null, estimate: cost};
+    return {payload, consentId: null, photoAssetId: null, baseJobId, assetIds: [...new Set(assetIds)], clipAssetId: null, estimate: withCopy(payload, cfg, cost)};
 };
 
 const nonNegativeNumber = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -584,6 +641,8 @@ const validateVideoJobPayload = (payload) => {
     if (!isObject(payload)) {
         fail('payload must be an object.');
     }
+    // Only Ghost writes the copy of the limits (withCopy).
+    delete payload.limits;
     if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > MAX_PAYLOAD_BYTES) {
         fail(`payload must be at most ${MAX_PAYLOAD_BYTES} bytes.`);
     }
@@ -679,15 +738,26 @@ const validateVideoJobPayload = (payload) => {
     const baseJobId = optionalAssetId(payload.base_job_id, 'base_job_id');
 
     const cost = estimate(payload);
-    const maxVideoSeconds = serviceLimits().maxVideoSeconds;
+    // The USD first (plan §5): a job over both is told about the money.
+    assertCost(cfg, cost);
+    const maxVideoSeconds = cost.max_seconds;
     // The video alone (trimmed) over the limit is the video's fault; only when
     // the lines push it over is it narration_too_long.
     const clipOnly = isClip ? wholeSeconds(clipSeconds(payload.clip)) : 0;
     if (clipOnly > maxVideoSeconds) {
-        fail(`The video is about ${clipOnly} seconds after the trim; at most ${maxVideoSeconds} seconds are allowed.`, 'VIDEO_JOB_TOO_LONG');
+        throw videoLimitsUtil.tooLongError({
+            message: `The video is about ${clipOnly} seconds after the trim; at most ${maxVideoSeconds} seconds are allowed.`,
+            estimateSeconds: clipOnly,
+            maxSeconds: maxVideoSeconds
+        });
     }
     if (isClip && cost.video_seconds > maxVideoSeconds) {
-        fail(`With the lines the video would be about ${cost.video_seconds} seconds; at most ${maxVideoSeconds} seconds are allowed.`, 'narration_too_long');
+        throw videoLimitsUtil.tooLongError({
+            message: `With the lines the video would be about ${cost.video_seconds} seconds; at most ${maxVideoSeconds} seconds are allowed.`,
+            code: 'narration_too_long',
+            estimateSeconds: cost.video_seconds,
+            maxSeconds: maxVideoSeconds
+        });
     }
     assertLengthAndCost(payload, cfg, cost);
 
@@ -695,12 +765,14 @@ const validateVideoJobPayload = (payload) => {
     // creator may use each one (utils/video-asset-access.js).
     const assetIds = [...new Set([...sceneAssetIds, photoAssetId].filter(Boolean))];
 
-    return {payload, consentId, photoAssetId, baseJobId, assetIds, clipAssetId, estimate: cost};
+    return {payload, consentId, photoAssetId, baseJobId, assetIds, clipAssetId, estimate: withCopy(payload, cfg, cost)};
 };
 
 module.exports = {
     validateVideoJobPayload,
     estimate,
+    copyOf,
+    maxSecondsOf,
     videoSeconds,
     genSeconds,
     limits

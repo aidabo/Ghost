@@ -1,5 +1,6 @@
 const errors = require('@tryghost/errors');
 const moment = require('moment-timezone');
+const {videoLimits} = require('./video-limits');
 
 // The tenant's monthly video budget (front repo docs/planning/video-job-runner-plan.md
 // §7.1: 30 USD a month by default). One Ghost is one tenant, so the month total
@@ -90,8 +91,11 @@ const lockMonth = async (trx, month) => {
 };
 
 // What a person may use, as the screen shows it: the length of one video and the
-// number of videos a month (the USD caps above are the inner guard). Read from
-// env for now; the one place to switch to the service-plan table later.
+// number of videos a month (the USD caps above are the inner guard). The length
+// is the technical cap of a voice-only video (video-limits.js: each kind's own
+// length is in `limits`); the number of videos is env for now (front
+// docs/planning/video-limits-simplify-plan.md §11 decision 5: kept until the
+// service plans exist).
 const envCount = (name, fallback) => {
     const raw = process.env[name];
     if (raw === undefined || String(raw).trim() === '') {
@@ -105,7 +109,7 @@ const envCount = (name, fallback) => {
  * @returns {{maxVideoSeconds: number, monthlyMaxJobs: number}}
  */
 const serviceLimits = () => ({
-    maxVideoSeconds: envCount('VIDEO_JOB_MAX_SECONDS', 60),
+    maxVideoSeconds: videoLimits().max_seconds.voice_only,
     // A placeholder until the plan table exists.
     monthlyMaxJobs: Math.floor(envCount('VIDEO_JOB_MONTHLY_MAX_JOBS', 30))
 });
@@ -205,18 +209,32 @@ const assertMonthlyBudget = async (trx, {month, chargeMicros, exceptJobId = null
     const maxMicros = monthlyMaxMicros();
     const limits = serviceLimits();
     const others = await monthUsage(trx, month, exceptJobId, {locking: true});
+    // The refusals carry the same `details` shape as the per-job ones (plan §7).
     if (newVideo && others.jobs + 1 > limits.monthlyMaxJobs) {
         throw new errors.ValidationError({
             message: `This month (${month}) already has ${others.jobs} of ${limits.monthlyMaxJobs} videos.`,
             code: MONTHLY_COUNT_EXCEEDED,
-            context: JSON.stringify(summary(month, others, maxMicros, limits))
+            context: JSON.stringify(summary(month, others, maxMicros, limits)),
+            errorDetails: {
+                reason: 'month_count',
+                month,
+                month_jobs: others.jobs,
+                monthly_max_jobs: limits.monthlyMaxJobs
+            }
         });
     }
     if (others.micros + chargeMicros > maxMicros) {
         throw new errors.ValidationError({
             message: `The monthly video budget of ${toUsd(maxMicros)} USD for ${month} would be exceeded: ${toUsd(others.micros)} USD is used or reserved and this needs ${toUsd(chargeMicros)} USD.`,
             code: MONTHLY_BUDGET_EXCEEDED,
-            context: JSON.stringify(summary(month, others, maxMicros, limits))
+            context: JSON.stringify(summary(month, others, maxMicros, limits)),
+            errorDetails: {
+                reason: 'month_cost',
+                month,
+                estimate_usd: toUsd(chargeMicros),
+                monthly_max_usd: toUsd(maxMicros),
+                month_remaining_usd: toUsd(Math.max(0, maxMicros - others.micros))
+            }
         });
     }
     return summary(month, {micros: others.micros + chargeMicros, jobs: others.jobs + 1}, maxMicros, limits);

@@ -3,6 +3,41 @@
 計画: front の `docs/planning/video-job-runner-plan.md` 7.1（1 job 3 USD・テナントの月 30 USD）。
 Ghost 1 つが 1 テナントなので、「テナントの月の合計」はこの DB の動画の job の合計。
 
+## 上限の決め方（2026-12-02 から。`utils/video-limits.js`）
+
+front の `docs/planning/video-limits-simplify-plan.md`（決め §11）。**人が決めるのは Ghost の env の 3 つだけ**:
+`VIDEO_JOB_MAX_COST_USD`（1 本、既定 **7**）・`VIDEO_JOB_MONTHLY_MAX_COST_USD`（月、30）・`VIDEO_JOB_MONTHLY_MAX_JOBS`（月の本数、30）。
+ほかは `video-limits.js` が決める:
+
+- **単価**（コードの表。env があれば上書き、Ghost だけが読む）: i2v・t2v の秒 0.10（1080P ×1.5）・顔（Wan3 480P）の秒 **0.05**・声 1 行 0.002。
+- **作り方ごとの長さ** ＝ min(技術の上限, floor(1 本の USD ÷ 1 秒の費用))。1 秒の費用は単価＋声（10 秒に 1 行）。7 USD で `media_avatar` 139 秒・i2v／写真の物語 720P 69 秒・1080P 46 秒・声だけ（memories・intro・clip-presenter）180 秒。
+- **写真の物語の枚数** ＝ min(20, ceil(720P の長さ ÷ 15) ＋ 1)。7 USD で 6 枚。
+- **技術の上限**（コードの定数、env にしない）: 動画 180 秒・写真 20 枚・行（clip-presenter・アバター）60・Wan の 1 本 15 秒・顔の 1 かたまり 15 秒。
+- **古い長さの env**（`VIDEO_JOB_MAX_SECONDS`・`VIDEO_JOB_MAX_CLIP_LINES`・`VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS`）は要らない。書いてあれば上の値との**小さい方**（今より緩くならない）。起動して最初に読むときに 1 回だけ名前を log に出す（値は出さない）。
+- **判定の順**: 中身の食い違い（写真の物語の語りが写真に入らない `narration_too_long`・アバターの `MEDIA_AVATAR_SCRIPT_TOO_LONG`。上限を上げても直らない）→ 1 本の USD → 長さ（・写真の枚数）。USD を超えた job は USD の理由で断る。
+- **job の写し**: 受け付けで、video job は `payload.limits`、`media_avatar` は `avatar.estimate` に `max_cost_usd`・`max_seconds`・`prices` を書く。`reserve-cost` と job の `estimate` は写しを使う（受け付けの後に env を変えても途中の job は落ちない）。写しの無い古い job は今の env。`payload.limits` は要求からは受け取らない（Ghost が消して書き直す）。
+- **422 の `details`**（code は今のまま）: `reason` が `job_cost`（`estimate_usd`・`max_job_usd`・`estimate_seconds`・`max_seconds`。worker の `reserve-cost` は USD で頼むので `estimate_seconds` は無い）・`too_long`（`estimate_seconds`・`max_seconds`。`VIDEO_JOB_TOO_LONG`・`narration_too_long`）・`month_cost`（`estimate_usd`・`monthly_max_usd`・`month_remaining_usd`）・`month_count`（`month_jobs`・`monthly_max_jobs`）。
+- **`GET /social/ai/video/budget`** に `limits`（上の全部＋`monthly_max_usd`・`monthly_max_jobs`）。画面はこれで見込みと上限を出す。
+- **`media_translation`（長い動画の翻訳）はどれにも当たらない**（`cost_month` も入らない。試験で固定）。
+- **worker・runner も写しで比べる版と一緒に配る**（front jibunsee-react #1037）。この PR だけ先に配ると、worker・runner が自分の env（前の既定 3 USD・60 秒）で比べ直し、Ghost が通した job が途中で落ちうる。
+
+作り方と `max_seconds` の鍵:
+
+| 作り方 | `limits.max_seconds` の鍵 | 7 USD のとき |
+|---|---|---|
+| `media_avatar` | `media_avatar` | 139 |
+| `photo-story`・写真 → 動画・文字 → 動画 | `i2v["720P"]`・`i2v["1080P"]`（job の解像度） | 69・46 |
+| `intro`・`memories`・`clip-presenter`（声だけ） | `voice_only` | 180 |
+
+422 の例（`errors[0]`）:
+
+```json
+{"code": "VIDEO_JOB_BUDGET_EXCEEDED",
+ "details": {"reason": "job_cost", "estimate_usd": 8.4, "max_job_usd": 7, "estimate_seconds": 168, "max_seconds": 139}}
+```
+
+下の節の env の既定（3 USD・60 秒・20 行・8 枚・顔 0.02）は 2026-12-02 より前のもの。今は上のとおり。
+
 ## 使う人向けの上限（画面に出すもの）
 
 使う人に見せる上限は「1 本の長さ」と「月の本数」。ドルの上限は中の守りとしてそのまま残す。
@@ -10,10 +45,10 @@ Ghost 1 つが 1 テナントなので、「テナントの月の合計」はこ
 
 | env | 既定 | 超えたら |
 |---|---|---|
-| `VIDEO_JOB_MAX_SECONDS` | 60 | 受け付けで 422 `VIDEO_JOB_TOO_LONG` |
+| ~~`VIDEO_JOB_MAX_SECONDS`~~（要らない。上の節） | 作り方ごと | 受け付けで 422 `VIDEO_JOB_TOO_LONG` |
 | `VIDEO_JOB_MONTHLY_MAX_JOBS` | 30（仮） | 受け付けで 422 `VIDEO_JOB_MONTHLY_COUNT_EXCEEDED` |
 | `VIDEO_JOB_CLIP_MAX_MB` | 500 | `clip-presenter` の携帯の動画（`clip.size_bytes`）。受け付けで 422 `clip_too_large`（worker も同じ名前で読む） |
-| `VIDEO_JOB_MAX_CLIP_LINES` | 20 | `clip-presenter` の行の数。受け付けで 422 `VIDEO_JOB_TOO_LARGE` |
+| ~~`VIDEO_JOB_MAX_CLIP_LINES`~~（要らない。上の節） | 60 | `clip-presenter`・アバターの行の数。受け付けで 422 `VIDEO_JOB_TOO_LARGE` |
 
 `clip-presenter`（携帯の動画に案内役。front `docs/planning/phone-video-avatar-plan.md`）の長さは別の式: max（切った後の動画, 一言の見積もり＋0.3 秒）（口の動きの ×1.2 は顔と一緒に外した）。動画だけで長すぎる（切った後の長さ）→ 422 `VIDEO_JOB_TOO_LONG`、動画だけなら収まるのに一言で長すぎる → 422 `narration_too_long`。動画の長さは費用に入れない。
 
@@ -166,12 +201,12 @@ i2v・t2v は off、上限は全部既定。入れる手順は front の `docs/o
 | `VIDEO_JOB_I2V_ENABLED` / `VIDEO_JOB_T2V_ENABLED` | `false` | `utils/video-job-payload.js`（off なら 422 `VIDEO_JOB_I2V_DISABLED`・`VIDEO_JOB_T2V_DISABLED`）。host・video-job-worker と同じ値にする |
 | `VIDEO_JOB_MONTHLY_MAX_COST_USD` | 30 | `utils/video-job-budget.js`（video job と `media_avatar` の合計） |
 | `VIDEO_JOB_MONTHLY_MAX_JOBS` | 30 | 同上 |
-| `VIDEO_JOB_MAX_COST_USD` / `VIDEO_JOB_MAX_SECONDS` | 3 / 60 | payload・budget・`media-avatar-payload.js` |
+| `VIDEO_JOB_MAX_COST_USD` | 7 | `utils/video-limits.js`（長さもここから） |
 | `VIDEO_JOB_I2V_SECOND_COST_USD` | 0.10 | i2v・t2v・photo-story の 720P の秒の単価（1080P は 1.5 倍） |
-| `VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS` | 8 | `photo-story` の写真の枚数の上限（超えたら 422 `VIDEO_JOB_TOO_LARGE`） |
-| `MEDIA_AVATAR_FACE_SECOND_COST_USD` | 0.02 | `media-avatar-payload.js` |
+| `VIDEO_JOB_MAX_SECONDS`・`VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS`・`VIDEO_JOB_MAX_CLIP_LINES` | 渡さない | 要らない。残っていれば自動の値との小さい方（上の節） |
+| `MEDIA_AVATAR_FACE_SECOND_COST_USD` | 0.05 | `utils/video-limits.js`（ふつうは渡さない） |
 | `VIDEO_JOB_VOICE_LINE_COST_USD` | 0.002 | payload・`media-avatar-payload.js` |
-| `VIDEO_JOB_TEMPLATE_IDS`（既定 `intro,memories,clip-presenter,photo-story`。渡すなら `photo-story` を入れる）・`VIDEO_JOB_MAX_SCENES`・`VIDEO_JOB_MAX_LINES`・`VIDEO_JOB_MAX_CLIP_LINES`・`VIDEO_JOB_MAX_LINE_CHARS`・`VIDEO_JOB_CLIP_MAX_MB` | 上の表 | ふつうは渡さない（既定で動く） |
+| `VIDEO_JOB_TEMPLATE_IDS`（既定 `intro,memories,clip-presenter,photo-story`。渡すなら `photo-story` を入れる）・`VIDEO_JOB_MAX_SCENES`・`VIDEO_JOB_MAX_LINES`（既定 60）・`VIDEO_JOB_MAX_LINE_CHARS`・`VIDEO_JOB_CLIP_MAX_MB` | 上の表 | ふつうは渡さない（既定で動く） |
 
 空の値（`VAR=`）は既定として読む（`Number('')` を 0 にしない）。なので compose には `${VAR:-}` の形で書いてよい:
 
@@ -186,4 +221,4 @@ i2v・t2v は off、上限は全部既定。入れる手順は front の `docs/o
 
 `.docker/prd.Dockerfile` の最後の確かめに、video の受け付けのファイル（`video-job-payload.js`・`video-job-budget.js`・
 `video-asset-access.js`・`social-ai-video-jobs.js`・費用の列の migration）があること、上の env を読んでいること、
-`utils/` の 4 つが node で読めることを足した（COPY 漏れで本番が起動しない・off のままになるのを build で止める）。
+`utils/` の 5 つ（2026-12-02 に `video-limits.js` を足した）が node で読めることを足した（COPY 漏れで本番が起動しない・off のままになるのを build で止める）。

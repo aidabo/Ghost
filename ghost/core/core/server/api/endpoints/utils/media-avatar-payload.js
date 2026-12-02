@@ -1,14 +1,16 @@
 const errors = require('@tryghost/errors');
 const {limits: videoLimits} = require('./video-job-payload');
+const videoLimitsUtil = require('./video-limits');
 
 // The `avatar` input of a `media_avatar` media job (front repo
 // docs/planning/video-i2v-plan.md §8, §8.1, PR 6a-G): a presenter (a news
 // avatar profile, or an uploaded photo) talks in a circle over the creator's
 // own video. Ghost checks the shape, counts the cost (voice lines and the
 // talking-face seconds sent to Wan3) and refuses what is over the per-job cap
-// shared with video jobs (VIDEO_JOB_MAX_COST_USD). The media runner re-checks.
-//
-// Every limit is an env value so it can be tuned per tenant without a release.
+// shared with video jobs (VIDEO_JOB_MAX_COST_USD). The cost and length limits
+// and the prices come from utils/video-limits.js; the estimate stored on the
+// job carries a copy of them (max_cost_usd, max_seconds, prices) that the media
+// runner checks against (front docs/planning/video-limits-simplify-plan.md §6).
 
 const JOB_TYPES = ['media_translation', 'media_avatar'];
 const AVATAR_JOB_TYPE = 'media_avatar';
@@ -51,26 +53,18 @@ const SECONDS_PER_TRANSCRIBED_LINE = 10;
 const CHARS_PER_SECOND = {ja: 7, zh: 4.5, ko: 6};
 const DEFAULT_CHARS_PER_SECOND = 14;
 
-const envNumber = (name, fallback) => {
-    const raw = process.env[name];
-    if (raw === undefined || String(raw).trim() === '') {
-        return fallback;
-    }
-    const value = Number(raw);
-    return Number.isFinite(value) && value >= 0 ? value : fallback;
-};
-
 const limits = () => {
     const video = videoLimits();
+    const shared = video.shared;
     return {
-        maxCostUsd: video.maxCostUsd,
-        voiceLineCostUsd: video.voiceLineCostUsd,
-        maxLines: video.maxClipLines,
+        maxCostUsd: shared.max_cost_usd,
+        voiceLineCostUsd: shared.prices.voice_line_usd,
+        maxLines: shared.max_clip_lines,
         maxLineChars: video.maxLineChars,
-        // The price is checked against a real call in PR 6c; 0.02 USD/s is the
-        // value video jobs used for the same Wan3 call before PR 4.
-        faceSecondCostUsd: envNumber('MEDIA_AVATAR_FACE_SECOND_COST_USD', 0.02),
-        maxVideoSeconds: envNumber('VIDEO_JOB_MAX_SECONDS', 60)
+        // Wan3's list price, 0.05 USD a second (plan §11 decision 3).
+        faceSecondCostUsd: shared.prices.face_second_usd,
+        maxVideoSeconds: shared.max_seconds.media_avatar,
+        shared
     };
 };
 
@@ -216,7 +210,13 @@ const estimate = (avatar, lang) => {
         voice_usd: voiceUsd,
         face_usd: faceUsd,
         total_usd: money(voiceUsd + faceUsd),
-        max_cost_usd: cfg.maxCostUsd
+        // The copy of the limits the runner checks against (plan §6).
+        max_cost_usd: cfg.maxCostUsd,
+        max_seconds: cfg.maxVideoSeconds,
+        prices: {
+            face_second_usd: cfg.faceSecondCostUsd,
+            voice_line_usd: cfg.voiceLineCostUsd
+        }
     };
 };
 
@@ -309,9 +309,6 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
         fail('avatar.trim_end must be at least 1 second after avatar.trim_start.');
     }
     const usedSeconds = trimEnd - trimStart;
-    if (usedSeconds > cfg.maxVideoSeconds) {
-        fail(`The video may be at most ${cfg.maxVideoSeconds} seconds (after trimming).`, 'VIDEO_JOB_TOO_LONG');
-    }
 
     const baseJobId = input.base_job_id || null;
     if (baseJobId && (typeof baseJobId !== 'string' || !ID.test(baseJobId))) {
@@ -378,9 +375,24 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
         }
     }
 
+    // The limits after the script check: a narration longer than the video is
+    // fixed in the script or the video, never by raising a limit (plan §7).
+    // The USD first: the length is derived from it (plan §5).
     const cost = estimate(avatar, lang);
     if (cost.total_usd > cfg.maxCostUsd) {
-        fail(`The estimated cost ${cost.total_usd} USD is over the per-job limit of ${cfg.maxCostUsd} USD.`, 'VIDEO_JOB_BUDGET_EXCEEDED');
+        throw videoLimitsUtil.jobCostError({
+            estimateUsd: cost.total_usd,
+            maxUsd: cfg.maxCostUsd,
+            estimateSeconds: round1(usedSeconds),
+            maxSeconds: cfg.maxVideoSeconds
+        });
+    }
+    if (usedSeconds > cfg.maxVideoSeconds) {
+        throw videoLimitsUtil.tooLongError({
+            message: `The video may be at most ${cfg.maxVideoSeconds} seconds (after trimming).`,
+            estimateSeconds: round1(usedSeconds),
+            maxSeconds: cfg.maxVideoSeconds
+        });
     }
     return {avatar, videoAssetId, profileId, photoAssetId, baseJobId, estimate: cost};
 };

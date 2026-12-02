@@ -184,9 +184,10 @@ RUN set -eux; \
     test -f core/server/api/endpoints/utils/video-job-budget.js; \
     grep -q VIDEO_JOB_MONTHLY_MAX_COST_USD core/server/api/endpoints/utils/video-job-budget.js; \
     test -f core/server/api/endpoints/utils/video-asset-access.js; \
+    test -f core/server/api/endpoints/utils/video-limits.js; \
     test -f core/server/api/endpoints/social-ai-video-jobs.js; \
     test -f core/server/data/migrations/versions/5.116/2026-11-25-00-00-06-add-video-job-cost-columns.js; \
-    node -e "for (const p of ['video-job-payload','video-job-budget','media-avatar-payload','video-asset-access']) require('./core/server/api/endpoints/utils/' + p)"; \
+    node -e "for (const p of ['video-job-payload','video-job-budget','media-avatar-payload','video-asset-access','video-limits']) require('./core/server/api/endpoints/utils/' + p)"; \
     grep -q 'group_id: {type' core/server/data/schema/schema.js; \
     test -f core/server/services/members/SingleUseTokenProvider.js; \
     grep -q memberOtcVerifyPerRef core/server/web/shared/middleware/brute.js; \
