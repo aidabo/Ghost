@@ -215,49 +215,60 @@ const controller = {
             if (ids.length === 0 || ids.length > MAX_IDS || !ids.every(isId)) {
                 throw new errors.ValidationError({message: message.invalidIds});
             }
-            // 形だけでなく、実在する領収書かも確かめる（任意の id をジョブに詰めない）
-            const found = await knex()('social_receipts').select('id').whereIn('id', ids);
-            if (found.length !== ids.length) {
-                throw new errors.ValidationError({message: message.missingReceipts});
-            }
+            // 同じ領収書を同時に 2 本のジョブにしない。領収書の行をロックして直列化する
+            // （同時の POST でも、重なりを見てから作るまでが 1 つのトランザクション）。
+            const outcome = await knex().transaction(async (trx) => {
+                // 形だけでなく、実在する領収書かも確かめる（任意の id をジョブに詰めない）
+                const found = await trx('social_receipts').select('id').whereIn('id', ids).forUpdate();
+                if (found.length !== ids.length) {
+                    throw new errors.ValidationError({message: message.missingReceipts});
+                }
 
-            // 同じ集合の queued/running があれば、それを返す（二重に読まない）
-            const wanted = [...ids].sort().join(',');
-            const active = await knex()(TABLE)
-                .where({user_id: userId})
-                .whereIn('status', ACTIVE_STATUSES)
-                .orderBy('created_at', 'desc');
-            const same = active.find(job => receiptIdsOf(job).slice().sort().join(',') === wanted);
-            if (same) {
-                return {...serializeJob(same), created: false};
-            }
-            // 一部だけ重なるなら、どちらの結果か分からなくなるので作らない（画面は既存の job を見せる）
-            const overlapping = active.filter(job => receiptIdsOf(job).some(id => ids.includes(id)));
-            if (overlapping.length > 0) {
-                throw new errors.ConflictError({
-                    message: message.overlapping,
-                    context: {job_ids: overlapping.map(job => job.id)}
+                // 領収書はテナントの staff 全員が見られる（計画 10.5）ので、重なりは**全ユーザー**で見る。
+                // 同じ集合の queued/running があれば、自分ならそれを返し、他人なら 409（id は伏せる）。
+                const wanted = [...ids].sort().join(',');
+                const active = await trx(TABLE).whereIn('status', ACTIVE_STATUSES).orderBy('created_at', 'desc');
+                const same = active.find(job => receiptIdsOf(job).slice().sort().join(',') === wanted);
+                if (same) {
+                    if (same.user_id === userId) {
+                        return {row: same, created: false};
+                    }
+                    throw new errors.ConflictError({message: message.overlapping, context: {job_ids: []}});
+                }
+                // 一部だけ重なるなら、どちらの結果か分からなくなるので作らない。
+                // 他人のジョブの id は返さない（存在を漏らさない）。
+                const mine = active.filter(job => job.user_id === userId && receiptIdsOf(job).some(id => ids.includes(id)));
+                const others = active.filter(job => job.user_id !== userId && receiptIdsOf(job).some(id => ids.includes(id)));
+                if (mine.length > 0) {
+                    throw new errors.ConflictError({
+                        message: message.overlapping,
+                        context: {job_ids: mine.map(job => job.id)}
+                    });
+                }
+                if (others.length > 0) {
+                    throw new errors.ConflictError({message: message.overlapping, context: {job_ids: []}});
+                }
+
+                const id = ObjectId().toHexString();
+                const now = nowSql();
+                await trx(TABLE).insert({
+                    id,
+                    status: 'queued',
+                    receipt_ids: JSON.stringify(ids),
+                    total: ids.length,
+                    done: 0,
+                    needs_review: 0,
+                    failed: 0,
+                    error: null,
+                    result: null,
+                    user_id: userId,
+                    updated_by: userId,
+                    created_at: now,
+                    updated_at: now
                 });
-            }
-
-            const id = ObjectId().toHexString();
-            const now = nowSql();
-            await knex()(TABLE).insert({
-                id,
-                status: 'queued',
-                receipt_ids: JSON.stringify(ids),
-                total: ids.length,
-                done: 0,
-                needs_review: 0,
-                failed: 0,
-                error: null,
-                result: null,
-                user_id: userId,
-                updated_by: userId,
-                created_at: now,
-                updated_at: now
+                return {row: await trx(TABLE).where({id}).first(), created: true};
             });
-            return {...serializeJob(await loadRowOrThrow(id)), created: true};
+            return {...serializeJob(outcome.row), created: outcome.created};
         }
     },
 
@@ -321,6 +332,22 @@ const controller = {
             if (!Array.isArray(result)) {
                 throw new errors.ValidationError({message: message.progressInvalid});
             }
+            // worker が何でも書ける状態にしない（描く枚の形だけを通す）
+            const receiptIds = receiptIdsOf(row);
+            for (const item of result) {
+                if (!item || typeof item !== 'object' || !receiptIds.includes(String(item.id || ''))) {
+                    throw new errors.ValidationError({message: message.progressInvalid});
+                }
+                if (item.status !== undefined && typeof item.status !== 'string') {
+                    throw new errors.ValidationError({message: message.progressInvalid});
+                }
+                if (item.error !== undefined && !ERROR_KINDS.has(String(item.error))) {
+                    throw new errors.ValidationError({message: message.progressInvalid});
+                }
+                if (item.skipped !== undefined && typeof item.skipped !== 'string') {
+                    throw new errors.ValidationError({message: message.progressInvalid});
+                }
+            }
             const total = Number(row.total) || 0;
             // 累計で上書き。合計が total を超える report は受け付けない
             if (done + needsReview + failed + skippedOf(result) > total) {
@@ -335,7 +362,7 @@ const controller = {
             }
 
             const now = nowSql();
-            await knex()(TABLE)
+            const changed = await knex()(TABLE)
                 .where({id: row.id})
                 .where({claim_worker_id: workerId})
                 .update({
@@ -348,6 +375,10 @@ const controller = {
                     updated_at: now,
                     updated_by: row.updated_by || row.user_id
                 });
+            if (!changed) {
+                // 読み込みから更新までの間に lease が切れて、別の worker が取り直した
+                throw new errors.ConflictError({message: message.heldByOther});
+            }
             return serializeJob(await loadRowOrThrow(row.id));
         }
     },
@@ -369,7 +400,7 @@ const controller = {
                 throw new errors.ValidationError({message: message.progressInvalid});
             }
             const now = nowSql();
-            await knex()(TABLE)
+            const changed = await knex()(TABLE)
                 .where({id: row.id, claim_worker_id: workerId})
                 .update({
                     status: 'completed',
@@ -379,6 +410,9 @@ const controller = {
                     updated_at: now,
                     updated_by: row.updated_by || row.user_id
                 });
+            if (!changed) {
+                throw new errors.ConflictError({message: message.heldByOther});
+            }
             return serializeJob(await loadRowOrThrow(row.id));
         }
     },
@@ -402,7 +436,7 @@ const controller = {
                 }
             }
             const now = nowSql();
-            await knex()(TABLE)
+            const changed = await knex()(TABLE)
                 .where({id: row.id, claim_worker_id: workerId})
                 .update({
                     status: 'failed',
@@ -413,6 +447,9 @@ const controller = {
                     updated_at: now,
                     updated_by: row.updated_by || row.user_id
                 });
+            if (!changed) {
+                throw new errors.ConflictError({message: message.heldByOther});
+            }
             return serializeJob(await loadRowOrThrow(row.id));
         }
     },
@@ -428,7 +465,7 @@ const controller = {
                 throw new errors.ConflictError({message: message.notCancellable});
             }
             const now = nowSql();
-            await knex()(TABLE)
+            const changed = await knex()(TABLE)
                 .where({id: row.id, status: 'queued'})
                 .update({
                     status: 'cancelled',
@@ -436,6 +473,10 @@ const controller = {
                     updated_at: now,
                     updated_by: row.updated_by || row.user_id
                 });
+            if (!changed) {
+                // 読んだ後に worker が取り始めた
+                throw new errors.ConflictError({message: message.notCancellable});
+            }
             return serializeJob(await loadRowOrThrow(row.id));
         }
     }

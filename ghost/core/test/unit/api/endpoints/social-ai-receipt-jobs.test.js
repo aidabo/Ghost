@@ -17,7 +17,7 @@ const WORKER = 'worker-1';
 const OTHER_WORKER = 'worker-2';
 
 const staff = (user, data = {}, options = {}) => ({data, options: {...options, context: {user}}});
-const worker = (data = {}, options = {}) => ({data, options: {...options, integration_id: 'integration-1'}});
+const worker = (data = {}, options = {}) => ({data, options: {...options, context: {integration: {id: 'integration-1'}}}});
 
 const rejects = (promise, expected) => assert.rejects(promise, error => (typeof expected === 'function'
     ? expected(error)
@@ -39,7 +39,7 @@ describe('Social AI receipt jobs endpoint', function () {
                     return {isEditorOrAbove: async id => id !== NO_EDIT};
                 }
                 if (request === './utils/integration-context') {
-                    return {getIntegrationId: frame => frame.options?.integration_id || null};
+                    return {getIntegrationId: frame => frame.options?.context?.integration?.id || null};
                 }
             }
             return originalLoad.call(this, request, parent, isMain);
@@ -108,6 +108,15 @@ describe('Social AI receipt jobs endpoint', function () {
         await rejects(addJob([RECEIPT_B, RECEIPT_C]), error => error.errorType === 'ConflictError'
             && Array.isArray(error.context?.job_ids)
             && error.context.job_ids.includes(first.id));
+    });
+
+    it('add: 他の人が同じ集合を送っても二重に読まない（409・他人の id は伏せる）', async function () {
+        const job = await addJob([RECEIPT_A, RECEIPT_B], USER);
+        await rejects(addJob([RECEIPT_B, RECEIPT_A], OTHER), error => error.errorType === 'ConflictError'
+            && Array.isArray(error.context?.job_ids)
+            && error.context.job_ids.length === 0);
+        assert.equal((await database('social_ai_receipt_jobs')).length, 1);
+        assert.equal((await database('social_ai_receipt_jobs').where({id: job.id})).length, 1);
     });
 
     it('read: 他の人のジョブは 404', async function () {
