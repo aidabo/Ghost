@@ -291,10 +291,11 @@ const controller = {
             if (asset.user_id !== userId) {
                 throw new errors.NoPermissionError({message: message.assetNotOwned});
             }
-            // 同じ画像を送り直したら既存の行（行を増やさない・409 にしない）
+            // 同じ画像を送り直したら既存の行（行を増やさない・409 にしない）。
+            // created は host が 200/201 を決めるための印（行には持たない）。
             const existing = await knex(TABLE).where({asset_id: assetId}).first();
             if (existing) {
-                return formatReceipt(existing);
+                return {...formatReceipt(existing), created: false};
             }
             const source = SOURCES.has(String(payload.source || 'ai')) ? String(payload.source || 'ai') : 'ai';
             const projectId = isId(payload.project_id) ? String(payload.project_id) : (asset.project_id || null);
@@ -310,7 +311,7 @@ const controller = {
                 created_at: now,
                 updated_at: now
             });
-            return formatReceipt(await knex(TABLE).where({id}).first());
+            return {...formatReceipt(await knex(TABLE).where({id}).first()), created: true};
         }
     },
 
