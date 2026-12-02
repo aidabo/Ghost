@@ -293,6 +293,14 @@ const controller = {
             if (asset.user_id !== userId || asset.group_id) {
                 throw new errors.NoPermissionError({message: message.assetNotOwned});
             }
+            // group の project に上げた行は、asset 側に group_id が写らないことがある。
+            // project の group_id も見て、group の画像を受け付けない。
+            if (asset.project_id) {
+                const project = await knex('social_ai_projects').where({id: asset.project_id}).first();
+                if (project && project.group_id) {
+                    throw new errors.NoPermissionError({message: message.assetNotOwned});
+                }
+            }
             // 同じ画像を送り直したら既存の行（行を増やさない・409 にしない）。
             // created は host が 200/201 を決めるための印（行には持たない）。
             const existing = await knex(TABLE).where({asset_id: assetId}).first();
