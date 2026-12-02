@@ -102,10 +102,18 @@ const fiscalYearFor = async (day) => {
             return Number(row.fiscal_year);
         }
     }
-    // 年度の設定はあるが、その日付がどの年度にも当てはまらない（設定の範囲外）。
-    // 既定の 4 月には戻さず、**いちばん新しい年度の開始月**で導出する（設定を尊重する）。
+    // 年度の設定はあるが、どの年度にも当てはまらない（設定の範囲外）。
+    // 日付より前で**いちばん近い年度**の開始月で導出する（未来の年度の設定に引っぱられない）。
+    // 設定したどの年度より前の日付は、年度を決められないので 422。
+    const dayDate = new Date(`${day}T00:00:00Z`);
+    for (const row of rows) {
+        const start = new Date(Date.UTC(Number(row.fiscal_year), startMonthOf(row.start_month) - 1, 1));
+        if (start <= dayDate) {
+            return deriveFiscalYear(day, row.start_month);
+        }
+    }
     if (rows.length > 0) {
-        return deriveFiscalYear(day, rows[0].start_month);
+        throw new errors.ValidationError({message: message.entryDateBeforeYears});
     }
     return deriveFiscalYear(day);
 };

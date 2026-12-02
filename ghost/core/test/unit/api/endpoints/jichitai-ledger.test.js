@@ -178,6 +178,17 @@ describe('Jichitai ledger endpoint', function () {
         );
     });
 
+    it('年度の設定が飛んでいても、日付より前で近い年度の開始月を使う', async function () {
+        await database('jichitai_fiscal_years').where({fiscal_year: 2026}).del();
+        await database('jichitai_fiscal_years').insert({id: 'fffffffffffffffffffffff3', fiscal_year: 2027, start_month: 4, opening_balance: 0, created_at: '2026-12-02 00:00:00', updated_at: '2026-12-02 00:00:00'});
+        const entry = await handOff({account_id: ACCOUNT_2026, entry_date: '2026-05-10', amount: 100, kind: 'expense'});
+        assert.equal(entry.fiscal_year, 2026);
+        await rejects(
+            handOff({account_id: ACCOUNT_2026, entry_date: '2020-05-10', amount: 100, kind: 'expense'}),
+            {errorType: 'ValidationError'}
+        );
+    });
+
     it('browse/accounts/read: 年度の行・科目・1 行を返す', async function () {
         const entry = await handOff({account_id: ACCOUNT_2026, receipt_id: RECEIPT_CONFIRMED});
 
