@@ -1,0 +1,362 @@
+const errors = require('@tryghost/errors');
+const ObjectId = require('bson-objectid').default;
+const models = require('../../models');
+
+// 領収書（システム共通）の口。plan: receipts-common-plan（1 行 = 1 枚・要確認 → 確定）。
+// - staff（Editor 以上）のセッションだけ。会員・ゲストは触れない
+// - 画像は gallery（social_media_assets）の行。asset_id は一意で、送り直しは既存の行を返す
+// - 直せるのは確定前だけ。確定した行は上書きしない（訂正は reversal の行で行う）
+// - 画面・agent・MCP の 3 か所は host の同じ関数を通す（この口を直接叩くのは host だけ）
+
+const EDITOR_ROLES = new Set(['Owner', 'Administrator', 'Editor', 'Super Editor']);
+const CONFIRMABLE = new Set(['uploaded', 'extracted', 'needs_review', 'draft']);
+const EDITABLE_STATUS = new Set(['uploaded', 'extracted', 'needs_review', 'draft']);
+const EDIT_STATUS_VALUES = new Set(['extracted', 'needs_review', 'draft']);
+const SOURCES = new Set(['ai', 'manual']);
+const TAX_KINDS = new Set(['10', '8']);
+
+const TABLE = 'social_receipts';
+
+const message = {
+    userRequired: 'No login user authentication.',
+    editorRequired: 'You are not allowed to use receipts (Editor or above).',
+    notFound: 'Receipt not found.',
+    assetNotFound: 'Receipt image (asset) not found.',
+    confirmedImmutable: 'A confirmed receipt cannot be changed. Add a reversal row instead.',
+    statusNotEditable: 'This receipt status cannot be changed here.',
+    amountRequired: 'amount is required to confirm.'
+};
+
+const nowSql = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
+
+const currentUserId = frame => frame.options?.context?.user || null;
+
+/** staff（Editor 以上）だけ。開いていない役割は 403。 */
+const requireEditor = async (frame) => {
+    const userId = currentUserId(frame);
+    if (!userId) {
+        throw new errors.NoPermissionError({message: message.userRequired});
+    }
+    // @ts-ignore
+    const user = await models.User.findOne({id: userId}, {withRelated: ['roles']});
+    if (!user) {
+        throw new errors.NoPermissionError({message: message.userRequired});
+    }
+    const roles = user.related('roles')?.models || [];
+    if (!roles.some(role => EDITOR_ROLES.has(role.get('name')))) {
+        throw new errors.NoPermissionError({message: message.editorRequired});
+    }
+    return userId;
+};
+
+const isDay = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
+const isId = value => /^[0-9a-f]{24}$/i.test(String(value || ''));
+
+const textOrNull = (value, max, field) => {
+    if (value === null || value === undefined) {
+        return null;
+    }
+    const text = String(value).trim();
+    if (text.length > max) {
+        throw new errors.ValidationError({message: `${field} is too long.`});
+    }
+    return text || null;
+};
+
+const intOrNull = (value, field) => {
+    if (value === null || value === undefined || value === '') {
+        return null;
+    }
+    const parsed = Number(value);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 1000000000) {
+        throw new errors.ValidationError({message: `${field} must be a non-negative integer.`});
+    }
+    return parsed;
+};
+
+const formatReceipt = row => ({
+    id: row.id,
+    asset_id: row.asset_id,
+    project_id: row.project_id || null,
+    status: row.status,
+    doc_date: row.doc_date || null,
+    payee: row.payee || null,
+    amount: row.amount === null || row.amount === undefined ? null : Number(row.amount),
+    tax_amount: row.tax_amount === null || row.tax_amount === undefined ? null : Number(row.tax_amount),
+    tax_kind: row.tax_kind || null,
+    tax_inclusive: row.tax_inclusive === null || row.tax_inclusive === undefined ? null : Boolean(row.tax_inclusive),
+    category: row.category || null,
+    memo: row.memo || null,
+    confidence: row.confidence === null || row.confidence === undefined ? null : Number(row.confidence),
+    source: row.source,
+    created_by_user_id: row.created_by_user_id,
+    confirmed_by_kind: row.confirmed_by_kind || null,
+    confirmed_by_id: row.confirmed_by_id || null,
+    confirmed_at: row.confirmed_at || null,
+    reversal_of: row.reversal_of || null,
+    reversed_at: row.reversed_at || null,
+    created_at: row.created_at,
+    updated_at: row.updated_at
+});
+
+const findReceipt = async (id) => {
+    const knex = models.Base.knex;
+    if (!isId(id)) {
+        return null;
+    }
+    return knex(TABLE).where({id}).first();
+};
+
+/** 編集できる欄だけを取り、形を確かめる（payload に無い欄は触らない）。 */
+const editableFields = (payload) => {
+    const update = {};
+    if ('doc_date' in payload) {
+        const value = payload.doc_date;
+        if (value !== null && value !== '' && !isDay(value)) {
+            throw new errors.ValidationError({message: 'doc_date must be YYYY-MM-DD.'});
+        }
+        update.doc_date = value === null || value === '' ? null : String(value);
+    }
+    if ('payee' in payload) {
+        update.payee = textOrNull(payload.payee, 500, 'payee');
+    }
+    if ('amount' in payload) {
+        update.amount = intOrNull(payload.amount, 'amount');
+    }
+    if ('tax_amount' in payload) {
+        update.tax_amount = intOrNull(payload.tax_amount, 'tax_amount');
+    }
+    if ('tax_kind' in payload) {
+        const value = payload.tax_kind === null || payload.tax_kind === '' ? null : String(payload.tax_kind);
+        if (value !== null && !TAX_KINDS.has(value)) {
+            throw new errors.ValidationError({message: 'tax_kind must be 10 or 8.'});
+        }
+        update.tax_kind = value;
+    }
+    if ('tax_inclusive' in payload) {
+        const value = payload.tax_inclusive;
+        if (value !== null && typeof value !== 'boolean') {
+            throw new errors.ValidationError({message: 'tax_inclusive must be true, false or null.'});
+        }
+        update.tax_inclusive = value;
+    }
+    if ('category' in payload) {
+        update.category = textOrNull(payload.category, 24, 'category');
+    }
+    if ('memo' in payload) {
+        update.memo = textOrNull(payload.memo, 1000, 'memo');
+    }
+    if ('confidence' in payload) {
+        const value = payload.confidence;
+        if (value !== null) {
+            const parsed = Number(value);
+            if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+                throw new errors.ValidationError({message: 'confidence must be 0..1.'});
+            }
+            update.confidence = parsed;
+        } else {
+            update.confidence = null;
+        }
+    }
+    if ('raw_json' in payload) {
+        if (payload.raw_json === null) {
+            update.raw_json = null;
+        } else {
+            const raw = typeof payload.raw_json === 'string' ? payload.raw_json : JSON.stringify(payload.raw_json);
+            if (raw.length > 1000000) {
+                throw new errors.ValidationError({message: 'raw_json is too long.'});
+            }
+            update.raw_json = raw;
+        }
+    }
+    if ('status' in payload) {
+        const status = String(payload.status || '');
+        if (!EDIT_STATUS_VALUES.has(status)) {
+            throw new errors.ValidationError({message: message.statusNotEditable});
+        }
+        update.status = status;
+    }
+    return update;
+};
+
+/** @type {import('@tryghost/api-framework').Controller} */
+const controller = {
+    docName: 'socialreceipts',
+
+    browse: {
+        headers: {cacheInvalidate: false},
+        options: ['status', 'q', 'from', 'to', 'category', 'asset_id', 'project_id', 'limit'],
+        permissions: false,
+        async query(frame) {
+            await requireEditor(frame);
+            const knex = models.Base.knex;
+            const query = knex(TABLE);
+
+            const status = String(frame.options?.status || '').trim();
+            if (status && status !== 'all') {
+                const values = status.split(',').map(value => value.trim()).filter(Boolean).slice(0, 10);
+                if (values.length > 0) {
+                    query.whereIn('status', values);
+                }
+            }
+            const from = String(frame.options?.from || '').trim();
+            if (isDay(from)) {
+                query.where('doc_date', '>=', from);
+            }
+            const to = String(frame.options?.to || '').trim();
+            if (isDay(to)) {
+                query.where('doc_date', '<=', to);
+            }
+            const category = String(frame.options?.category || '').trim();
+            if (category) {
+                query.where('category', category);
+            }
+            const assetId = String(frame.options?.asset_id || '').trim();
+            if (isId(assetId)) {
+                query.where('asset_id', assetId);
+            }
+            const projectId = String(frame.options?.project_id || '').trim();
+            if (isId(projectId)) {
+                query.where('project_id', projectId);
+            }
+            const q = String(frame.options?.q || '').trim();
+            if (q) {
+                const like = `%${q}%`;
+                query.where(function whereSearch() {
+                    this.where('payee', 'like', like).orWhere('memo', 'like', like);
+                });
+            }
+
+            const parsedLimit = Number.parseInt(frame.options?.limit, 10);
+            const limit = Number.isNaN(parsedLimit) || parsedLimit <= 0 ? 100 : Math.min(parsedLimit, 200);
+
+            const rows = await query
+                .orderByRaw('doc_date IS NULL')
+                .orderBy('doc_date', 'desc')
+                .orderBy('created_at', 'desc')
+                .limit(limit);
+
+            return {
+                data: rows.map(formatReceipt),
+                meta: {count: rows.length}
+            };
+        }
+    },
+
+    read: {
+        headers: {cacheInvalidate: false},
+        options: [],
+        data: ['id'],
+        permissions: false,
+        async query(frame) {
+            await requireEditor(frame);
+            const row = await findReceipt(frame.data.id);
+            if (!row) {
+                throw new errors.NotFoundError({message: message.notFound});
+            }
+            return formatReceipt(row);
+        }
+    },
+
+    add: {
+        statusCode: 201,
+        headers: {cacheInvalidate: false},
+        options: [],
+        data: ['asset_id', 'project_id', 'source'],
+        permissions: false,
+        async query(frame) {
+            const userId = await requireEditor(frame);
+            const knex = models.Base.knex;
+            const payload = frame.data.socialreceipts?.[0] || {};
+            const assetId = String(payload.asset_id || '').trim();
+            if (!isId(assetId)) {
+                throw new errors.ValidationError({message: 'asset_id is required.'});
+            }
+            const asset = await knex('social_media_assets').where({id: assetId}).first();
+            if (!asset) {
+                throw new errors.NotFoundError({message: message.assetNotFound});
+            }
+            // 同じ画像を送り直したら既存の行（行を増やさない・409 にしない）
+            const existing = await knex(TABLE).where({asset_id: assetId}).first();
+            if (existing) {
+                return formatReceipt(existing);
+            }
+            const source = SOURCES.has(String(payload.source || 'ai')) ? String(payload.source || 'ai') : 'ai';
+            const projectId = isId(payload.project_id) ? String(payload.project_id) : (asset.project_id || null);
+            const id = ObjectId().toHexString();
+            const now = nowSql();
+            await knex(TABLE).insert({
+                id,
+                asset_id: assetId,
+                project_id: projectId,
+                status: 'uploaded',
+                source,
+                created_by_user_id: userId,
+                created_at: now,
+                updated_at: now
+            });
+            return formatReceipt(await knex(TABLE).where({id}).first());
+        }
+    },
+
+    edit: {
+        headers: {cacheInvalidate: false},
+        options: [],
+        data: ['id', 'doc_date', 'payee', 'amount', 'tax_amount', 'tax_kind', 'tax_inclusive', 'category', 'memo', 'confidence', 'raw_json', 'status'],
+        permissions: false,
+        async query(frame) {
+            await requireEditor(frame);
+            const knex = models.Base.knex;
+            const row = await findReceipt(frame.data.id);
+            if (!row) {
+                throw new errors.NotFoundError({message: message.notFound});
+            }
+            if (!EDITABLE_STATUS.has(row.status)) {
+                throw new errors.ValidationError({message: message.confirmedImmutable});
+            }
+            const payload = frame.data.socialreceipts?.[0] || {};
+            const update = editableFields(payload);
+            if (Object.keys(update).length === 0) {
+                return formatReceipt(row);
+            }
+            update.updated_at = nowSql();
+            await knex(TABLE).where({id: row.id}).update(update);
+            return formatReceipt(await knex(TABLE).where({id: row.id}).first());
+        }
+    },
+
+    confirm: {
+        headers: {cacheInvalidate: false},
+        options: [],
+        data: ['id'],
+        permissions: false,
+        async query(frame) {
+            const userId = await requireEditor(frame);
+            const knex = models.Base.knex;
+            const row = await findReceipt(frame.data.id);
+            if (!row) {
+                throw new errors.NotFoundError({message: message.notFound});
+            }
+            if (row.status === 'confirmed') {
+                return formatReceipt(row);
+            }
+            if (!CONFIRMABLE.has(row.status)) {
+                throw new errors.ValidationError({message: message.statusNotEditable});
+            }
+            if (row.amount === null || row.amount === undefined) {
+                throw new errors.ValidationError({message: message.amountRequired});
+            }
+            const now = nowSql();
+            await knex(TABLE).where({id: row.id}).update({
+                status: 'confirmed',
+                confirmed_by_kind: 'user',
+                confirmed_by_id: userId,
+                confirmed_at: now,
+                updated_at: now
+            });
+            return formatReceipt(await knex(TABLE).where({id: row.id}).first());
+        }
+    }
+};
+
+module.exports = controller;
