@@ -92,9 +92,11 @@ const SCENE_PROMPT_MAX = 1000;
 // photo-story (front docs/planning/video-photo-story-plan.md §3, §4, §7):
 // photos in any number, one narration (`lines` not tied to a photo), one prompt
 // and a voice. The worker makes N-1 links (photo k -> photo k+1) and decides the
-// shape, motion and fit itself, so the payload carries none of them.
+// motion and fit itself. The shape follows the first photo unless the creator
+// picks one (`aspect`: 16:9 or 9:16 only; absent = auto, 2026-12-02 decision).
 const STORY_TEMPLATE = 'photo-story';
-const STORY_FIELDS = new Set(['template_id', 'template_version', 'lang', 'scenes', 'lines', 'voice', 'i2v', 'base_job_id']);
+const STORY_FIELDS = new Set(['template_id', 'template_version', 'lang', 'scenes', 'lines', 'voice', 'i2v', 'base_job_id', 'aspect']);
+const STORY_ASPECTS = ['16:9', '9:16'];
 const STORY_SCENE_FIELDS = new Set(['key', 'image_asset_id']);
 const STORY_LINE_FIELDS = new Set(['key', 'text']);
 const STORY_I2V_FIELDS = new Set(['model', 'prompt', 'resolution', 'duck_model_audio', 'people_consent']);
@@ -493,6 +495,9 @@ const withCopy = (payload, cfg, cost) => {
 // photo-story (plan §7). Returns the same shape as validateVideoJobPayload.
 const validatePhotoStory = (payload, cfg) => {
     onlyFields(payload, STORY_FIELDS, '');
+    if (payload.aspect !== undefined && !STORY_ASPECTS.includes(payload.aspect)) {
+        fail(`aspect must be one of ${STORY_ASPECTS.join(', ')} for ${STORY_TEMPLATE} (or left out to follow the first photo).`);
+    }
     // The shape takes up to the technical cap; the number this job's USD
     // allows (cfg.photoStoryMaxPhotos) is checked after the cost.
     const shapeMaxPhotos = videoLimitsUtil.TECH.maxPhotos;

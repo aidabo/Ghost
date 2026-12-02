@@ -4,7 +4,8 @@ const {validateVideoJobPayload, estimate, limits} = require('../../../../../core
 // front docs/planning/video-photo-story-plan.md PR 1: Ghost accepts the
 // `photo-story` template (photos in any number, one narration, one prompt, a
 // voice), counts its seconds (§4) and cost (§9), and refuses what the worker
-// decides itself (aspect, motion, fit, avatar, captions, max_seconds).
+// decides itself (motion, fit, avatar, captions, max_seconds). The shape
+// follows the first photo unless the creator picks 16:9 or 9:16 (2026-12-02).
 
 const PHOTOS = Array.from({length: 24}, (unused, index) => (index < 10 ? '0123456789abcdef'.slice(index, index + 1).repeat(24) : (index + 1).toString(16).padStart(24, 'e')));
 const ENV = ['VIDEO_JOB_I2V_ENABLED', 'VIDEO_JOB_T2V_ENABLED', 'VIDEO_JOB_I2V_SECOND_COST_USD',
@@ -162,9 +163,18 @@ describe('video job payload: photo-story (video-photo-story-plan PR 1)', functio
         });
     });
 
-    it('refuses what the worker decides itself (aspect, motion, fit, avatar, captions, kind, clip)', function () {
+    it('takes the shape the creator picks (16:9 or 9:16) and leaves it out for auto (follow the first photo)', function () {
+        ['16:9', '9:16'].forEach((aspect) => {
+            assert.equal(validateVideoJobPayload(story({aspect})).payload.aspect, aspect);
+        });
+        assert.equal('aspect' in validateVideoJobPayload(story()).payload, false);
+        ['1:1', 'auto', '', null, 916].forEach((aspect) => {
+            failsWith(() => validateVideoJobPayload(story({aspect})), 'VIDEO_JOB_INVALID_PAYLOAD');
+        });
+    });
+
+    it('refuses what the worker decides itself (motion, fit, avatar, captions, kind, clip)', function () {
         const extras = {
-            aspect: '9:16',
             motion: 'pan',
             fit: 'cover',
             avatar: {photo_asset_id: PHOTOS[0]},
