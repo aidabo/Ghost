@@ -262,8 +262,11 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(estimate.face_seconds, Math.ceil(estimate.narration_seconds + 7 * 1.5));
             // A 20 s line takes 2 chunks.
             assert.equal(avatarPayload.narrationPlan([{text: 'あ'.repeat(119)}], 7 * 0.85).chunks, 2);
-            // After a line over 15 s the next lines start a new chunk: 20 s line (2) + two 3.4 s lines packed together (1).
-            assert.equal(avatarPayload.narrationPlan([{text: 'あ'.repeat(119)}, {text: 'い'.repeat(20)}, {text: 'う'.repeat(20)}], 7 * 0.85).chunks, 3);
+            // After a line over 15 s the next lines start a new chunk: the 20 s line takes 2, the two 3.4 s lines after it 1 together.
+            const long = {text: 'あ'.repeat(119)};
+            const short = [{text: 'い'.repeat(20)}, {text: 'う'.repeat(20)}];
+            assert.equal(avatarPayload.narrationPlan(short, 7 * 0.85).chunks, 1);
+            assert.equal(avatarPayload.narrationPlan([long, ...short], 7 * 0.85).chunks, 2 + 1);
         });
 
         it('refuses a script longer than the video before anything is made, with the numbers to fix it (plan 4.1)', function () {
@@ -315,7 +318,7 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
         });
 
         it('a narration exactly as long as the video passes; a tiny excess still asks to cut at least 1 character', function () {
-            // 1 line: 0.3 + 60 chars / 5.95 = 10.3 s → a 10.3 s video passes.
+            // 1 line: 0.3 + 60 chars / 5.95 ≈ 10.4 s → a video of exactly that length passes.
             const line = {text: 'あ'.repeat(60)};
             const exact = 0.3 + 60 / (7 * 0.85);
             assert.doesNotThrow(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines: [line], source_duration_seconds: exact + 1e-6}), {lang: 'ja'}));

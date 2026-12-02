@@ -135,7 +135,7 @@ front の `docs/planning/video-i2v-plan.md` §8.1・PR 6a-G。手元の動画に
 |---|---|
 | 1 本の上限 | video job と同じ `VIDEO_JOB_MAX_COST_USD`（既定 3）。受け付けで 422 `VIDEO_JOB_BUDGET_EXCEEDED` |
 | 月の上限・本数 | video job と**合わせて**数える（`social_ai_media_jobs` にも `cost_month` などの 4 列。翻訳の job は空＝どの月にも数えない） |
-| 見込み | 声の行 × `VIDEO_JOB_VOICE_LINE_COST_USD` ＋ 顔の秒 × `MEDIA_AVATAR_FACE_SECOND_COST_USD`（既定 0.02、6c で本物の値段を確かめる）。原稿があれば行をつないだ**通しの語り**（頭 0.3 秒＋行の字数からの秒＋行の間 0.3 秒）を、行の境で 15 秒まで詰めた**かたまり**の数で数える: 顔の秒＝切り上げ（語りの秒＋かたまり数 × 1.5 秒）（1.5 秒＝切り上げと、Wan3 の遅れのために 1 秒多く頼む分。15 秒を超える 1 行は 切り上げ(秒 / 15) かたまり）。無ければ切った後の動画の秒を全部話す見込み（10 秒に 1 行、かたまりは 13 秒で数える）。`estimate.narration_seconds` に語りの秒（2026-12-02、front `media-avatar-continuous-lipsync-plan.md`） |
+| 見込み | 声の行 × `VIDEO_JOB_VOICE_LINE_COST_USD` ＋ 顔の秒 × `MEDIA_AVATAR_FACE_SECOND_COST_USD`（既定 0.02、6c で本物の値段を確かめる）。原稿があれば行をつないだ**通しの語り**（頭 0.3 秒＋行の字数からの秒＋行の間 0.3 秒）を、行の境で 15 秒まで詰めた**かたまり**の数で数える: 顔の秒＝切り上げ（語りの秒＋かたまり数 × 1.5 秒）（1.5 秒＝切り上げと、Wan3 の遅れのために 1 秒多く頼む分。15 秒を超える 1 行は 切り上げ(秒 / 15) かたまりで、その直後の行は新しいかたまりから詰め直す＝見込みは多めに出る）。無ければ切った後の動画の秒を全部話す見込み（10 秒に 1 行、かたまりは 13 秒で数える）。`estimate.narration_seconds` に語りの秒（2026-12-02、front `media-avatar-continuous-lipsync-plan.md`） |
 | 長さ | 切った後の動画が `VIDEO_JOB_MAX_SECONDS`（既定 60）まで。原稿は `VIDEO_JOB_MAX_CLIP_LINES` 行・`VIDEO_JOB_MAX_LINE_CHARS` 字まで |
 | 実費 | runner が `complete`・`fail` の `cost_usd` で渡す（下げない・断らない） |
 | 取り消し | だれも取っていない queued は予約を 0 に戻す |
