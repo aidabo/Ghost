@@ -75,6 +75,7 @@ describe('Social receipts endpoint', function () {
             owner_scope: 'user',
             storage_key: `gallery/${id}.jpg`,
             storage_url: `https://cdn.example.test/${id}.jpg`,
+            original_filename: `${id}.jpg`,
             asset_type: 'image',
             created_at: '2026-01-01 00:00:00',
             ...extra
@@ -93,6 +94,8 @@ describe('Social receipts endpoint', function () {
         const added = await api.add.query(staff(USER, {socialreceipts: [{asset_id: OWN_ASSET}]}));
         receiptId = added.id;
         assert.ok(receiptId);
+        assert.equal(added.asset_url, `https://cdn.example.test/${OWN_ASSET}.jpg`);
+        assert.equal(added.asset_filename, `${OWN_ASSET}.jpg`);
     });
 
     after(async function () {
@@ -102,6 +105,7 @@ describe('Social receipts endpoint', function () {
     it('add: 同じ asset_id の 2 回目は created=false で同じ行', async function () {
         const again = await api.add.query(staff(USER, {socialreceipts: [{asset_id: OWN_ASSET}]}));
         assert.equal(again.id, receiptId);
+        assert.equal(again.asset_url, `https://cdn.example.test/${OWN_ASSET}.jpg`);
         assert.equal(again.created, false);
         assert.equal((await database('social_receipts')).length, 1);
     });

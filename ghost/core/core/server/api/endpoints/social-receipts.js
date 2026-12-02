@@ -108,6 +108,38 @@ const findReceipt = async (id) => {
     return knex(TABLE).where({id}).first();
 };
 
+/** 写真の情報（URL・元のファイル名）。画面の写真と CSV のファイル名に使う。 */
+const assetFieldsOf = (asset) => ({
+    asset_url: asset ? (asset.storage_url || null) : null,
+    asset_thumbnail_url: asset ? (asset.thumbnail_url || null) : null,
+    asset_filename: asset ? (asset.original_filename || null) : null
+});
+
+const loadAsset = async (assetId) => {
+    if (!isId(assetId)) {
+        return null;
+    }
+    return models.Base.knex('social_media_assets')
+        .select('id', 'storage_url', 'thumbnail_url', 'original_filename')
+        .where({id: assetId})
+        .first();
+};
+
+/** 1 枚の行 + 写真の情報。 */
+const formatWithAsset = (row, asset) => ({...formatReceipt(row), ...assetFieldsOf(asset)});
+
+/** 一覧の行に、写真の情報を 1 回の問い合わせで足す。 */
+const withAssets = async (rows) => {
+    const ids = [...new Set(rows.map(row => row.asset_id).filter(Boolean))];
+    const assets = ids.length
+        ? await models.Base.knex('social_media_assets')
+            .select('id', 'storage_url', 'thumbnail_url', 'original_filename')
+            .whereIn('id', ids)
+        : [];
+    const byId = new Map(assets.map(asset => [asset.id, asset]));
+    return rows.map(row => formatWithAsset(row, byId.get(row.asset_id)));
+};
+
 /** 編集できる欄だけを取り、形を確かめる（payload に無い欄は触らない）。 */
 const editableFields = (payload) => {
     const update = {};
@@ -245,7 +277,7 @@ const controller = {
                 .limit(limit);
 
             return {
-                data: rows.map(formatReceipt),
+                data: await withAssets(rows),
                 meta: {count: rows.length}
             };
         }
@@ -262,7 +294,7 @@ const controller = {
             if (!row) {
                 throw new errors.NotFoundError({message: message.notFound});
             }
-            return formatReceipt(row);
+            return formatWithAsset(row, await loadAsset(row.asset_id));
         }
     },
 
@@ -303,7 +335,7 @@ const controller = {
             // created は host が 200/201 を決めるための印（行には持たない）。
             const existing = await knex(TABLE).where({asset_id: assetId}).first();
             if (existing) {
-                return {...formatReceipt(existing), created: false};
+                return {...formatWithAsset(existing, asset), created: false};
             }
             const source = SOURCES.has(String(payload.source || 'ai')) ? String(payload.source || 'ai') : 'ai';
             const projectId = isId(payload.project_id) ? String(payload.project_id) : (asset.project_id || null);
@@ -324,11 +356,11 @@ const controller = {
                 // 同時の 2 本: 片方が asset_id の一意制約で失敗する。読み直して既存を返す。
                 const raced = await knex(TABLE).where({asset_id: assetId}).first();
                 if (raced) {
-                    return {...formatReceipt(raced), created: false};
+                    return {...formatWithAsset(raced, asset), created: false};
                 }
                 throw insertError;
             }
-            return {...formatReceipt(await knex(TABLE).where({id}).first()), created: true};
+            return {...formatWithAsset(await knex(TABLE).where({id}).first(), asset), created: true};
         }
     },
 
@@ -351,7 +383,7 @@ const controller = {
             const payload = frame.data.socialreceipts?.[0] || {};
             const update = editableFields(payload);
             if (Object.keys(update).length === 0) {
-                return formatReceipt(row);
+                return formatWithAsset(row, await loadAsset(row.asset_id));
             }
             update.updated_at = nowSql();
             // 読んだ後に別の人が確定したら上書きしない（状態も条件に入れる）。
@@ -364,7 +396,7 @@ const controller = {
             if (!EDITABLE_STATUS.has(latest.status)) {
                 throw new errors.ValidationError({message: message.confirmedImmutable});
             }
-            return formatReceipt(latest);
+            return formatWithAsset(latest, await loadAsset(latest.asset_id));
         }
     },
 
@@ -382,7 +414,7 @@ const controller = {
                 throw new errors.NotFoundError({message: message.notFound});
             }
             if (row.status === 'confirmed') {
-                return formatReceipt(row);
+                return formatWithAsset(row, await loadAsset(row.asset_id));
             }
             if (!CONFIRMABLE.has(row.status)) {
                 throw new errors.ValidationError({message: message.statusNotEditable});
@@ -408,11 +440,12 @@ const controller = {
                 // 読んだ後に捨てられた・金額が変わった・ほかの人が確定した
                 const latest = await knex(TABLE).where({id: row.id}).first();
                 if (latest && latest.status === 'confirmed') {
-                    return formatReceipt(latest);
+                    return formatWithAsset(latest, await loadAsset(latest.asset_id));
                 }
                 throw new errors.ValidationError({message: message.confirmChanged});
             }
-            return formatReceipt(await knex(TABLE).where({id: row.id}).first());
+            const saved = await knex(TABLE).where({id: row.id}).first();
+            return formatWithAsset(saved, await loadAsset(saved.asset_id));
         }
     }
 };
