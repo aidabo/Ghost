@@ -171,6 +171,13 @@ describe('Jichitai ledger endpoint', function () {
         assert.equal((await database('jichitai_ledger_accounts').where({name: '雑費'})).length, 1);
     });
 
+    it('科目を作る: Editor 未満は 403', async function () {
+        await rejects(
+            api.addAccount.query(staff(NO_EDIT, {jichitailedger: [{name: '雑費', fiscal_year: 2026}]})),
+            {errorType: 'NoPermissionError'}
+        );
+    });
+
     it('browse/accounts/read: 年度の行・科目・1 行を返す', async function () {
         const entry = await handOff({account_id: ACCOUNT_2026, receipt_id: RECEIPT_CONFIRMED});
 

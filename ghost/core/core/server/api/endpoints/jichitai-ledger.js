@@ -102,6 +102,11 @@ const fiscalYearFor = async (day) => {
             return Number(row.fiscal_year);
         }
     }
+    // 年度の設定はあるが、その日付がどの年度にも当てはまらない（設定の範囲外）。
+    // 既定の 4 月には戻さず、**いちばん新しい年度の開始月**で導出する（設定を尊重する）。
+    if (rows.length > 0) {
+        return deriveFiscalYear(day, rows[0].start_month);
+    }
     return deriveFiscalYear(day);
 };
 
@@ -221,7 +226,7 @@ const controller = {
         options: [],
         permissions: false,
         async query(frame) {
-            const userId = await requireEditor(frame);
+            await requireEditor(frame);
             const wrapped = frame.data?.jichitailedger?.[0];
             const payload = wrapped && typeof wrapped === 'object' ? wrapped : (frame.data || {});
             const name = String(payload.name || '').trim();
@@ -258,7 +263,7 @@ const controller = {
                 throw insertError;
             }
             const saved = await knex(ACCOUNT_TABLE).where({id}).first();
-            return {...formatAccount(saved), created: true, created_by: userId};
+            return {...formatAccount(saved), created: true};
         }
     },
 
