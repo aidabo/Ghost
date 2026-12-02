@@ -1405,6 +1405,7 @@ module.exports = {
         category: {type: 'string', maxlength: 24, nullable: true, index: true},
         memo: {type: 'string', maxlength: 1000, nullable: true},
         confidence: {type: 'float', nullable: true},
+        extract_error: {type: 'string', maxlength: 32, nullable: true},
         raw_json: {type: 'text', maxlength: 1000000, nullable: true},
         source: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'ai'},
         created_by_user_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'users.id', cascadeDelete: true},

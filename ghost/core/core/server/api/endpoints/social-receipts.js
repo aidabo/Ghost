@@ -14,6 +14,7 @@ const EDITABLE_STATUS = new Set(['uploaded', 'extracted', 'needs_review', 'draft
 const EDIT_STATUS_VALUES = new Set(['extracted', 'needs_review', 'draft']);
 const SOURCES = new Set(['ai', 'manual']);
 const TAX_KINDS = new Set(['10', '8']);
+const EXTRACT_ERRORS = new Set(['vision', 'timeout', 'fetch']);
 
 const TABLE = 'social_receipts';
 
@@ -22,6 +23,7 @@ const message = {
     editorRequired: 'You are not allowed to use receipts (Editor or above).',
     notFound: 'Receipt not found.',
     assetNotFound: 'Receipt image (asset) not found.',
+    assetNotOwned: 'You can only use images you uploaded.',
     confirmedImmutable: 'A confirmed receipt cannot be changed. Add a reversal row instead.',
     statusNotEditable: 'This receipt status cannot be changed here.',
     amountRequired: 'amount is required to confirm.'
@@ -88,6 +90,7 @@ const formatReceipt = row => ({
     category: row.category || null,
     memo: row.memo || null,
     confidence: row.confidence === null || row.confidence === undefined ? null : Number(row.confidence),
+    extract_error: row.extract_error || null,
     source: row.source,
     created_by_user_id: row.created_by_user_id,
     confirmed_by_kind: row.confirmed_by_kind || null,
@@ -168,6 +171,13 @@ const editableFields = (payload) => {
             }
             update.raw_json = raw;
         }
+    }
+    if ('extract_error' in payload) {
+        const value = payload.extract_error === null || payload.extract_error === '' ? null : String(payload.extract_error);
+        if (value !== null && !EXTRACT_ERRORS.has(value)) {
+            throw new errors.ValidationError({message: 'extract_error must be vision, timeout or fetch.'});
+        }
+        update.extract_error = value;
     }
     if ('status' in payload) {
         const status = String(payload.status || '');
@@ -276,6 +286,11 @@ const controller = {
             if (!asset) {
                 throw new errors.NotFoundError({message: message.assetNotFound});
             }
+            // 自分の画像（自分が上げた gallery / project の行）だけを行にできる。
+            // 他人の private な asset を領収書に結び、一覧・CSV から画像 URL を取る道を塞ぐ。
+            if (asset.user_id !== userId) {
+                throw new errors.NoPermissionError({message: message.assetNotOwned});
+            }
             // 同じ画像を送り直したら既存の行（行を増やさない・409 にしない）
             const existing = await knex(TABLE).where({asset_id: assetId}).first();
             if (existing) {
@@ -302,7 +317,7 @@ const controller = {
     edit: {
         headers: {cacheInvalidate: false},
         options: [],
-        data: ['id', 'doc_date', 'payee', 'amount', 'tax_amount', 'tax_kind', 'tax_inclusive', 'category', 'memo', 'confidence', 'raw_json', 'status'],
+        data: ['id', 'doc_date', 'payee', 'amount', 'tax_amount', 'tax_kind', 'tax_inclusive', 'category', 'memo', 'confidence', 'raw_json', 'extract_error', 'status'],
         permissions: false,
         async query(frame) {
             await requireEditor(frame);

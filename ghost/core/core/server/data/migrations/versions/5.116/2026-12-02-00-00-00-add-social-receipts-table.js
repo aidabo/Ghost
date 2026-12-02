@@ -24,6 +24,8 @@ module.exports = addTable('social_receipts', {
     category: {type: 'string', maxlength: 24, nullable: true, index: true},
     memo: {type: 'string', maxlength: 1000, nullable: true},
     confidence: {type: 'float', nullable: true},
+    // 読めなかった理由の種類だけ（vision / timeout / fetch）。金額・支払先・URL は入れない。
+    extract_error: {type: 'string', maxlength: 32, nullable: true},
     // AI が返した元の JSON（あとから見直すため）。個人情報をログに出さないのと同じ扱い。
     raw_json: {type: 'text', maxlength: 1000000, nullable: true},
     source: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'ai'},
