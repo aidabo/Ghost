@@ -244,6 +244,18 @@ module.exports = function customApiRoutes(router) {
     router.put('/social/gallery/tag', mw.authAdminApi, http(api.socialGallery.updateTag));
     router.put('/social/gallery/tag/', mw.authAdminApi, http(api.socialGallery.updateTag));
 
+    // ## receipts（領収書。システム共通。1 行 = 1 枚）
+    // 固定の語（confirm）は /:id より前に置く。
+    router.get('/social/receipts', mw.authAdminApi, http(api.socialReceipts.browse));
+    router.get('/social/receipts/', mw.authAdminApi, http(api.socialReceipts.browse));
+    router.post('/social/receipts', mw.authAdminApi, http(api.socialReceipts.add));
+    router.post('/social/receipts/', mw.authAdminApi, http(api.socialReceipts.add));
+    router.post('/social/receipts/:id/confirm', mw.authAdminApi, http(api.socialReceipts.confirm));
+    router.get('/social/receipts/:id', mw.authAdminApi, http(api.socialReceipts.read));
+    router.get('/social/receipts/:id/', mw.authAdminApi, http(api.socialReceipts.read));
+    router.put('/social/receipts/:id', mw.authAdminApi, http(api.socialReceipts.edit));
+    router.put('/social/receipts/:id/', mw.authAdminApi, http(api.socialReceipts.edit));
+
     // ## ai chats
     router.get('/social/ai/chats', mw.authAdminApi, http(api.socialAiChats.browse));
     router.get('/social/ai/chats/:id', mw.authAdminApi, http(api.socialAiChats.read));

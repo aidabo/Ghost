@@ -1389,6 +1389,45 @@ module.exports = {
         ]
     },
 
+    // 領収書（システム共通）。1 行 = 1 枚。画像は social_media_assets の行で asset_id は一意。
+    // migration: 2026-12-02-00-00-00-add-social-receipts-table.js
+    social_receipts: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        // 画像を消しても確定した行は残す（会計の証拠）。asset_id は null になる。
+        asset_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'social_media_assets.id', setNullDelete: true},
+        project_id: {type: 'string', maxlength: 24, nullable: true, index: true},
+        status: {type: 'string', maxlength: 32, nullable: false, defaultTo: 'uploaded', index: true},
+        doc_date: {type: 'string', maxlength: 10, nullable: true, index: true},
+        payee: {type: 'string', maxlength: 500, nullable: true},
+        amount: {type: 'integer', nullable: true},
+        tax_amount: {type: 'integer', nullable: true},
+        tax_kind: {type: 'string', maxlength: 16, nullable: true},
+        tax_inclusive: {type: 'boolean', nullable: true},
+        category: {type: 'string', maxlength: 24, nullable: true, index: true},
+        memo: {type: 'string', maxlength: 1000, nullable: true},
+        confidence: {type: 'float', nullable: true},
+        extract_error: {type: 'string', maxlength: 32, nullable: true},
+        raw_json: {type: 'text', maxlength: 1000000, nullable: true},
+        source: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'ai'},
+        // 退職などで人が消えても領収書は残す。created_by_user_id は null になる。
+        created_by_user_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'users.id', setNullDelete: true},
+        confirmed_by_kind: {type: 'string', maxlength: 16, nullable: true},
+        confirmed_by_id: {type: 'string', maxlength: 24, nullable: true},
+        confirmed_at: {type: 'dateTime', nullable: true},
+        reversal_of: {type: 'string', maxlength: 24, nullable: true, index: true},
+        reversed_at: {type: 'dateTime', nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            ['status', 'doc_date'],
+            ['doc_date', 'created_at'],
+            ['category', 'doc_date']
+        ],
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['asset_id']
+        ]
+    },
+
     social_ai_conversations: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
         user_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'users.id', cascadeDelete: true},
