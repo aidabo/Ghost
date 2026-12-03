@@ -190,6 +190,38 @@ describe('Jichitai ledger endpoint', function () {
         );
     });
 
+    it('年度: 一覧・作成・開始残高の更新・権限', async function () {
+        const list = await api.years.query(staff(USER));
+        assert.equal(list.data.length, 2);
+        const created = await api.addYear.query(staff(USER, {jichitailedger: [{fiscal_year: 2027, start_month: 4, opening_balance: 5000}]}));
+        assert.equal(created.created, true);
+        assert.equal(created.opening_balance, 5000);
+        // 開始月だけ更新しても、開始残高は戻らない
+        const monthOnly = await api.addYear.query(staff(USER, {jichitailedger: [{fiscal_year: 2027, start_month: 1}]}));
+        assert.equal(monthOnly.start_month, 1);
+        assert.equal(monthOnly.opening_balance, 5000);
+        // 開始残高だけ更新しても、開始月は戻らない
+        const again = await api.addYear.query(staff(USER, {jichitailedger: [{fiscal_year: 2027, opening_balance: 6000}]}));
+        assert.equal(again.id, created.id);
+        assert.equal(again.created, false);
+        assert.equal(again.opening_balance, 6000);
+        assert.equal(again.start_month, 1);
+        await rejects(api.addYear.query(staff(NO_EDIT, {jichitailedger: [{fiscal_year: 2028}]})), {errorType: 'NoPermissionError'});
+        await rejects(api.addYear.query(staff(USER, {jichitailedger: [{fiscal_year: 2027, start_month: 13}]})), {errorType: 'ValidationError'});
+        await rejects(api.addYear.query(staff(USER, {jichitailedger: [{fiscal_year: 2027, opening_balance: 'x'}]})), {errorType: 'ValidationError'});
+        await rejects(api.addYear.query(staff(USER, {jichitailedger: [{fiscal_year: 2027, opening_balance: 1000000000000}]})), {errorType: 'ValidationError'});
+        // 何も渡さない更新は、そのまま返す（updated_at も書き換えない）
+        const before = await api.addYear.query(staff(USER, {jichitailedger: [{fiscal_year: 2027, opening_balance: 6000}]}));
+        const untouched = await api.addYear.query(staff(USER, {jichitailedger: [{fiscal_year: 2027}]}));
+        assert.equal(untouched.created, false);
+        assert.equal(untouched.opening_balance, 6000);
+        assert.equal(untouched.updated_at, before.updated_at);
+        // 年度の範囲は browse・accounts・addAccount でも 422
+        await rejects(api.browse.query(staff(USER, {}, {fiscal_year: '1999'})), {errorType: 'ValidationError'});
+        await rejects(api.accounts.query(staff(USER, {}, {fiscal_year: '1999'})), {errorType: 'ValidationError'});
+        await rejects(api.addAccount.query(staff(USER, {jichitailedger: [{name: '範囲外', fiscal_year: 1999}]})), {errorType: 'ValidationError'});
+    });
+
     it('browse/accounts/read: 年度の行・科目・1 行を返す', async function () {
         const entry = await handOff({account_id: ACCOUNT_2026, receipt_id: RECEIPT_CONFIRMED});
 
