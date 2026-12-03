@@ -174,6 +174,28 @@ async function recordNotificationStatus(inquiryId, status) {
     }
 }
 
+// The resolved staff Reply-To is needed for resend, but it must never be
+// returned by the public Content API. Keep notification success/failure visible
+// to the form while removing the recipient address from the response metadata.
+function toPublicInquiry(inquiry) {
+    const value = inquiry && typeof inquiry.toJSON === 'function' ? inquiry.toJSON() : {...inquiry};
+    let metadata = value.metadata;
+    if (typeof metadata === 'string') {
+        try {
+            metadata = JSON.parse(metadata);
+        } catch (err) {
+            metadata = null;
+        }
+    }
+    if (metadata && typeof metadata === 'object' && metadata.notifications?.customer) {
+        const notifications = {...metadata.notifications};
+        notifications.customer = {...notifications.customer};
+        delete notifications.customer.replyTo;
+        value.metadata = JSON.stringify({...metadata, notifications});
+    }
+    return value;
+}
+
 // Customer confirmation email (also reused by the resend action). Never throws.
 async function sendCustomerConfirmationEmail(mailer, inquiry, inquiryProperties, replyTo) {
     const reference = inquiry.reference_code || '';
@@ -361,10 +383,11 @@ const controller = {
             await sendInquiryNotifications({inquiryId, inquiry: data, inquiryProperties, propertyIds: requestedIds, agentUserId})
                 .catch(err => logging.error(err));
 
-            return models.EstateInquiry.findOne(
+            const savedInquiry = await models.EstateInquiry.findOne(
                 {id: inquiryId},
                 {...frame.options, withRelated: ['inquiryProperties']}
             );
+            return toPublicInquiry(savedInquiry);
         }
     },
 
@@ -450,10 +473,11 @@ const controller = {
             };
             await db.knex('estate_inquiries').where('id', id).update({metadata: JSON.stringify(metadata)});
 
-            return models.EstateInquiry.findOne(
+            const resentInquiry = await models.EstateInquiry.findOne(
                 {id},
                 {...frame.options, withRelated: ['inquiryProperties']}
             );
+            return toPublicInquiry(resentInquiry);
         }
     }
 };
