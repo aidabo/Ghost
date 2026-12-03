@@ -183,6 +183,17 @@ const isEditorOrAbove = async (userId) => {
     return Boolean(user && (user.related('roles')?.models || []).some(role => EDITOR_OR_ABOVE_ROLES.has(role.get('name'))));
 };
 
+// Owner / Administrator only (and the legacy 'Admin'). The receipt template touches the accounting export,
+// so a Super Editor is not enough (plan 10.19).
+const isOwnerOrAdmin = async (userId) => {
+    if (!userId) {
+        return false;
+    }
+    // @ts-ignore
+    const user = await models.User.findOne({id: userId}, {withRelated: ['roles']});
+    return Boolean(user && (user.related('roles')?.models || []).some(role => SYSTEM_ADMIN_ROLES.has(role.get('name'))));
+};
+
 // Projects whose jobs a Super Editor must not list (non-public groups).
 const loadNonNewsroomProjectIds = async (scope) => {
     const query = models.Base.knex('social_ai_projects').whereNotNull('group_id');
@@ -392,6 +403,7 @@ module.exports = {
     getNewsroomReadScope,
     getProjectVisibility,
     isEditorOrAbove,
+    isOwnerOrAdmin,
     isNewsroomJob,
     loadProject,
     loadNonNewsroomProjectIds,
