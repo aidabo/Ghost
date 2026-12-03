@@ -1,0 +1,220 @@
+{
+  "template_id": "explainer",
+  "template_version": 1,
+  "preset": "machine",
+  "aspect": "16:9",
+  "lang": "ja",
+  "voice": {
+    "provider": "qwen",
+    "voice": "Ono Anna",
+    "tempo": 0.9
+  },
+  "scenes": [
+    {
+      "key": "s1",
+      "type": "title",
+      "title": "エンジンはどう動く？",
+      "subtitle": "4 行程のしくみ",
+      "lines": [
+        {
+          "key": "l1",
+          "text": "車のエンジンは、どうやって力を生んでいるのでしょう。"
+        }
+      ]
+    },
+    {
+      "key": "s2",
+      "type": "diagram",
+      "layout": "cycle",
+      "nodes": [
+        {
+          "id": "a",
+          "label": "吸気"
+        },
+        {
+          "id": "b",
+          "label": "圧縮"
+        },
+        {
+          "id": "c",
+          "label": "燃焼"
+        },
+        {
+          "id": "d",
+          "label": "排気"
+        }
+      ],
+      "edges": [
+        {
+          "from": "a",
+          "to": "b"
+        },
+        {
+          "from": "b",
+          "to": "c"
+        },
+        {
+          "from": "c",
+          "to": "d"
+        },
+        {
+          "from": "d",
+          "to": "a"
+        }
+      ],
+      "reveal": [
+        {
+          "ids": [
+            "a"
+          ],
+          "at": "l2+2.2"
+        },
+        {
+          "ids": [
+            "b"
+          ],
+          "at": "l2+2.9"
+        },
+        {
+          "ids": [
+            "c"
+          ],
+          "at": "l2+3.6"
+        },
+        {
+          "ids": [
+            "d"
+          ],
+          "at": "l2+4.3"
+        }
+      ],
+      "lines": [
+        {
+          "key": "l2",
+          "text": "答えは、4 つの動きのくり返しです。吸気、圧縮、燃焼、排気。"
+        }
+      ]
+    },
+    {
+      "key": "s3",
+      "type": "mechanism",
+      "model": "four-stroke",
+      "phases": [
+        {
+          "phase": "intake",
+          "at": "l3",
+          "label": "① 吸気"
+        },
+        {
+          "phase": "compression",
+          "at": "l4",
+          "label": "② 圧縮"
+        },
+        {
+          "phase": "power",
+          "at": "l5",
+          "label": "③ 燃焼"
+        },
+        {
+          "phase": "exhaust",
+          "at": "l6",
+          "label": "④ 排気"
+        },
+        {
+          "phase": "loop",
+          "at": "l7"
+        }
+      ],
+      "labels": [
+        {
+          "part": "piston",
+          "text": "ピストン",
+          "at": "l3"
+        },
+        {
+          "part": "intake_valve",
+          "text": "吸気弁",
+          "at": "l3+1.5"
+        },
+        {
+          "part": "spark_plug",
+          "text": "点火プラグ",
+          "at": "l5+1"
+        },
+        {
+          "part": "exhaust_valve",
+          "text": "排気弁",
+          "at": "l6+1"
+        },
+        {
+          "part": "rod",
+          "text": "連接棒",
+          "at": "l7+1.5"
+        },
+        {
+          "part": "crank",
+          "text": "クランク",
+          "at": "l7+2.5"
+        }
+      ],
+      "counter": {
+        "show": "crank_turns",
+        "at": "l8"
+      },
+      "lines": [
+        {
+          "key": "l3",
+          "text": "まず吸気。ピストンが下がり、吸気弁が開いて、空気と燃料が入ります。"
+        },
+        {
+          "key": "l4",
+          "text": "次に圧縮。弁が両方とも閉じ、ピストンが上がって、混ざった気体を押し縮めます。"
+        },
+        {
+          "key": "l5",
+          "text": "そして燃焼。点火プラグの火花で気体が燃え、ふくらむ力でピストンが強く押し下げられます。"
+        },
+        {
+          "key": "l6",
+          "text": "最後に排気。排気弁が開き、ピストンが上がって、燃えたガスを外へ押し出します。"
+        },
+        {
+          "key": "l7",
+          "text": "ピストンの上下の動きは、連接棒でクランクに伝わり、回る力に変わります。"
+        },
+        {
+          "key": "l8",
+          "text": "4 つの行程で 1 回り。そのあいだにクランクは 2 回転します。"
+        }
+      ]
+    },
+    {
+      "key": "s4",
+      "type": "summary",
+      "items": [
+        {
+          "text": "吸気・圧縮・燃焼・排気の 4 行程",
+          "at": "l9"
+        },
+        {
+          "text": "力が出るのは燃焼の 1 行程だけ",
+          "at": "l9+2"
+        },
+        {
+          "text": "クランク 2 回転で 1 回り",
+          "at": "l10"
+        }
+      ],
+      "lines": [
+        {
+          "key": "l9",
+          "text": "力を生むのは燃焼の 1 行程だけ。ほかの 3 つは、はずみ車の勢いで進みます。"
+        },
+        {
+          "key": "l10",
+          "text": "吸気、圧縮、燃焼、排気。この 4 行程が、1 分間に千回以上くり返されています。"
+        }
+      ]
+    }
+  ]
+}
