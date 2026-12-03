@@ -350,13 +350,18 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(caught?.code, 'MEDIA_AVATAR_SCRIPT_TOO_LONG');
             assert.equal(caught.errorDetails.over_seconds, 5.1);
             assert.equal(caught.errorDetails.over_chars, 1);
-            // A tiny excess past the grace still asks for at least 1 character.
+            // A tiny excess past the grace still asks for at least 1 character, and is never said to be only "5 s" longer.
+            caught = null;
             try {
                 make(narration - 5.01);
             } catch (error) {
                 caught = error;
             }
+            assert.equal(caught?.code, 'MEDIA_AVATAR_SCRIPT_TOO_LONG');
             assert.equal(caught.errorDetails.over_chars, 1);
+            assert.equal(caught.errorDetails.over_seconds, 5.1);
+            // estimate() alone carries the held seconds too (not only the input check).
+            assert.equal(avatarPayload.estimate({lines: [line], voice: {speed: 0.85}, used_seconds: narration - 2}, 'ja').hold_seconds, 2);
         });
 
         it('counts the held seconds in the length of the finished video', function () {

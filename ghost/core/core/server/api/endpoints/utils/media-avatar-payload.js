@@ -212,6 +212,9 @@ const estimate = (avatar, lang) => {
     return {
         voice_lines: lines,
         narration_seconds: round1(spoken),
+        // Seconds the runner holds the video's last frame when the narration
+        // runs past the video (within SCRIPT_OVER_GRACE_SECONDS); 0 otherwise.
+        hold_seconds: round1(Math.max(0, spoken - avatar.used_seconds)),
         face_seconds: faceSeconds,
         voice_usd: voiceUsd,
         face_usd: faceUsd,
@@ -368,7 +371,9 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
             // The characters to cut so that it fits within the grace. From the
             // unrounded seconds, at least 1 (never "cut 0 characters").
             const overChars = Math.max(1, Math.ceil((over - SCRIPT_OVER_GRACE_SECONDS) * rate / (CHARS_PER_WORD[base] || 1) - 1e-9));
-            const overSeconds = Math.max(0.1, round1(over));
+            // Always past the grace in the text: 5.01 s is not rounded to "5 s"
+            // (which the message says is made).
+            const overSeconds = Math.max(round1(SCRIPT_OVER_GRACE_SECONDS + 0.1), round1(over));
             const unit = CHARS_PER_WORD[base] ? 'words' : 'characters';
             throw new errors.ValidationError({
                 message: `The narration (about ${round1(narration)} s) is about ${overSeconds} s longer than the video (${round1(usedSeconds)} s); up to ${SCRIPT_OVER_GRACE_SECONDS} s longer is made by holding the last frame. Cut about ${overChars} ${unit} from the script, or use a longer part of the video.`,
@@ -390,9 +395,7 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
     // video (the last frame is held): the limits count those seconds too. The
     // face (the cost) is already counted from the narration.
     const cost = estimate(avatar, lang);
-    const holdSeconds = Math.max(0, narration - usedSeconds);
-    cost.hold_seconds = round1(holdSeconds);
-    const outputSeconds = usedSeconds + holdSeconds;
+    const outputSeconds = usedSeconds + Math.max(0, narration - usedSeconds);
     if (cost.total_usd > cfg.maxCostUsd) {
         throw videoLimitsUtil.jobCostError({
             estimateUsd: cost.total_usd,
