@@ -251,6 +251,13 @@ module.exports = function customApiRoutes(router) {
     router.post('/social/receipts', mw.authAdminApi, http(api.socialReceipts.add));
     router.post('/social/receipts/', mw.authAdminApi, http(api.socialReceipts.add));
     router.post('/social/receipts/:id/confirm', mw.authAdminApi, http(api.socialReceipts.confirm));
+    // ひな型は固定の語（template）。/:id より前に置く（template を領収書の id として拾わない）
+    router.get('/social/receipts/template', mw.authAdminApi, http(api.socialReceiptTemplate.read));
+    router.get('/social/receipts/template/', mw.authAdminApi, http(api.socialReceiptTemplate.read));
+    router.put('/social/receipts/template', bodyParser.json({limit: '1mb'}), mw.authAdminApi, http(api.socialReceiptTemplate.edit));
+    router.put('/social/receipts/template/', bodyParser.json({limit: '1mb'}), mw.authAdminApi, http(api.socialReceiptTemplate.edit));
+    router.del('/social/receipts/template', mw.authAdminApi, http(api.socialReceiptTemplate.destroy));
+    router.del('/social/receipts/template/', mw.authAdminApi, http(api.socialReceiptTemplate.destroy));
     router.get('/social/receipts/:id', mw.authAdminApi, http(api.socialReceipts.read));
     router.get('/social/receipts/:id/', mw.authAdminApi, http(api.socialReceipts.read));
     router.put('/social/receipts/:id', mw.authAdminApi, http(api.socialReceipts.edit));
