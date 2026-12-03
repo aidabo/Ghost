@@ -525,6 +525,11 @@ const controller = {
             if (validated.payload.template_id === 'photo-story' && usableAssets.some(row => String(row.asset_type || '').trim().toLowerCase() !== 'image')) {
                 throw new errors.ValidationError({message: 'Every scene of a photo story must be a photo.', code: 'VIDEO_JOB_PHOTO_NOT_IMAGE'});
             }
+            // explainer: the pictures of image_callouts / steps are drawn as images
+            // (front explainer-video-plan §3.3), so a video is refused here, not at render.
+            if (validated.payload.template_id === 'explainer' && usableAssets.some(row => String(row.asset_type || '').trim().toLowerCase() !== 'image')) {
+                throw new errors.ValidationError({message: 'The pictures of an explainer video must be images.', code: 'VIDEO_JOB_EXPLAINER_NOT_IMAGE'});
+            }
             if (validated.clipAssetId) {
                 await assertOwnVideo({knex: models.Base.knex}, actor, validated.clipAssetId);
             }

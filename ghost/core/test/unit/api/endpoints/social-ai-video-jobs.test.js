@@ -672,6 +672,18 @@ describe('Video jobs and avatar consents', function () {
             assert.equal(await database('social_ai_video_jobs').first(), undefined);
         });
 
+        it('explainer: refuses a video in place of a picture (review of #150)', async function () {
+            process.env.VIDEO_JOB_TEMPLATE_IDS = 'intro,memories,clip-presenter,photo-story,explainer';
+            const payload = asset => ({
+                template_id: 'explainer',
+                scenes: [{key: 's1', type: 'image_callouts', asset_id: asset, callouts: [{x: 0.5, y: 0.5, text: '弁'}],
+                    lines: [{key: 'l1', text: 'ここが弁です。'}]}]
+            });
+            const job = await jobs.add.query(addFrame(USER, {payload: payload(OWN_PHOTO)}));
+            assert.equal(job.status, 'queued');
+            await rejects(jobs.add.query(addFrame(USER, {payload: payload(OWN_VIDEO)})), {code: 'VIDEO_JOB_EXPLAINER_NOT_IMAGE'});
+        });
+
         it('reads asset_type like the gallery does (trimmed, any case), and checks base_job_id access', async function () {
             process.env.VIDEO_JOB_I2V_ENABLED = 'true';
             const upper = 'f'.repeat(24);

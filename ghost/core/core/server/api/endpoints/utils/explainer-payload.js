@@ -234,8 +234,9 @@ const SCENES = {
     },
     mechanism(scene, where, lineKeys) {
         text(scene.title, `${where}.title`, MAX.title);
-        const model = MODELS[scene.model];
-        if (typeof scene.model !== 'string' || !model) {
+        // Own keys only: 'constructor' or '__proto__' must not find Object's.
+        const model = typeof scene.model === 'string' && Object.prototype.hasOwnProperty.call(MODELS, scene.model) ? MODELS[scene.model] : null;
+        if (!model) {
             fail(`${where}.model must be one of ${Object.keys(MODELS).join(', ')}.`);
         }
         list(scene.phases === undefined ? [] : scene.phases, `${where}.phases`, 0, MAX.phases).forEach((phase, index) => {
@@ -387,7 +388,11 @@ const SCENES = {
             atOf(action.at, `${at}.at`, lineKeys, {required: true});
             if (action.do === 'label') {
                 if (action.ids !== undefined) {
-                    list(action.ids, `${at}.ids`, 0, MAX.shapes);
+                    list(action.ids, `${at}.ids`, 0, MAX.shapes).forEach((id) => {
+                        if (!shapes.has(id)) {
+                            fail(`${at}.ids names a shape that is not in this scene: ${id}`);
+                        }
+                    });
                 }
                 text(action.text, `${at}.text`, MAX.label, {required: true});
                 if (action.tex !== undefined && typeof action.tex !== 'boolean') {

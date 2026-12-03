@@ -117,6 +117,11 @@ describe('video job payload: explainer (explainer-video-plan PR E1)', function (
             invalid({...copy('engine'), motion: 'ken-burns'}, /motion is not allowed/);
         });
 
+        it('takes captions none or narration', function () {
+            assert.equal(validateVideoJobPayload({...copy('engine'), captions: 'none'}).payload.captions, 'none');
+            invalid({...copy('engine'), captions: 'karaoke'}, /captions/);
+        });
+
         it('takes 16:9 and 9:16 only', function () {
             assert.equal(validateVideoJobPayload({...copy('engine'), aspect: '9:16'}).payload.aspect, '9:16');
             invalid({...copy('engine'), aspect: '1:1'}, /aspect/);
@@ -157,6 +162,7 @@ describe('video job payload: explainer (explainer-video-plan PR E1)', function (
         it('refuses an `at` to a line of another scene, a missing line or a bad offset', function () {
             invalid(one({type: 'bullets', items: [{text: 'a', at: 'l9'}]}), /not in this scene/);
             invalid(one({type: 'bullets', items: [{text: 'a', at: 'l1+31'}]}), /at most 30/);
+            validateVideoJobPayload(one({type: 'bullets', items: [{text: 'a', at: 'l1+30'}]}));
             invalid(one({type: 'bullets', items: [{text: 'a', at: 'l1+1.234'}]}), /line key/);
             const payload = copy('engine');
             payload.scenes[3].items[0].at = 'l3'; // a line of s3, not s4
@@ -178,6 +184,10 @@ describe('video job payload: explainer (explainer-video-plan PR E1)', function (
 
         it('mechanism: refuses a model, phase or part outside the list', function () {
             invalid(one({type: 'mechanism', model: 'gear-pair'}), /model/);
+            // Names on Object's prototype are not models (review of #150: a 500 before).
+            ['constructor', '__proto__', 'toString', 'hasOwnProperty'].forEach((model) => {
+                invalid(one({type: 'mechanism', model, phases: [{phase: 'intake', at: 'l1'}]}), /model must be/);
+            });
             invalid(one({type: 'mechanism', model: 'four-stroke', phases: [{phase: 'turbo', at: 'l1'}]}), /phase must be/);
             invalid(one({type: 'mechanism', model: 'four-stroke', labels: [{part: 'turbo', text: 'x'}]}), /part must be/);
             invalid(one({type: 'mechanism', model: 'four-stroke', counter: {show: 'rpm'}}), /counter.show/);
@@ -232,6 +242,25 @@ describe('video job payload: explainer (explainer-video-plan PR E1)', function (
             assert.ok(Number.isNaN(compileFn('log(x)')(0)));
         });
 
+        it('only ever answers a tree or its own problem for random input', function () {
+            const chars = 'x0123456789.+-*/^() sinctaqrbexplgpi;[]{}=\'"`$_,';
+            let seed = 7;
+            const random = () => {
+                seed = ((seed * 1103515245) + 12345) % 2147483648;
+                return seed / 2147483648;
+            };
+            for (let n = 0; n < 2000; n += 1) {
+                const source = Array.from({length: 1 + Math.floor(random() * 24)}, () => chars[Math.floor(random() * chars.length)]).join('');
+                try {
+                    parseFn(source);
+                } catch (error) {
+                    assert.equal(error.constructor.name, 'ExprProblem', source);
+                }
+                const problem = texProblem(`\\${source}`);
+                assert.ok(problem === null || typeof problem === 'string', source);
+            }
+        });
+
         it('refuses anything else', function () {
             ['', 'x;alert(1)', 'process.exit()', 'constructor', 'y', '2 3', 'sin x', '(x', 'x)', 'x**2', 'Math.sin(x)', '[x]', 'x'.repeat(101)].forEach((fn) => {
                 assert.throws(() => parseFn(fn), Error, fn);
@@ -274,6 +303,9 @@ describe('video job payload: explainer (explainer-video-plan PR E1)', function (
             // Moves add up: one move of 3 stays inside, the second goes out.
             invalid(geo({actions: [{do: 'move', ids: ['T'], by: [3, 0], at: 'l1'}, {do: 'move', ids: ['T'], by: [3, 0], at: 'l2'}]}), /actions\[1\] moves T outside/);
             invalid(geo({actions: [{do: 'draw', ids: ['T'], by: [1, 0], at: 'l1'}]}), /only for move/);
+            invalid(geo({actions: [{do: 'spin', ids: ['T'], at: 'l1'}]}), /do must be/);
+            invalid(geo({actions: [{do: 'label', text: '\\href{x}{y}', tex: true, at: 'l1'}]}), /not allowed/);
+            invalid(geo({actions: [{do: 'label', ids: ['Z'], text: 'a', at: 'l1'}]}), /not in this scene: Z/);
             // A turn: T turned 180° about (3, 4) lies in x 3-6, y 4-8 -> outside (y 8 > 7).
             invalid(geo({actions: [{do: 'move', ids: ['T'], by: [0, 0], rotate: 180, about: [3, 4], at: 'l1'}]}), /moves T outside/);
             // The turned shape is kept for the next move (review of #150). Shifted by
