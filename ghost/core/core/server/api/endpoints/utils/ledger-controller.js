@@ -235,7 +235,7 @@ module.exports = function createLedgerController({tables, docName}) {
 
         browse: {
             headers: {cacheInvalidate: false},
-            options: ['fiscal_year', 'limit'],
+            options: ['fiscal_year', 'limit', 'offset'],
             permissions: false,
             async query(frame) {
                 await requireEditor(frame);
@@ -253,12 +253,15 @@ module.exports = function createLedgerController({tables, docName}) {
 
                 const parsedLimit = Number.parseInt(frame.options?.limit, 10);
                 const limit = Number.isNaN(parsedLimit) || parsedLimit <= 0 ? 100 : Math.min(parsedLimit, 500);
+                const parsedOffset = Number.parseInt(frame.options?.offset, 10);
+                const offset = Number.isNaN(parsedOffset) || parsedOffset <= 0 ? 0 : Math.min(parsedOffset, 1000000);
 
                 const rows = await knex(ENTRY_TABLE)
                     .where({fiscal_year: fiscalYear})
                     .orderBy('entry_date', 'desc')
                     .orderBy('created_at', 'desc')
-                    .limit(limit);
+                    .limit(limit)
+                    .offset(offset);
 
                 return {
                     data: rows.map(formatEntry),
