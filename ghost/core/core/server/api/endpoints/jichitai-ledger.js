@@ -330,16 +330,16 @@ const controller = {
             if (existing) {
                 // 既にある年度は、**渡された欄だけ**直す（開始残高だけ・開始月だけの更新で
                 // もう片方を既定値に戻さない）
+                if (!hasStartMonth && !hasOpeningBalance) {
+                    // 何も渡されていない: updated_at だけ書き換えず、そのまま返す
+                    return {...formatFiscalYear(existing), created: false};
+                }
                 const update = {updated_at: now};
                 if (hasStartMonth) {
                     update.start_month = startMonth;
                 }
                 if (hasOpeningBalance) {
                     update.opening_balance = openingBalance;
-                }
-                if (!hasStartMonth && !hasOpeningBalance) {
-                    // 何も渡されていない: updated_at だけ書き換えず、そのまま返す
-                    return {...formatFiscalYear(existing), created: false};
                 }
                 await knex(FISCAL_YEAR_TABLE).where({id: existing.id}).update(update);
                 return {...formatFiscalYear(await knex(FISCAL_YEAR_TABLE).where({id: existing.id}).first()), created: false};
