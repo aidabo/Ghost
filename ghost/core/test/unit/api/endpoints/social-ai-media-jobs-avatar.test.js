@@ -254,6 +254,71 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
                     && error.errorDetails.estimate_usd === 1.154 && error.errorDetails.max_job_usd === 0.1);
         });
 
+        it('face_scope: all by default (an older front), first counts the face of the first line only, others refused', function () {
+            process.env.VIDEO_JOB_MAX_SECONDS = '120';
+            process.env.VIDEO_JOB_MAX_CLIP_LINES = '40';
+            // 6 lines of 59 chars ≈ 9.9 s (a 1-minute narration): every line is its own chunk.
+            const lines = Array.from({length: 6}, () => ({text: 'あ'.repeat(59)}));
+            const input = extra => avatarInput({lines, source_duration_seconds: 62, ...extra});
+            const old = avatarPayload.validateMediaAvatarInput(input(), {lang: 'ja'});
+            assert.equal(old.avatar.face_scope, 'all');
+            assert.equal(old.estimate.face_scope, 'all');
+            const all = avatarPayload.validateMediaAvatarInput(input({face_scope: 'all'}), {lang: 'ja'}).estimate;
+            assert.deepEqual(all, old.estimate);
+            // all: 0.3 + 6 × 9.92 + 5 × 0.3 = 61.3 s in 6 chunks → ceil(61.3 + 9) = 71 s of face.
+            assert.equal(all.face_seconds, 71);
+            const first = avatarPayload.validateMediaAvatarInput(input({face_scope: 'first'}), {lang: 'ja'});
+            assert.equal(first.avatar.face_scope, 'first');
+            // first: 0.3 + 9.92 in 1 chunk → ceil(10.2 + 1.5) = 12 s of face; the voice is still made for all 6 lines.
+            assert.deepEqual([first.estimate.face_scope, first.estimate.voice_lines, first.estimate.face_seconds], ['first', 6, 12]);
+            assert.equal(first.estimate.total_usd, 0.612);
+            assert.equal(all.total_usd, 3.562);
+            // The length and the held seconds are those of the whole narration, whatever the scope.
+            assert.equal(first.estimate.narration_seconds, all.narration_seconds);
+            // A first line over 15 s takes 2 chunks (the runner splits it at its quietest point).
+            const longFirst = avatarPayload.validateMediaAvatarInput(input({face_scope: 'first', lines: [{text: 'あ'.repeat(119)}, ...lines.slice(1)], source_duration_seconds: 80}), {lang: 'ja'}).estimate;
+            assert.equal(longFirst.face_seconds, Math.ceil(0.3 + 119 / 5.95 + 3 - 1e-9));
+            // A "sentence" is a line (the dialog asks for one sentence per line; the runner times the narration line
+            // by line): two sentences written on the first line are its face, the same as the runner makes.
+            const twoOnFirst = avatarPayload.validateMediaAvatarInput(input({face_scope: 'first', lines: [{text: `${'あ'.repeat(29)}。${'い'.repeat(29)}`}, ...lines.slice(1)]}), {lang: 'ja'}).estimate;
+            assert.equal(twoOnFirst.face_seconds, 12);
+            // Without a script: the first segment of the transcription is not known before the job runs, so one
+            // chunk (13 s, the size the estimate takes for a transcription) is counted → ceil(13 + 1.5) = 15 s.
+            // The runner checks the real first segment against the per-job cap before sending.
+            const transcribed = avatarPayload.validateMediaAvatarInput(avatarInput({lines: [], face_scope: 'first', source_duration_seconds: 60}), {lang: 'ja'}).estimate;
+            assert.deepEqual([transcribed.voice_lines, transcribed.face_seconds], [6, 15]);
+            // Not less than one Wan3 call of the runner (a chunk up to 14 s, asked as ceil(14 + 1) = 15 s).
+            assert.ok(transcribed.face_seconds >= Math.ceil(14 + 1));
+            // A video shorter than a chunk: the face is only as long as the video.
+            assert.equal(avatarPayload.validateMediaAvatarInput(avatarInput({lines: [], face_scope: 'first', source_duration_seconds: 5}), {lang: 'ja'}).estimate.face_seconds, 7);
+            // none (no face) needs an optional presenter: not taken yet. An unknown value is refused.
+            ['none', 'half', 1].forEach((face_scope) => {
+                assert.throws(() => avatarPayload.validateMediaAvatarInput(input({face_scope}), {lang: 'ja'}), error => error.code === 'MEDIA_AVATAR_INVALID_INPUT');
+            });
+        });
+
+        it('first is not bounded by the face seconds: the voice-only length (180 s at 7 USD), the cost still checked', function () {
+            // 7 USD: all may be at most 139 s (face + voice a second); first the technical 180 s.
+            const lines = Array.from({length: 16}, () => ({text: 'あ'.repeat(59)}));
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines, source_duration_seconds: 165}), {lang: 'ja'}),
+                error => error.code === 'VIDEO_JOB_BUDGET_EXCEEDED' || error.code === 'VIDEO_JOB_TOO_LONG');
+            const first = avatarPayload.validateMediaAvatarInput(avatarInput({lines, source_duration_seconds: 165, face_scope: 'first'}), {lang: 'ja'}).estimate;
+            assert.equal(first.face_seconds, 12);
+            // The copy the runner checks against carries the scope's length.
+            assert.equal(first.max_seconds, 180);
+            assert.equal(avatarPayload.validateMediaAvatarInput(avatarInput(), {lang: 'ja'}).estimate.max_seconds, 139);
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines: lines.slice(0, 1), source_duration_seconds: 185, face_scope: 'first'}), {lang: 'ja'}),
+                error => error.code === 'VIDEO_JOB_TOO_LONG' && error.errorDetails.max_seconds === 180);
+            // An old length env still set wins when smaller (never looser than before), for first too.
+            process.env.VIDEO_JOB_MAX_SECONDS = '60';
+            assert.equal(avatarPayload.validateMediaAvatarInput(avatarInput({face_scope: 'first'}), {lang: 'ja'}).estimate.max_seconds, 60);
+            delete process.env.VIDEO_JOB_MAX_SECONDS;
+            // A tiny per-job cap still refuses the first line's face.
+            process.env.VIDEO_JOB_MAX_COST_USD = '0.5';
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines, source_duration_seconds: 165, face_scope: 'first'}), {lang: 'ja'}),
+                error => error.code === 'VIDEO_JOB_BUDGET_EXCEEDED' && error.errorDetails.estimate_usd === 0.632);
+        });
+
         it('counts the sentence gaps (0.3 s) as face seconds: a 2-minute narration is about 10 chunks', function () {
             process.env.VIDEO_JOB_MAX_SECONDS = '120';
             process.env.VIDEO_JOB_MAX_CLIP_LINES = '40';
@@ -414,6 +479,19 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(settings.avatar.presenter.display_name, '案内役 1');
             assert.equal(settings.avatar.voice.voice, 'Ono Anna');
             assert.equal(settings.avatar.estimate.total_usd, 0.302);
+        });
+
+        it('stores face_scope and the estimate of the scope on the job (the runner reads both)', async function () {
+            const lines = Array.from({length: 6}, () => ({text: 'あ'.repeat(59)}));
+            const created = (await jobs.add.query(addAvatar(USER, avatarInput({lines, source_duration_seconds: 62, face_scope: 'first'})))).toJSON();
+            const settings = JSON.parse(created.settings_json);
+            assert.equal(settings.avatar.face_scope, 'first');
+            assert.equal(settings.avatar.estimate.face_seconds, 12);
+            // The copy the runner compares against: the first scope's length (voice_only, 180 s at 7 USD).
+            assert.equal(settings.avatar.estimate.max_seconds, 180);
+            assert.equal(created.cost_estimate_micros, 612000);
+            const old = (await jobs.add.query(addAvatar(USER, avatarInput()))).toJSON();
+            assert.equal(JSON.parse(old.settings_json).avatar.face_scope, 'all');
         });
 
         it('takes the video from the creator\'s own gallery asset, not from the request\'s file_url', async function () {

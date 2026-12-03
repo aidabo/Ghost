@@ -21,8 +21,19 @@ const ASPECTS = ['16:9', '9:16'];
 const FITS = ['cover', 'contain-blur'];
 const CAPTIONS = ['none', 'narration'];
 const VOICE_PROVIDERS = ['qwen'];
+// Which part of the narration gets a talking face (front docs/planning/
+// talking-video-flow-plan.md §5): `all` every sentence (the old behaviour and
+// the default for a request without the field), `first` the first sentence
+// only (the face is made only for it; after it no circle is shown, the voice
+// and the captions go on). A "sentence" is one entry of `lines` (the dialog
+// asks for one sentence per line, and the runner joins and times the
+// narration line by line), so `first` is the whole of lines[0], even if a
+// creator wrote two sentences on it; without a script it is the first
+// segment of the transcription. `none` (no face) is not taken yet: it needs the
+// presenter to be optional (plan §3.1), a later PR.
+const FACE_SCOPES = ['all', 'first'];
 const FIELDS = new Set(['video_asset_id', 'presenter', 'lines', 'voice', 'original_audio_volume', 'captions', 'trim_start', 'trim_end',
-    'aspect', 'fit', 'source_duration_seconds', 'base_job_id']);
+    'aspect', 'fit', 'source_duration_seconds', 'base_job_id', 'face_scope']);
 const PRESENTER_FIELDS = new Set(['profile_id', 'photo_asset_id', 'people_consent']);
 const VOICE_FIELDS = new Set(['provider', 'voice', 'tone', 'speed']);
 // Wan3 makes 2 to 15 seconds per call (news lipsync-model-catalog max_seconds).
@@ -70,6 +81,11 @@ const limits = () => {
         // Wan3's list price, 0.05 USD a second (plan §11 decision 3).
         faceSecondCostUsd: shared.prices.face_second_usd,
         maxVideoSeconds: shared.max_seconds.media_avatar,
+        // With the face on the first line only, the length is no longer
+        // bounded by the face seconds: the longest voice-only video (the
+        // technical cap unless one job's USD is tiny). The cost (the first
+        // line's face + the voice) is still checked against the per-job cap.
+        maxFirstScopeSeconds: shared.max_seconds.voice_only,
         shared
     };
 };
@@ -150,6 +166,9 @@ const money = value => Math.round(value * 10000) / 10000;
 /** Face seconds sent to Wan3 for `seconds` of narration in `chunks` calls. */
 const chunkedFaceSeconds = (seconds, chunks) => Math.max(FACE_MIN_SECONDS, Math.ceil(seconds + chunks * ESTIMATE_EXTRA_SECONDS_PER_CHUNK - 1e-9));
 
+/** The longest (trimmed) video of a face scope. */
+const maxSecondsOf = (cfg, faceScope) => (faceScope === 'first' ? cfg.maxFirstScopeSeconds : cfg.maxVideoSeconds);
+
 /**
  * The job type of a create request. Anything but the two known types is
  * refused; no type is a translation (the old default).
@@ -191,6 +210,9 @@ const claimableJobTypes = (value) => {
  * in chunks of up to 15 s cut between lines (narrationPlan).
  * Without lines: the runner transcribes the video, so the whole (trimmed)
  * video may be spoken.
+ * The voice is made for every line whatever the face scope; the face only for
+ * the scope's lines (`first`: the first line; without a script, one chunk of
+ * the transcription).
  */
 const estimate = (avatar, lang) => {
     const cfg = limits();
@@ -206,11 +228,26 @@ const estimate = (avatar, lang) => {
         lines = Math.max(1, Math.ceil(spoken / SECONDS_PER_TRANSCRIBED_LINE));
         chunks = Math.max(1, Math.ceil(spoken / ESTIMATE_CHUNK_SECONDS));
     }
-    const faceSeconds = chunkedFaceSeconds(spoken, chunks);
+    let faceSeconds = chunkedFaceSeconds(spoken, chunks);
+    if (avatar.face_scope === 'first') {
+        if (avatar.lines.length) {
+            const first = narrationPlan(avatar.lines.slice(0, 1), rate);
+            faceSeconds = chunkedFaceSeconds(first.seconds, first.chunks);
+        } else {
+            // Without a script the first sentence is the first segment of
+            // the transcription, unknown here: one chunk. ceil(13 + 1.5) =
+            // 15 s is what the runner asks Wan3 for at most in one call (its
+            // chunks are up to 14 s, asked as ceil(14 + 1) = 15 s). A first
+            // segment over 14 s (rare) takes two calls; the runner checks
+            // the real seconds against the per-job cap before sending.
+            faceSeconds = chunkedFaceSeconds(Math.min(spoken, ESTIMATE_CHUNK_SECONDS), 1);
+        }
+    }
     const voiceUsd = money(lines * cfg.voiceLineCostUsd);
     const faceUsd = money(faceSeconds * cfg.faceSecondCostUsd);
     return {
         voice_lines: lines,
+        face_scope: avatar.face_scope === 'first' ? 'first' : 'all',
         narration_seconds: round1(spoken),
         // Seconds the runner holds the video's last frame when the narration
         // runs past the video (within SCRIPT_OVER_GRACE_SECONDS); 0 otherwise.
@@ -221,7 +258,7 @@ const estimate = (avatar, lang) => {
         total_usd: money(voiceUsd + faceUsd),
         // The copy of the limits the runner checks against (plan §6).
         max_cost_usd: cfg.maxCostUsd,
-        max_seconds: cfg.maxVideoSeconds,
+        max_seconds: maxSecondsOf(cfg, avatar.face_scope),
         prices: {
             face_second_usd: cfg.faceSecondCostUsd,
             voice_line_usd: cfg.voiceLineCostUsd
@@ -319,6 +356,8 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
     }
     const usedSeconds = trimEnd - trimStart;
 
+    const faceScope = choice(input.face_scope, 'avatar.face_scope', FACE_SCOPES, 'all');
+
     const baseJobId = input.base_job_id || null;
     if (baseJobId && (typeof baseJobId !== 'string' || !ID.test(baseJobId))) {
         fail('avatar.base_job_id must be a media job id.');
@@ -348,6 +387,7 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
         fit: choice(input.fit, 'avatar.fit', FITS, 'contain-blur'),
         source_duration_seconds: sourceSeconds,
         used_seconds: usedSeconds,
+        face_scope: faceScope,
         base_job_id: baseJobId
     };
 
@@ -396,19 +436,20 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
     // face (the cost) is already counted from the narration.
     const cost = estimate(avatar, lang);
     const outputSeconds = usedSeconds + Math.max(0, narration - usedSeconds);
+    const maxSeconds = maxSecondsOf(cfg, faceScope);
     if (cost.total_usd > cfg.maxCostUsd) {
         throw videoLimitsUtil.jobCostError({
             estimateUsd: cost.total_usd,
             maxUsd: cfg.maxCostUsd,
             estimateSeconds: round1(outputSeconds),
-            maxSeconds: cfg.maxVideoSeconds
+            maxSeconds
         });
     }
-    if (outputSeconds > cfg.maxVideoSeconds) {
+    if (outputSeconds > maxSeconds) {
         throw videoLimitsUtil.tooLongError({
-            message: `The video may be at most ${cfg.maxVideoSeconds} seconds (after trimming, with the held last frame).`,
+            message: `The video may be at most ${maxSeconds} seconds (after trimming, with the held last frame).`,
             estimateSeconds: round1(outputSeconds),
-            maxSeconds: cfg.maxVideoSeconds
+            maxSeconds
         });
     }
     return {avatar, videoAssetId, profileId, photoAssetId, baseJobId, estimate: cost};
@@ -424,5 +465,6 @@ module.exports = {
     narrationSeconds,
     narrationPlan,
     SCRIPT_OVER_GRACE_SECONDS,
+    FACE_SCOPES,
     limits
 };
