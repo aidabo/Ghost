@@ -52,6 +52,12 @@ const SECONDS_PER_TRANSCRIBED_LINE = 10;
 
 const CHARS_PER_SECOND = {ja: 7, zh: 4.5, ko: 6};
 const DEFAULT_CHARS_PER_SECOND = 14;
+// The same script and voice come out a few seconds longer or shorter each time
+// (TTS). The script-too-long check compares the estimate times this margin with
+// the video, so a script Ghost accepts rarely fails in the runner (which checks
+// the real voice). The dialog uses the same number (front
+// SCRIPT_ESTIMATE_MARGIN); one constant, not an env.
+const NARRATION_ESTIMATE_MARGIN = 1.05;
 
 const limits = () => {
     const video = videoLimits();
@@ -354,12 +360,14 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
     // refused before anything is made, with the numbers the dialog shows
     // (plan 4.1). Without a script the runner checks the real voice.
     if (lines.length) {
-        const narration = narrationSeconds(lines, rate);
-        if (narration > usedSeconds) {
+        const narration = narrationSeconds(lines, rate) * NARRATION_ESTIMATE_MARGIN;
+        if (narration > usedSeconds + 1e-9) {
             const over = narration - usedSeconds;
             const base = String(lang || '').toLowerCase().split(/[-_]/)[0];
             // From the unrounded seconds, at least 1 (never "cut 0 characters").
-            const overChars = Math.max(1, Math.ceil(over * rate / (CHARS_PER_WORD[base] || 1) - 1e-9));
+            // Cutting c characters shortens the (margined) narration by
+            // c / rate * margin seconds.
+            const overChars = Math.max(1, Math.ceil(over / NARRATION_ESTIMATE_MARGIN * rate / (CHARS_PER_WORD[base] || 1) - 1e-9));
             const overSeconds = Math.max(0.1, round1(over));
             const unit = CHARS_PER_WORD[base] ? 'words' : 'characters';
             throw new errors.ValidationError({
@@ -406,5 +414,6 @@ module.exports = {
     estimate,
     narrationSeconds,
     narrationPlan,
+    NARRATION_ESTIMATE_MARGIN,
     limits
 };

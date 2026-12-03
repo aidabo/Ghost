@@ -255,11 +255,12 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
         });
 
         it('counts the sentence gaps (0.3 s) as face seconds: a 2-minute narration is about 10 chunks', function () {
-            process.env.VIDEO_JOB_MAX_SECONDS = '120';
+            process.env.VIDEO_JOB_MAX_SECONDS = '125';
             process.env.VIDEO_JOB_MAX_CLIP_LINES = '40';
             // 28 lines of 23 chars ≈ 3.87 s each: 0.3 + 28 × 3.87 + 27 × 0.3 = 116.6 s.
             const lines = Array.from({length: 28}, () => ({text: 'あ'.repeat(23)}));
-            const estimate = avatarPayload.validateMediaAvatarInput(avatarInput({lines, source_duration_seconds: 120}), {lang: 'ja'}).estimate;
+            // A 125 s video: 116.6 s × 1.05 (the TTS margin) = 122.4 s would not fit 120 s.
+            const estimate = avatarPayload.validateMediaAvatarInput(avatarInput({lines, source_duration_seconds: 125}), {lang: 'ja'}).estimate;
             assert.equal(estimate.narration_seconds, 116.6);
             // Packed up to 15 s: 3 lines a chunk → 10 chunks: ceil(116.6 + 15) = 132.
             assert.equal(estimate.face_seconds, 132);
@@ -270,7 +271,7 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             // 7 lines of 48 chars ≈ 8.07 s: two do not fit in 15 s, so 7 calls (not ceil(58.6 / 13) = 5).
             const lines = Array.from({length: 7}, () => ({text: 'あ'.repeat(48)}));
             assert.equal(avatarPayload.narrationPlan(lines, 7 * 0.85).chunks, 7);
-            const estimate = avatarPayload.validateMediaAvatarInput(avatarInput({lines, source_duration_seconds: 60}), {lang: 'ja'}).estimate;
+            const estimate = avatarPayload.validateMediaAvatarInput(avatarInput({lines, source_duration_seconds: 65}), {lang: 'ja'}).estimate;
             assert.equal(estimate.face_seconds, Math.ceil(estimate.narration_seconds + 7 * 1.5));
             // A 20 s line takes 2 chunks.
             assert.equal(avatarPayload.narrationPlan([{text: 'あ'.repeat(119)}], 7 * 0.85).chunks, 2);
@@ -282,7 +283,8 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
         });
 
         it('refuses a script longer than the video before anything is made, with the numbers to fix it (plan 4.1)', function () {
-            // 10 lines of 40 chars ≈ 6.72 s each: 0.3 + 67.2 + 2.7 = 70.2 s for a 60 s video.
+            // 10 lines of 40 chars ≈ 6.72 s each: 0.3 + 67.2 + 2.7 = 70.2 s, × 1.05 (the TTS margin) = 73.7 s
+            // for a 60 s video: 13.7 s over = 13.7 / 1.05 × 5.95 ≈ 78 characters.
             const lines = Array.from({length: 10}, () => ({text: 'あ'.repeat(40)}));
             let caught;
             try {
@@ -291,7 +293,7 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
                 caught = error;
             }
             assert.equal(caught?.code, 'MEDIA_AVATAR_SCRIPT_TOO_LONG');
-            assert.deepEqual(caught.errorDetails, {narration_seconds: 70.2, video_seconds: 60, over_seconds: 10.2, over_chars: 61});
+            assert.deepEqual(caught.errorDetails, {narration_seconds: 73.7, video_seconds: 60, over_seconds: 13.7, over_chars: 78});
             // Trimmed to fewer seconds than the narration: refused too.
             assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines: lines.slice(0, 2), source_duration_seconds: 60, trim_end: 10}), {lang: 'ja'}),
                 error => error.code === 'MEDIA_AVATAR_SCRIPT_TOO_LONG' && error.errorDetails.video_seconds === 10);
@@ -303,8 +305,8 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
                 english = error;
             }
             assert.equal(english?.code, 'MEDIA_AVATAR_SCRIPT_TOO_LONG');
-            // 299 chars at 14 × 0.85 = 25.1 s + 0.3 = 25.4 s; 15.4 s over = 183 chars ≈ 31 words.
-            assert.deepEqual(english.errorDetails, {narration_seconds: 25.4, video_seconds: 10, over_seconds: 15.4, over_chars: 31});
+            // 299 chars at 14 × 0.85 = 25.1 s + 0.3 = 25.4 s, × 1.05 = 26.7 s; 16.7 s over = 189 chars ≈ 32 words.
+            assert.deepEqual(english.errorDetails, {narration_seconds: 26.7, video_seconds: 10, over_seconds: 16.7, over_chars: 32});
             // Without a script the runner checks the real voice (it is placed at the video's own times).
             assert.doesNotThrow(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines: [], source_duration_seconds: 10}), {lang: 'ja'}));
         });
@@ -324,15 +326,15 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
                 body = value;
             }}, () => {});
             assert.equal(body.errors[0].code, 'MEDIA_AVATAR_SCRIPT_TOO_LONG');
-            assert.deepEqual(body.errors[0].details, {narration_seconds: 70.2, video_seconds: 60, over_seconds: 10.2, over_chars: 61});
+            assert.deepEqual(body.errors[0].details, {narration_seconds: 73.7, video_seconds: 60, over_seconds: 13.7, over_chars: 78});
             // The message has the numbers too (for MCP and other callers that do not show details).
-            assert.match(caught.message, /about 10\.2 s longer .* Cut about 61 characters/);
+            assert.match(caught.message, /about 13\.7 s longer .* Cut about 78 characters/);
         });
 
-        it('a narration exactly as long as the video passes; a tiny excess still asks to cut at least 1 character', function () {
-            // 1 line: 0.3 + 60 chars / 5.95 ≈ 10.4 s → a video of exactly that length passes.
+        it('a narration (with the margin) exactly as long as the video passes; a tiny excess still asks to cut at least 1 character', function () {
+            // 1 line: (0.3 + 60 chars / 5.95) × 1.05 ≈ 10.9 s → a video of exactly that length passes.
             const line = {text: 'あ'.repeat(60)};
-            const exact = 0.3 + 60 / (7 * 0.85);
+            const exact = (0.3 + 60 / (7 * 0.85)) * avatarPayload.NARRATION_ESTIMATE_MARGIN;
             assert.doesNotThrow(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines: [line], source_duration_seconds: exact + 1e-6}), {lang: 'ja'}));
             let caught;
             try {
@@ -343,6 +345,24 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(caught?.code, 'MEDIA_AVATAR_SCRIPT_TOO_LONG');
             assert.equal(caught.errorDetails.over_seconds, 0.1);
             assert.equal(caught.errorDetails.over_chars, 1);
+        });
+
+        it('keeps a 5% margin for the TTS length: an estimate of 113.9 s fits a 120 s video, 115.1 s does not (120.8 s with the margin)', function () {
+            assert.equal(avatarPayload.NARRATION_ESTIMATE_MARGIN, 1.05);
+            // 20 lines (0.3 s head + 19 gaps of 0.3 s = 6 s) and C characters at 5.95 chars/s: 6 + C / 5.95.
+            const script = last => [...Array.from({length: 19}, () => ({text: 'あ'.repeat(32)})), {text: 'い'.repeat(last)}];
+            const fits = avatarPayload.validateMediaAvatarInput(avatarInput({lines: script(34), source_duration_seconds: 120}), {lang: 'ja'});
+            assert.equal(fits.estimate.narration_seconds, 113.9);
+            let caught;
+            try {
+                avatarPayload.validateMediaAvatarInput(avatarInput({lines: script(41), source_duration_seconds: 120}), {lang: 'ja'});
+            } catch (error) {
+                caught = error;
+            }
+            // 115.1 s × 1.05 = 120.8 s: 0.8 s over; cut 0.83 / 1.05 × 5.95 ≈ 5 characters (then 6 + 644 / 5.95 = 114.2 s × 1.05 ≤ 120).
+            assert.equal(caught?.code, 'MEDIA_AVATAR_SCRIPT_TOO_LONG');
+            assert.deepEqual(caught.errorDetails, {narration_seconds: 120.8, video_seconds: 120, over_seconds: 0.8, over_chars: 5});
+            assert.doesNotThrow(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines: script(36), source_duration_seconds: 120}), {lang: 'ja'}));
         });
 
         it('captions none asked explicitly is kept; a 15 to 30 s line goes all the way through add', async function () {
