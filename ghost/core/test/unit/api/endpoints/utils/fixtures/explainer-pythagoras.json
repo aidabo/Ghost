@@ -1,0 +1,303 @@
+{
+  "template_id": "explainer",
+  "template_version": 1,
+  "preset": "math",
+  "aspect": "16:9",
+  "lang": "ja",
+  "voice": {
+    "provider": "qwen",
+    "voice": "Ono Anna",
+    "tempo": 0.9
+  },
+  "scenes": [
+    {
+      "key": "g1",
+      "type": "geometry",
+      "frame": [
+        0,
+        0,
+        7,
+        7
+      ],
+      "shapes": [
+        {
+          "id": "O",
+          "kind": "polygon",
+          "points": [
+            [
+              0,
+              0
+            ],
+            [
+              7,
+              0
+            ],
+            [
+              7,
+              7
+            ],
+            [
+              0,
+              7
+            ]
+          ],
+          "style": "outline"
+        },
+        {
+          "id": "T1",
+          "kind": "polygon",
+          "points": [
+            [
+              0,
+              0
+            ],
+            [
+              3,
+              0
+            ],
+            [
+              0,
+              4
+            ]
+          ],
+          "style": "fill"
+        },
+        {
+          "id": "T2",
+          "kind": "polygon",
+          "points": [
+            [
+              7,
+              0
+            ],
+            [
+              7,
+              3
+            ],
+            [
+              3,
+              0
+            ]
+          ],
+          "style": "fill"
+        },
+        {
+          "id": "T3",
+          "kind": "polygon",
+          "points": [
+            [
+              7,
+              7
+            ],
+            [
+              4,
+              7
+            ],
+            [
+              7,
+              3
+            ]
+          ],
+          "style": "fill"
+        },
+        {
+          "id": "T4",
+          "kind": "polygon",
+          "points": [
+            [
+              0,
+              7
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              4,
+              7
+            ]
+          ],
+          "style": "fill"
+        },
+        {
+          "id": "C",
+          "kind": "polygon",
+          "points": [
+            [
+              3,
+              0
+            ],
+            [
+              7,
+              3
+            ],
+            [
+              4,
+              7
+            ],
+            [
+              0,
+              4
+            ]
+          ],
+          "style": "area",
+          "hidden": true
+        },
+        {
+          "id": "A",
+          "kind": "polygon",
+          "points": [
+            [
+              0,
+              0
+            ],
+            [
+              3,
+              0
+            ],
+            [
+              3,
+              3
+            ],
+            [
+              0,
+              3
+            ]
+          ],
+          "style": "area",
+          "hidden": true
+        },
+        {
+          "id": "B",
+          "kind": "polygon",
+          "points": [
+            [
+              3,
+              3
+            ],
+            [
+              7,
+              3
+            ],
+            [
+              7,
+              7
+            ],
+            [
+              3,
+              7
+            ]
+          ],
+          "style": "area",
+          "hidden": true
+        }
+      ],
+      "actions": [
+        {
+          "do": "draw",
+          "ids": [
+            "O"
+          ],
+          "at": "g1"
+        },
+        {
+          "do": "draw",
+          "ids": [
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "at": "g1+1"
+        },
+        {
+          "do": "highlight",
+          "ids": [
+            "C"
+          ],
+          "label": "c^2",
+          "at": "g1+3"
+        },
+        {
+          "do": "hide",
+          "ids": [
+            "C"
+          ],
+          "at": "g2"
+        },
+        {
+          "do": "move",
+          "ids": [
+            "T1"
+          ],
+          "by": [
+            0,
+            3
+          ],
+          "at": "g2+0.5",
+          "seconds": 1.2
+        },
+        {
+          "do": "move",
+          "ids": [
+            "T3"
+          ],
+          "by": [
+            -4,
+            0
+          ],
+          "at": "g2+1.9",
+          "seconds": 1.2
+        },
+        {
+          "do": "move",
+          "ids": [
+            "T4"
+          ],
+          "by": [
+            3,
+            -4
+          ],
+          "at": "g2+3.3",
+          "seconds": 1.2
+        },
+        {
+          "do": "highlight",
+          "ids": [
+            "A"
+          ],
+          "label": "a^2",
+          "at": "g2+4.7"
+        },
+        {
+          "do": "highlight",
+          "ids": [
+            "B"
+          ],
+          "label": "b^2",
+          "at": "g2+5.1"
+        },
+        {
+          "do": "label",
+          "text": "a^2 + b^2 = c^2",
+          "tex": true,
+          "at": "g3"
+        }
+      ],
+      "lines": [
+        {
+          "key": "g1",
+          "text": "直角三角形を 4 つ、大きな正方形の中に置きます。真ん中に残るのは、斜辺 c を 1 辺とする正方形です。"
+        },
+        {
+          "key": "g2",
+          "text": "三角形を動かして並べ替えると、残りは a の正方形と b の正方形になります。"
+        },
+        {
+          "key": "g3",
+          "text": "大きな正方形も 4 つの三角形も同じなので、a の 2 乗 足す b の 2 乗は、c の 2 乗に等しいのです。"
+        }
+      ]
+    }
+  ]
+}

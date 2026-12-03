@@ -1,5 +1,6 @@
 const errors = require('@tryghost/errors');
 const videoLimitsUtil = require('./video-limits');
+const explainer = require('./explainer-payload');
 
 // Minimal validation of a video job's `payload` (front repo
 // docs/planning/video-job-runner-plan.md §4, §7). Ghost only refuses what must
@@ -235,12 +236,28 @@ const sceneSecondsList = (payload) => {
     const rate = speechRate(payload);
     const lines = Array.isArray(payload.lines) ? payload.lines : [];
     return payload.scenes.filter(isObject).map((scene) => {
-        const spoken = lines.filter(line => isObject(line) && line.scene_key === scene.key)
-            .reduce((acc, line) => acc + lineSeconds(line, rate), 0);
+        const own = lines.filter(line => isObject(line) && line.scene_key === scene.key);
+        const spoken = own.reduce((acc, line) => acc + lineSeconds(line, rate), 0);
         const silentGen = spoken <= 0 && genModeOf(payload, scene) ? clipCap(payload) : 0;
-        const seconds = Math.max(spoken > 0 ? spoken + SCENE_GAP_SECONDS : 0, readingSeconds(scene), MIN_SCENE_SECONDS, silentGen);
+        const seconds = Math.max(spoken > 0 ? spoken + SCENE_GAP_SECONDS : 0, readingSeconds(scene), MIN_SCENE_SECONDS, silentGen, explainerSeconds(payload, scene, own, rate));
         return {scene, seconds: Math.min(MAX_SCENE_SECONDS, seconds), spoken: spoken > 0};
     });
+};
+
+// An explainer scene also lasts until its last `at` (a label shown 2 s after a
+// line) has been seen for 1 s (front explainer-video-plan.md §3.4); the worker
+// does the same with the measured voice.
+const explainerSeconds = (payload, scene, own, rate) => {
+    if (payload.template_id !== explainer.TEMPLATE) {
+        return 0;
+    }
+    const starts = new Map();
+    let at = VOICE_LEAD_SECONDS;
+    own.forEach((line) => {
+        starts.set(line.key, at);
+        at += lineSeconds(line, rate);
+    });
+    return explainer.lastAtSeconds(scene, starts);
 };
 
 /**
@@ -664,6 +681,9 @@ const validateVideoJobPayload = (payload) => {
         fail(`aspect must be one of ${ASPECTS.join(', ')}.`);
     }
     optionalText(payload.lang, 'lang', 16);
+    // explainer (front docs/planning/explainer-video-plan.md): its own scene
+    // types; the lines, voice and cost go through the checks below.
+    const explainerAssetIds = payload.template_id === explainer.TEMPLATE ? explainer.validateExplainer(payload).assetIds : [];
     if (payload.template_id === STORY_TEMPLATE) {
         return validatePhotoStory(payload, cfg);
     }
@@ -769,7 +789,7 @@ const validateVideoJobPayload = (payload) => {
 
     // Every gallery asset the worker will read. The endpoint checks that the
     // creator may use each one (utils/video-asset-access.js).
-    const assetIds = [...new Set([...sceneAssetIds, photoAssetId].filter(Boolean))];
+    const assetIds = [...new Set([...sceneAssetIds, ...explainerAssetIds, photoAssetId].filter(Boolean))];
 
     return {payload, consentId, photoAssetId, baseJobId, assetIds, clipAssetId, estimate: withCopy(payload, cfg, cost)};
 };

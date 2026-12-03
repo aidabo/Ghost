@@ -215,7 +215,7 @@ i2v・t2v は off、上限は全部既定。入れる手順は front の `docs/o
 | `VIDEO_JOB_MAX_SECONDS`・`VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS`・`VIDEO_JOB_MAX_CLIP_LINES` | 渡さない | 要らない。残っていれば自動の値との小さい方（上の節） |
 | `MEDIA_AVATAR_FACE_SECOND_COST_USD` | 0.05 | `utils/video-limits.js`（ふつうは渡さない） |
 | `VIDEO_JOB_VOICE_LINE_COST_USD` | 0.002 | payload・`media-avatar-payload.js` |
-| `VIDEO_JOB_TEMPLATE_IDS`（既定 `intro,memories,clip-presenter,photo-story`。渡すなら `photo-story` を入れる）・`VIDEO_JOB_MAX_SCENES`・`VIDEO_JOB_MAX_LINES`（既定 60）・`VIDEO_JOB_MAX_LINE_CHARS`・`VIDEO_JOB_CLIP_MAX_MB` | 上の表 | ふつうは渡さない（既定で動く） |
+| `VIDEO_JOB_TEMPLATE_IDS`（既定 `intro,memories,clip-presenter,photo-story`。渡すなら `photo-story` を入れる。説明動画 `explainer` は既定に無く、開けるテナントだけ足す＝front explainer-video-plan.md 決め 10。例 `intro,memories,clip-presenter,photo-story,explainer`）・`VIDEO_JOB_MAX_SCENES`・`VIDEO_JOB_MAX_LINES`（既定 60）・`VIDEO_JOB_MAX_LINE_CHARS`・`VIDEO_JOB_CLIP_MAX_MB` | 上の表 | ふつうは渡さない（既定で動く） |
 
 空の値（`VAR=`）は既定として読む（`Number('')` を 0 にしない）。なので compose には `${VAR:-}` の形で書いてよい:
 
