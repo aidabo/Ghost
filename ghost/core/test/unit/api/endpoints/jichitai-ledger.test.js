@@ -6,6 +6,8 @@ const commands = require('../../../../core/server/data/schema/commands');
 const schema = require('../../../../core/server/data/schema/schema');
 
 const endpointPath = require.resolve('../../../../core/server/api/endpoints/jichitai-ledger');
+// 中身は共通の factory にある。factory からの require も同じ stub に当てる。
+const factoryPath = require.resolve('../../../../core/server/api/endpoints/utils/ledger-controller');
 
 const USER = 'aaaaaaaaaaaaaaaaaaaaaaa1';
 const NO_EDIT = 'aaaaaaaaaaaaaaaaaaaaaaa3';
@@ -29,11 +31,11 @@ describe('Jichitai ledger endpoint', function () {
     const load = () => {
         const originalLoad = Module._load;
         const stub = sinon.stub(Module, '_load').callsFake(function (request, parent, isMain) {
-            if (parent && parent.filename === endpointPath) {
-                if (request === '../../models') {
+            if (parent && parent.filename === factoryPath) {
+                if (request === '../../../models') {
                     return models;
                 }
-                if (request === './utils/staff-scope') {
+                if (request === './staff-scope') {
                     return {isEditorOrAbove: async id => id !== NO_EDIT};
                 }
             }
@@ -41,10 +43,12 @@ describe('Jichitai ledger endpoint', function () {
         });
         try {
             delete require.cache[endpointPath];
+            delete require.cache[factoryPath];
             return require(endpointPath);
         } finally {
             stub.restore();
             delete require.cache[endpointPath];
+            delete require.cache[factoryPath];
         }
     };
 

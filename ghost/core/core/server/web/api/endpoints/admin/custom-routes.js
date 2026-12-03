@@ -289,6 +289,24 @@ module.exports = function customApiRoutes(router) {
     router.get('/jichitai/ledger/entries/:id', mw.authAdminApi, http(api.jichitaiLedger.read));
     router.get('/jichitai/ledger/entries/:id/', mw.authAdminApi, http(api.jichitaiLedger.read));
 
+    // ## social ledger（出納帳（全テナント共通）。receipts-common-plan 10.17・段階 5d-1）
+    // jichitai の出納帳と同じ中身。表だけ social_ledger_* を使う。
+    // 固定の語（accounts）と一覧を /:id より前に置く。
+    router.get('/social/ledger/entries', mw.authAdminApi, http(api.socialLedger.browse));
+    router.get('/social/ledger/entries/', mw.authAdminApi, http(api.socialLedger.browse));
+    router.post('/social/ledger/entries', mw.authAdminApi, http(api.socialLedger.add));
+    router.post('/social/ledger/entries/', mw.authAdminApi, http(api.socialLedger.add));
+    router.get('/social/ledger/accounts', mw.authAdminApi, http(api.socialLedger.accounts));
+    router.get('/social/ledger/accounts/', mw.authAdminApi, http(api.socialLedger.accounts));
+    router.post('/social/ledger/accounts', mw.authAdminApi, http(api.socialLedger.addAccount));
+    router.post('/social/ledger/accounts/', mw.authAdminApi, http(api.socialLedger.addAccount));
+    router.get('/social/ledger/years', mw.authAdminApi, http(api.socialLedger.years));
+    router.get('/social/ledger/years/', mw.authAdminApi, http(api.socialLedger.years));
+    router.post('/social/ledger/years', mw.authAdminApi, http(api.socialLedger.addYear));
+    router.post('/social/ledger/years/', mw.authAdminApi, http(api.socialLedger.addYear));
+    router.get('/social/ledger/entries/:id', mw.authAdminApi, http(api.socialLedger.read));
+    router.get('/social/ledger/entries/:id/', mw.authAdminApi, http(api.socialLedger.read));
+
     // ## ai chats
     router.get('/social/ai/chats', mw.authAdminApi, http(api.socialAiChats.browse));
     router.get('/social/ai/chats/:id', mw.authAdminApi, http(api.socialAiChats.read));
