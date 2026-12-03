@@ -278,7 +278,13 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             // A first line over 15 s takes 2 chunks (the runner splits it at its quietest point).
             const longFirst = avatarPayload.validateMediaAvatarInput(input({face_scope: 'first', lines: [{text: 'あ'.repeat(119)}, ...lines.slice(1)], source_duration_seconds: 80}), {lang: 'ja'}).estimate;
             assert.equal(longFirst.face_seconds, Math.ceil(0.3 + 119 / 5.95 + 3 - 1e-9));
-            // Without a script: one chunk of the transcription (13 s) → ceil(13 + 1.5) = 15 s.
+            // A "sentence" is a line (the dialog asks for one sentence per line; the runner times the narration line
+            // by line): two sentences written on the first line are its face, the same as the runner makes.
+            const twoOnFirst = avatarPayload.validateMediaAvatarInput(input({face_scope: 'first', lines: [{text: `${'あ'.repeat(29)}。${'い'.repeat(29)}`}, ...lines.slice(1)]}), {lang: 'ja'}).estimate;
+            assert.equal(twoOnFirst.face_seconds, 12);
+            // Without a script: the first segment of the transcription is not known before the job runs, so one
+            // chunk (13 s, the size the estimate takes for a transcription) is counted → ceil(13 + 1.5) = 15 s.
+            // The runner checks the real first segment against the per-job cap before sending.
             const transcribed = avatarPayload.validateMediaAvatarInput(avatarInput({lines: [], face_scope: 'first', source_duration_seconds: 60}), {lang: 'ja'}).estimate;
             assert.deepEqual([transcribed.voice_lines, transcribed.face_seconds], [6, 15]);
             // A video shorter than a chunk: the face is only as long as the video.

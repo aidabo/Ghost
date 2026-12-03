@@ -25,7 +25,11 @@ const VOICE_PROVIDERS = ['qwen'];
 // talking-video-flow-plan.md §5): `all` every sentence (the old behaviour and
 // the default for a request without the field), `first` the first sentence
 // only (the face is made only for it; after it no circle is shown, the voice
-// and the captions go on). `none` (no face) is not taken yet: it needs the
+// and the captions go on). A "sentence" is one entry of `lines` (the dialog
+// asks for one sentence per line, and the runner joins and times the
+// narration line by line), so `first` is the whole of lines[0], even if a
+// creator wrote two sentences on it; without a script it is the first
+// segment of the transcription. `none` (no face) is not taken yet: it needs the
 // presenter to be optional (plan §3.1), a later PR.
 const FACE_SCOPES = ['all', 'first'];
 const FIELDS = new Set(['video_asset_id', 'presenter', 'lines', 'voice', 'original_audio_volume', 'captions', 'trim_start', 'trim_end',
