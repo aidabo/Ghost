@@ -6,6 +6,8 @@ const commands = require('../../../../core/server/data/schema/commands');
 const schema = require('../../../../core/server/data/schema/schema');
 
 const endpointPath = require.resolve('../../../../core/server/api/endpoints/jichitai-ledger');
+// 中身は共通の factory にある。factory からの require も同じ stub に当てる。
+const factoryPath = require.resolve('../../../../core/server/api/endpoints/utils/ledger-controller');
 
 const USER = 'aaaaaaaaaaaaaaaaaaaaaaa1';
 const NO_EDIT = 'aaaaaaaaaaaaaaaaaaaaaaa3';
@@ -29,11 +31,11 @@ describe('Jichitai ledger endpoint', function () {
     const load = () => {
         const originalLoad = Module._load;
         const stub = sinon.stub(Module, '_load').callsFake(function (request, parent, isMain) {
-            if (parent && parent.filename === endpointPath) {
-                if (request === '../../models') {
+            if (parent && parent.filename === factoryPath) {
+                if (request === '../../../models') {
                     return models;
                 }
-                if (request === './utils/staff-scope') {
+                if (request === './staff-scope') {
                     return {isEditorOrAbove: async id => id !== NO_EDIT};
                 }
             }
@@ -41,10 +43,12 @@ describe('Jichitai ledger endpoint', function () {
         });
         try {
             delete require.cache[endpointPath];
+            delete require.cache[factoryPath];
             return require(endpointPath);
         } finally {
             stub.restore();
             delete require.cache[endpointPath];
+            delete require.cache[factoryPath];
         }
     };
 
@@ -52,7 +56,7 @@ describe('Jichitai ledger endpoint', function () {
 
     before(async function () {
         database = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
-        for (const table of ['users', 'social_receipts', 'jichitai_ledger_accounts', 'jichitai_fiscal_years', 'jichitai_ledger_entries']) {
+        for (const table of ['users', 'social_receipts', 'social_ledger_accounts', 'social_ledger_fiscal_years', 'social_ledger_entries']) {
             await commands.createTable(table, database, schema[table]);
         }
         models = {Base: {knex: database}};
@@ -60,7 +64,7 @@ describe('Jichitai ledger endpoint', function () {
     });
 
     beforeEach(async function () {
-        for (const table of ['jichitai_ledger_entries', 'jichitai_fiscal_years', 'jichitai_ledger_accounts', 'social_receipts']) {
+        for (const table of ['social_ledger_entries', 'social_ledger_fiscal_years', 'social_ledger_accounts', 'social_receipts']) {
             await database(table).del();
         }
 
@@ -87,11 +91,11 @@ describe('Jichitai ledger endpoint', function () {
                 updated_at: now
             }
         ]);
-        await database('jichitai_fiscal_years').insert([
+        await database('social_ledger_fiscal_years').insert([
             {id: 'fffffffffffffffffffffff1', fiscal_year: 2026, start_month: 4, opening_balance: 0, created_at: now, updated_at: now},
             {id: 'fffffffffffffffffffffff2', fiscal_year: 2025, start_month: 4, opening_balance: 0, created_at: now, updated_at: now}
         ]);
-        await database('jichitai_ledger_accounts').insert([
+        await database('social_ledger_accounts').insert([
             {id: ACCOUNT_2026, name: '会費収入', fiscal_year: 2026, sort_order: 1, created_at: now, updated_at: now},
             {id: ACCOUNT_2025, name: '前年度の科目', fiscal_year: 2025, sort_order: 1, created_at: now, updated_at: now}
         ]);
@@ -120,7 +124,7 @@ describe('Jichitai ledger endpoint', function () {
         const again = await handOff({account_id: ACCOUNT_2026, receipt_id: RECEIPT_CONFIRMED});
         assert.equal(again.id, first.id);
         assert.equal(again.created, false);
-        assert.equal((await database('jichitai_ledger_entries')).length, 1);
+        assert.equal((await database('social_ledger_entries')).length, 1);
     });
 
     it('add: Editor 未満は断る', async function () {
@@ -128,7 +132,7 @@ describe('Jichitai ledger endpoint', function () {
             handOff({account_id: ACCOUNT_2026, receipt_id: RECEIPT_CONFIRMED}, NO_EDIT),
             {errorType: 'NoPermissionError'}
         );
-        assert.equal((await database('jichitai_ledger_entries')).length, 0);
+        assert.equal((await database('social_ledger_entries')).length, 0);
     });
 
     it('add: 無い科目は断る', async function () {
@@ -157,7 +161,7 @@ describe('Jichitai ledger endpoint', function () {
             handOff({account_id: ACCOUNT_2026, entry_date: '2026-02-31', amount: 100, kind: 'expense'}),
             {errorType: 'ValidationError'}
         );
-        await database('jichitai_fiscal_years').where({fiscal_year: 2026}).update({start_month: 1});
+        await database('social_ledger_fiscal_years').where({fiscal_year: 2026}).update({start_month: 1});
         const entry = await handOff({account_id: ACCOUNT_2026, entry_date: '2026-02-10', amount: 500, kind: 'expense'});
         assert.equal(entry.fiscal_year, 2026);
     });
@@ -168,7 +172,7 @@ describe('Jichitai ledger endpoint', function () {
         const again = await api.addAccount.query(staff(USER, {jichitailedger: [{name: '雑費', fiscal_year: 2026}]}));
         assert.equal(again.id, created.id);
         assert.equal(again.created, false);
-        assert.equal((await database('jichitai_ledger_accounts').where({name: '雑費'})).length, 1);
+        assert.equal((await database('social_ledger_accounts').where({name: '雑費'})).length, 1);
     });
 
     it('科目を作る: Editor 未満は 403', async function () {
@@ -179,8 +183,8 @@ describe('Jichitai ledger endpoint', function () {
     });
 
     it('年度の設定が飛んでいても、日付より前で近い年度の開始月を使う', async function () {
-        await database('jichitai_fiscal_years').where({fiscal_year: 2026}).del();
-        await database('jichitai_fiscal_years').insert({id: 'fffffffffffffffffffffff3', fiscal_year: 2027, start_month: 4, opening_balance: 0, created_at: '2026-12-02 00:00:00', updated_at: '2026-12-02 00:00:00'});
+        await database('social_ledger_fiscal_years').where({fiscal_year: 2026}).del();
+        await database('social_ledger_fiscal_years').insert({id: 'fffffffffffffffffffffff3', fiscal_year: 2027, start_month: 4, opening_balance: 0, created_at: '2026-12-02 00:00:00', updated_at: '2026-12-02 00:00:00'});
         const entry = await handOff({account_id: ACCOUNT_2026, entry_date: '2026-05-10', amount: 100, kind: 'expense'});
         assert.equal(entry.fiscal_year, 2026);
         await rejects(
@@ -225,8 +229,8 @@ describe('Jichitai ledger endpoint', function () {
     it('browse/accounts/read: 年度の行・科目・1 行を返す', async function () {
         const entry = await handOff({account_id: ACCOUNT_2026, receipt_id: RECEIPT_CONFIRMED});
 
-        await database('jichitai_fiscal_years').where({fiscal_year: 2026}).del();
-        await database('jichitai_fiscal_years').insert({id: 'fffffffffffffffffff4', fiscal_year: 2026, start_month: 1, opening_balance: 5000, created_at: '2026-12-02 00:00:00', updated_at: '2026-12-02 00:00:00'});
+        await database('social_ledger_fiscal_years').where({fiscal_year: 2026}).del();
+        await database('social_ledger_fiscal_years').insert({id: 'fffffffffffffffffff4', fiscal_year: 2026, start_month: 1, opening_balance: 5000, created_at: '2026-12-02 00:00:00', updated_at: '2026-12-02 00:00:00'});
 
         const list = await api.browse.query(staff(USER, {}, {fiscal_year: '2026'}));
         assert.equal(list.meta.count, 1);
@@ -244,8 +248,8 @@ describe('Jichitai ledger endpoint', function () {
     });
 
     it('browse: 年度行が無い年度は近い開始月を使い、開始残高は流用しない', async function () {
-        await database('jichitai_fiscal_years').del();
-        await database('jichitai_fiscal_years').insert({id: 'fffffffffffffffffff5', fiscal_year: 2025, start_month: 1, opening_balance: 5000, created_at: '2026-12-02 00:00:00', updated_at: '2026-12-02 00:00:00'});
+        await database('social_ledger_fiscal_years').del();
+        await database('social_ledger_fiscal_years').insert({id: 'fffffffffffffffffff5', fiscal_year: 2025, start_month: 1, opening_balance: 5000, created_at: '2026-12-02 00:00:00', updated_at: '2026-12-02 00:00:00'});
         const list = await api.browse.query(staff(USER, {}, {fiscal_year: '2026'}));
         assert.equal(list.meta.fiscal_year, 2026);
         assert.equal(list.meta.start_month, 1);
@@ -253,8 +257,8 @@ describe('Jichitai ledger endpoint', function () {
     });
 
     it('browse: 設定済みの最小年度より前でも空の一覧を返す', async function () {
-        await database('jichitai_fiscal_years').del();
-        await database('jichitai_fiscal_years').insert({id: 'fffffffffffffffffff6', fiscal_year: 2027, start_month: 4, opening_balance: 0, created_at: '2026-12-02 00:00:00', updated_at: '2026-12-02 00:00:00'});
+        await database('social_ledger_fiscal_years').del();
+        await database('social_ledger_fiscal_years').insert({id: 'fffffffffffffffffff6', fiscal_year: 2027, start_month: 4, opening_balance: 0, created_at: '2026-12-02 00:00:00', updated_at: '2026-12-02 00:00:00'});
         const list = await api.browse.query(staff(USER, {}, {fiscal_year: '2020'}));
         assert.equal(list.data.length, 0);
         assert.equal(list.meta.fiscal_year, 2020);
