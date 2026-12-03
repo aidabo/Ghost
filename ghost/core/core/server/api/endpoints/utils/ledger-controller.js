@@ -256,17 +256,25 @@ module.exports = function createLedgerController({tables, docName}) {
                 const parsedOffset = Number.parseInt(frame.options?.offset, 10);
                 const offset = Number.isNaN(parsedOffset) || parsedOffset <= 0 ? 0 : Math.min(parsedOffset, 1000000);
 
+                // 並びは一意に決める（entry_date・created_at は同点になり得るので id を最後に足す。
+                // 同点のままだと LIMIT/OFFSET のページ境界で行が重複・欠落する）
                 const rows = await knex(ENTRY_TABLE)
                     .where({fiscal_year: fiscalYear})
                     .orderBy('entry_date', 'desc')
                     .orderBy('created_at', 'desc')
+                    .orderBy('id', 'desc')
                     .limit(limit)
                     .offset(offset);
 
+                // offset は 0 以下・数字でない値を 0 に丸める（limit と同じ。400 では断らない）
+                const total = Number((await knex(ENTRY_TABLE).where({fiscal_year: fiscalYear}).count({count: '*'}).first())?.count) || 0;
                 return {
                     data: rows.map(formatEntry),
                     meta: {
                         count: rows.length,
+                        total,
+                        limit,
+                        offset,
                         fiscal_year: fiscalYear,
                         start_month: fiscalContext.start_month,
                         opening_balance: fiscalContext.opening_balance

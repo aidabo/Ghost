@@ -196,6 +196,17 @@ describe('Social ledger endpoint', function () {
         assert.equal(page2.data.length, 1);
         assert.notEqual(page1.data[0].id, page2.data[0].id);
         assert.deepEqual([page1.data[0].id, page2.data[0].id].sort(), [first.id, second.id].sort());
+        assert.equal(page1.meta.total, 2);
+        assert.equal(page1.meta.limit, 1);
+        assert.equal(page2.meta.offset, 1);
+    });
+
+    it('browse: 同じ日付・同じ秒の行でも、ページで重複・欠落しない', async function () {
+        const a = await handOff({account_id: ACCOUNT_2026, entry_date: '2026-05-01', amount: 100, kind: 'expense'});
+        const b = await handOff({account_id: ACCOUNT_2026, entry_date: '2026-05-01', amount: 200, kind: 'expense'});
+        const p1 = await api.browse.query(staff(USER, {}, {fiscal_year: '2026', limit: '1', offset: '0'}));
+        const p2 = await api.browse.query(staff(USER, {}, {fiscal_year: '2026', limit: '1', offset: '1'}));
+        assert.deepEqual([p1.data[0].id, p2.data[0].id].sort(), [a.id, b.id].sort());
     });
 
     it('add: 手で入れる収入の行は kind と金額を受け取る', async function () {
