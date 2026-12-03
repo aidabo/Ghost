@@ -52,6 +52,12 @@ const SECONDS_PER_TRANSCRIBED_LINE = 10;
 
 const CHARS_PER_SECOND = {ja: 7, zh: 4.5, ko: 6};
 const DEFAULT_CHARS_PER_SECOND = 14;
+// A narration up to this much longer than the (trimmed) video is still made:
+// the runner holds the video's last frame for the extra seconds (the voice,
+// the lip sync and the captions are all kept). Longer is refused (plan 4.1,
+// the user's decision of 2026-12-03). The same number is in the dialog and the
+// runner (front SCRIPT_OVER_GRACE_SECONDS); a constant, not an env.
+const SCRIPT_OVER_GRACE_SECONDS = 5;
 
 const limits = () => {
     const video = videoLimits();
@@ -350,20 +356,22 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
         }
     });
 
-    // A narration longer than the (trimmed) video would be cut at its end:
-    // refused before anything is made, with the numbers the dialog shows
-    // (plan 4.1). Without a script the runner checks the real voice.
+    // A narration more than SCRIPT_OVER_GRACE_SECONDS longer than the (trimmed)
+    // video is refused before anything is made, with the numbers the dialog
+    // shows (plan 4.1); up to that, the runner holds the last frame. Without a
+    // script the runner checks the real voice.
+    const narration = lines.length ? narrationSeconds(lines, rate) : 0;
     if (lines.length) {
-        const narration = narrationSeconds(lines, rate);
-        if (narration > usedSeconds) {
+        if (narration > usedSeconds + SCRIPT_OVER_GRACE_SECONDS + 1e-9) {
             const over = narration - usedSeconds;
             const base = String(lang || '').toLowerCase().split(/[-_]/)[0];
-            // From the unrounded seconds, at least 1 (never "cut 0 characters").
-            const overChars = Math.max(1, Math.ceil(over * rate / (CHARS_PER_WORD[base] || 1) - 1e-9));
+            // The characters to cut so that it fits within the grace. From the
+            // unrounded seconds, at least 1 (never "cut 0 characters").
+            const overChars = Math.max(1, Math.ceil((over - SCRIPT_OVER_GRACE_SECONDS) * rate / (CHARS_PER_WORD[base] || 1) - 1e-9));
             const overSeconds = Math.max(0.1, round1(over));
             const unit = CHARS_PER_WORD[base] ? 'words' : 'characters';
             throw new errors.ValidationError({
-                message: `The narration (about ${round1(narration)} s) is about ${overSeconds} s longer than the video (${round1(usedSeconds)} s). Cut about ${overChars} ${unit} from the script, or use a longer part of the video.`,
+                message: `The narration (about ${round1(narration)} s) is about ${overSeconds} s longer than the video (${round1(usedSeconds)} s); up to ${SCRIPT_OVER_GRACE_SECONDS} s longer is made by holding the last frame. Cut about ${overChars} ${unit} from the script, or use a longer part of the video.`,
                 code: 'MEDIA_AVATAR_SCRIPT_TOO_LONG',
                 errorDetails: {
                     narration_seconds: round1(narration),
@@ -378,19 +386,25 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
     // The limits after the script check: a narration longer than the video is
     // fixed in the script or the video, never by raising a limit (plan §7).
     // The USD first: the length is derived from it (plan §5).
+    // The finished video is as long as the narration when it runs past the
+    // video (the last frame is held): the limits count those seconds too. The
+    // face (the cost) is already counted from the narration.
     const cost = estimate(avatar, lang);
+    const holdSeconds = Math.max(0, narration - usedSeconds);
+    cost.hold_seconds = round1(holdSeconds);
+    const outputSeconds = usedSeconds + holdSeconds;
     if (cost.total_usd > cfg.maxCostUsd) {
         throw videoLimitsUtil.jobCostError({
             estimateUsd: cost.total_usd,
             maxUsd: cfg.maxCostUsd,
-            estimateSeconds: round1(usedSeconds),
+            estimateSeconds: round1(outputSeconds),
             maxSeconds: cfg.maxVideoSeconds
         });
     }
-    if (usedSeconds > cfg.maxVideoSeconds) {
+    if (outputSeconds > cfg.maxVideoSeconds) {
         throw videoLimitsUtil.tooLongError({
-            message: `The video may be at most ${cfg.maxVideoSeconds} seconds (after trimming).`,
-            estimateSeconds: round1(usedSeconds),
+            message: `The video may be at most ${cfg.maxVideoSeconds} seconds (after trimming, with the held last frame).`,
+            estimateSeconds: round1(outputSeconds),
             maxSeconds: cfg.maxVideoSeconds
         });
     }
@@ -406,5 +420,6 @@ module.exports = {
     estimate,
     narrationSeconds,
     narrationPlan,
+    SCRIPT_OVER_GRACE_SECONDS,
     limits
 };
