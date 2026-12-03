@@ -1458,11 +1458,8 @@ module.exports = {
         ]
     },
 
-    // 自治会の出納帳。計画: receipts-common-plan 10.16（段階 5a）。
-    // migration: 2026-12-02-00-00-03-add-jichitai-ledger-tables.js
-    // 科目。年度ごとに名前・並び順を持つ（資料の 22 科目が初期値）。
     // 出納帳（全テナント共通。段階 5d-1 で jichitai_* から広げた）。
-    // 列の形は jichitai_ledger_* と同じ。migration: 2026-12-03-00-00-00-add-social-ledger-tables.js
+    // 列の形は旧 jichitai_ledger_* と同じ（旧表は 5d-3 で削除）。migration: 2026-12-03-00-00-00-add-social-ledger-tables.js
     social_ledger_accounts: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
         name: {type: 'string', maxlength: 100, nullable: false},
