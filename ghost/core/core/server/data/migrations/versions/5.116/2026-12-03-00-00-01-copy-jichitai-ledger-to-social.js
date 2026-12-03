@@ -1,4 +1,5 @@
 const logging = require('@tryghost/logging');
+const errors = require('@tryghost/errors');
 const {createNonTransactionalMigration} = require('../../utils');
 
 // 自治会の出納帳（jichitai_*）の行を、全テナント共通の出納帳（social_*）へ写す。
@@ -32,8 +33,15 @@ const copyTable = async (connection, index) => {
         return;
     }
     const [source, target] = TABLES[index];
-    if (!(await connection.schema.hasTable(source)) || !(await connection.schema.hasTable(target))) {
+    const hasSource = await connection.schema.hasTable(source);
+    const hasTarget = await connection.schema.hasTable(target);
+    if (!hasSource) {
+        // 旧表が無い（新しい DB）: 写すものが無い
         return copyTable(connection, index + 1);
+    }
+    if (!hasTarget) {
+        // 旧表はあるのに写す先が無い。このまま進むと drop でデータを失うので止める
+        throw new errors.InternalServerError({message: `Cannot copy ${source}: ${target} does not exist.`});
     }
     const existing = await connection(target).select('id');
     const seen = new Set(existing.map(row => String(row.id)));
@@ -45,11 +53,17 @@ const copyTable = async (connection, index) => {
     return copyTable(connection, index + 1);
 };
 
-module.exports = createNonTransactionalMigration(
+// drop（5d-3）からも呼ぶ: 消す前に、写っていない行が残っていないかをもう一度確かめる。
+const copyJichitaiLedgerToSocial = connection => copyTable(connection, 0);
+
+const migration = createNonTransactionalMigration(
     async function up(connection) {
-        return copyTable(connection, 0);
+        return copyJichitaiLedgerToSocial(connection);
     },
     async function down() {
-        // 戻さない（複写のあとは **social_ledger_* が正**。旧 jichitai_* は 5d-3 の削除まで残す（戻すとき用）。新表の行は消さない）
+        // 戻さない。複写のあとは **social_ledger_* が正**で、旧 jichitai_* は 5d-3 で削除する
+        // （5d-3 のあとは旧表が無いので、この migration を戻してもデータは戻らない）。新表の行は消さない
     }
 );
+migration.copyJichitaiLedgerToSocial = copyJichitaiLedgerToSocial;
+module.exports = migration;
