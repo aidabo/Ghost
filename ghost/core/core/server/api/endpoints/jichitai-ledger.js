@@ -108,11 +108,15 @@ const deriveFiscalYear = (day, startMonth = DEFAULT_START_MONTH) => {
 // 4. 設定したどの年度より前 → 422（entryDateBeforeYears）。年度の行が 1 つも無ければ既定の 4 月。
 const fiscalYearFor = async (day) => {
     const rows = await models.Base.knex(FISCAL_YEAR_TABLE)
-        .select('fiscal_year', 'start_month')
+        .select('fiscal_year', 'start_month', 'opening_balance')
         .orderBy('fiscal_year', 'desc');
     for (const row of rows) {
         if (deriveFiscalYear(day, row.start_month) === Number(row.fiscal_year)) {
-            return Number(row.fiscal_year);
+            return {
+                fiscal_year: Number(row.fiscal_year),
+                start_month: startMonthOf(row.start_month),
+                opening_balance: Number(row.opening_balance || 0)
+            };
         }
     }
     // 年度の設定はあるが、どの年度にも当てはまらない（設定の範囲外）。
@@ -122,13 +126,17 @@ const fiscalYearFor = async (day) => {
     for (const row of rows) {
         const start = new Date(Date.UTC(Number(row.fiscal_year), startMonthOf(row.start_month) - 1, 1));
         if (start <= dayDate) {
-            return deriveFiscalYear(day, row.start_month);
+            return {
+                fiscal_year: deriveFiscalYear(day, row.start_month),
+                start_month: startMonthOf(row.start_month),
+                opening_balance: 0
+            };
         }
     }
     if (rows.length > 0) {
         throw new errors.ValidationError({message: message.entryDateBeforeYears});
     }
-    return deriveFiscalYear(day);
+    return {fiscal_year: deriveFiscalYear(day), start_month: DEFAULT_START_MONTH, opening_balance: 0};
 };
 
 const formatEntry = row => ({
@@ -147,6 +155,27 @@ const formatEntry = row => ({
     created_at: row.created_at,
     updated_at: row.updated_at
 });
+
+const browseFiscalContextFor = async (requestedYear) => {
+    const knex = models.Base.knex;
+    const exact = await knex(FISCAL_YEAR_TABLE).where({fiscal_year: requestedYear}).first();
+    if (exact) {
+        return {
+            fiscal_year: requestedYear,
+            start_month: startMonthOf(exact.start_month),
+            opening_balance: Number(exact.opening_balance || 0)
+        };
+    }
+    const previous = await knex(FISCAL_YEAR_TABLE)
+        .where('fiscal_year', '<=', requestedYear)
+        .orderBy('fiscal_year', 'desc')
+        .first();
+    return {
+        fiscal_year: requestedYear,
+        start_month: startMonthOf(previous?.start_month),
+        opening_balance: 0
+    };
+};
 
 const formatFiscalYear = row => ({
     id: row.id,
@@ -201,12 +230,14 @@ const controller = {
             const knex = models.Base.knex;
 
             const rawYear = frame.options?.fiscal_year;
-            let fiscalYear;
+            let fiscalContext;
             if (rawYear === undefined || rawYear === null || rawYear === '') {
-                fiscalYear = await fiscalYearFor(today());
+                fiscalContext = await fiscalYearFor(today());
             } else {
-                fiscalYear = parseFiscalYear(rawYear);
+                const requestedYear = parseFiscalYear(rawYear);
+                fiscalContext = await browseFiscalContextFor(requestedYear);
             }
+            const fiscalYear = fiscalContext.fiscal_year;
 
             const parsedLimit = Number.parseInt(frame.options?.limit, 10);
             const limit = Number.isNaN(parsedLimit) || parsedLimit <= 0 ? 100 : Math.min(parsedLimit, 500);
@@ -219,7 +250,12 @@ const controller = {
 
             return {
                 data: rows.map(formatEntry),
-                meta: {count: rows.length}
+                meta: {
+                    count: rows.length,
+                    fiscal_year: fiscalYear,
+                    start_month: fiscalContext.start_month,
+                    opening_balance: fiscalContext.opening_balance
+                }
             };
         }
     },
@@ -451,7 +487,7 @@ const controller = {
                 source = 'manual';
             }
 
-            const fiscalYear = await fiscalYearFor(entryDate);
+            const fiscalYear = (await fiscalYearFor(entryDate)).fiscal_year;
             await requireAccount(accountId, fiscalYear);
 
             const id = ObjectId().toHexString();
