@@ -178,6 +178,14 @@ describe('staff-scope', function () {
         assert.equal(await scope.isEditorOrAbove('author'), false);
         assert.equal(await scope.isEditorOrAbove('contrib'), false);
         assert.equal(await scope.isEditorOrAbove(null), false);
+        // ひな型を変えられるのは Owner / Administrator（legacy Admin も）だけ。Super Editor は不可
+        assert.equal(await scope.isOwnerOrAdmin('owner'), true);
+        assert.equal(await scope.isOwnerOrAdmin('admin'), true);
+        assert.equal(await scope.isOwnerOrAdmin('legacy'), true);
+        assert.equal(await scope.isOwnerOrAdmin('se'), false);
+        assert.equal(await scope.isOwnerOrAdmin('se-admin'), true);
+        assert.equal(await scope.isOwnerOrAdmin('editor'), false);
+        assert.equal(await scope.isOwnerOrAdmin(null), false);
     });
 
     it('builds an NQL scope a caller filter cannot widen', function () {

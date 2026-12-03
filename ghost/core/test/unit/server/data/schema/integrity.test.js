@@ -35,7 +35,7 @@ const validateRouteSettings = require('../../../../../core/server/services/route
  */
 describe('DB version integrity', function () {
     // Only these variables should need updating
-    const currentSchemaHash = 'a2fa14f13afe803ceba5d99fe7a78e72';
+    const currentSchemaHash = '6b7d706ec31eb10ee628fe0329d35cc9';
     const currentFixturesHash = '2c3a752fe27ef0e4943c2bd6c29a7a51';
     const currentSettingsHash = 'bc5f0d5ed8bd0cfdf988a1a7e5d66f20';
     const currentRoutesHash = '3d180d52c663d173a6be791ef411ed01';

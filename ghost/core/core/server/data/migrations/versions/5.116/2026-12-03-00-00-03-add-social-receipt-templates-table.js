@@ -5,7 +5,7 @@ const {addTable} = require('../../utils');
 module.exports = addTable('social_receipt_templates', {
     id: {type: 'string', maxlength: 24, nullable: false, primary: true},
     singleton: {type: 'integer', nullable: false, defaultTo: 1},
-    format_json: {type: 'text', maxlength: 100000, nullable: false},
+    format_json: {type: 'text', maxlength: 1000000, fieldtype: 'medium', nullable: false},
     template_asset_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'social_media_assets.id', setNullDelete: true},
     updated_by_user_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'users.id', setNullDelete: true},
     created_at: {type: 'dateTime', nullable: false},

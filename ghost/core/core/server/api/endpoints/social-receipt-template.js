@@ -23,7 +23,8 @@ const message = {
     formatTooLarge: `format_json is larger than ${MAX_FORMAT_JSON} characters.`,
     assetRequired: 'template_asset_id is required (an uploaded .xlsx in the gallery).',
     assetNotFound: 'Template asset not found.',
-    assetNotXlsx: 'The template asset must be an .xlsx file.'
+    assetNotXlsx: 'The template asset must be an .xlsx file.',
+    assetNotOwned: 'The template asset must be the .xlsx you uploaded yourself.'
 };
 
 const isId = value => /^[0-9a-f]{24}$/i.test(String(value || ''));
@@ -62,18 +63,27 @@ const parseFormatJson = (value) => {
     return text;
 };
 
-const formatTemplate = row => (row ? {
+const formatTemplate = (row, asset) => (row ? {
     id: row.id,
     format_json: row.format_json,
     template_asset_id: row.template_asset_id || null,
+    // 管理画面で ID ではなくファイル名で見せる
+    asset_filename: asset?.original_filename || null,
     updated_by_user_id: row.updated_by_user_id || null,
     created_at: row.created_at,
     updated_at: row.updated_at
 } : null);
 
 const readRow = async () => {
-    const row = await models.Base.knex(TABLE).where({singleton: 1}).first();
-    return formatTemplate(row);
+    const knex = models.Base.knex;
+    const row = await knex(TABLE).where({singleton: 1}).first();
+    if (!row) {
+        return null;
+    }
+    const asset = row.template_asset_id
+        ? await knex('social_media_assets').where({id: row.template_asset_id}).first('original_filename')
+        : null;
+    return formatTemplate(row, asset);
 };
 
 /** @type {import('@tryghost/api-framework').Controller} */
@@ -106,12 +116,16 @@ const controller = {
                 throw new errors.ValidationError({message: message.assetRequired});
             }
             const knex = models.Base.knex;
-            const asset = await knex('social_media_assets').where({id: assetId}).first('id', 'asset_type', 'original_filename');
+            const asset = await knex('social_media_assets').where({id: assetId}).first('id', 'user_id', 'asset_type', 'original_filename');
             if (!asset) {
                 throw new errors.NotFoundError({message: message.assetNotFound});
             }
             if (String(asset.asset_type || '') !== 'file' || !/\.xlsx$/i.test(String(asset.original_filename || ''))) {
                 throw new errors.ValidationError({message: message.assetNotXlsx});
+            }
+            // あげた本人の gallery のものだけ（他の人・グループの asset を指させない）
+            if (String(asset.user_id || '') !== String(userId)) {
+                throw new errors.NoPermissionError({message: message.assetNotOwned});
             }
             const now = nowSql();
             // 初回は作る・2 回目からは 1 行を更新（MySQL と SQLite のどちらも knex が面倒を見る）

@@ -70,9 +70,9 @@ describe('Social receipt template endpoint', function () {
     beforeEach(async function () {
         await database('social_receipt_templates').del();
         await database('social_media_assets').del();
-        const asset = (id, filename) => ({
+        const asset = (id, filename, owner = OWNER) => ({
             id,
-            user_id: OWNER,
+            user_id: owner,
             group_id: null,
             owner_scope: 'user',
             storage_key: `gallery/${id}.xlsx`,
@@ -82,9 +82,9 @@ describe('Social receipt template endpoint', function () {
             created_at: '2026-01-01 00:00:00'
         });
         await database('social_media_assets').insert([
-            asset(ASSET, 'template.xlsx'),
-            asset(ASSET_2, 'template-2.xlsx'),
-            asset(NOT_XLSX, 'receipt.pdf')
+            asset(ASSET, 'template.xlsx', OWNER),
+            asset(ASSET_2, 'template-2.xlsx', ADMIN),
+            asset(NOT_XLSX, 'receipt.pdf', ADMIN)
         ]);
     });
 
@@ -107,32 +107,36 @@ describe('Social receipt template endpoint', function () {
     it('Owner が上げると 1 行でき、Administrator の上げ直しは同じ 1 行を更新する', async function () {
         const first = await api.edit.query(staff(OWNER, {socialreceipttemplates: [{format_json: FORMAT, template_asset_id: ASSET}]}));
         assert.equal(first.template_asset_id, ASSET);
+        assert.equal(first.asset_filename, 'template.xlsx');
         assert.equal(first.updated_by_user_id, OWNER);
         assert.equal((await templateRows()).length, 1);
 
         const second = await api.edit.query(staff(ADMIN, {socialreceipttemplates: [{format_json: FORMAT.replace('支払先', '宛名'), template_asset_id: ASSET_2}]}));
         assert.equal(second.template_asset_id, ASSET_2);
+        assert.equal(second.asset_filename, 'template-2.xlsx');
         assert.equal(second.updated_by_user_id, ADMIN);
         assert.match(second.format_json, /宛名/);
         assert.equal((await templateRows()).length, 1);
         assert.equal((await api.read.query(staff(EDITOR))).template_asset_id, ASSET_2);
     });
 
-    it('対応表の形・asset の種類を確かめる（JSON・columns・xlsx）', async function () {
-        await rejects(api.edit.query(staff(ADMIN, {socialreceipttemplates: [{format_json: 'not json', template_asset_id: ASSET}]})), {errorType: 'ValidationError'});
-        await rejects(api.edit.query(staff(ADMIN, {socialreceipttemplates: [{format_json: JSON.stringify({columns: []}), template_asset_id: ASSET}]})), {errorType: 'ValidationError'});
+    it('対応表の形・asset の種類・持ち主を確かめる（JSON・columns・xlsx・自分が上げたもの）', async function () {
+        await rejects(api.edit.query(staff(ADMIN, {socialreceipttemplates: [{format_json: 'not json', template_asset_id: ASSET_2}]})), {errorType: 'ValidationError'});
+        await rejects(api.edit.query(staff(ADMIN, {socialreceipttemplates: [{format_json: JSON.stringify({columns: []}), template_asset_id: ASSET_2}]})), {errorType: 'ValidationError'});
         await rejects(api.edit.query(staff(ADMIN, {socialreceipttemplates: [{format_json: FORMAT, template_asset_id: 'bad'}]})), {errorType: 'ValidationError'});
         await rejects(api.edit.query(staff(ADMIN, {socialreceipttemplates: [{format_json: FORMAT, template_asset_id: 'e'.repeat(24)}]})), {errorType: 'NotFoundError'});
         await rejects(api.edit.query(staff(ADMIN, {socialreceipttemplates: [{format_json: FORMAT, template_asset_id: NOT_XLSX}]})), {errorType: 'ValidationError'});
+        // 他の人が上げた asset は指せない
+        await rejects(api.edit.query(staff(ADMIN, {socialreceipttemplates: [{format_json: FORMAT, template_asset_id: ASSET}]})), {errorType: 'NoPermissionError'});
         assert.equal((await templateRows()).length, 0);
     });
 
     it('戻す（DELETE）は行を消すだけで、asset は消さない', async function () {
-        await api.edit.query(staff(ADMIN, {socialreceipttemplates: [{format_json: FORMAT, template_asset_id: ASSET}]}));
+        await api.edit.query(staff(ADMIN, {socialreceipttemplates: [{format_json: FORMAT, template_asset_id: ASSET_2}]}));
         await api.destroy.query(staff(OWNER));
         assert.equal((await templateRows()).length, 0);
         assert.equal(await api.read.query(staff(EDITOR)), null);
-        assert.ok(await database('social_media_assets').where({id: ASSET}).first());
+        assert.ok(await database('social_media_assets').where({id: ASSET_2}).first());
     });
 
     it('ルートは /:id より前に登録されている（template を id として拾わない）', function () {
