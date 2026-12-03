@@ -4,88 +4,50 @@ const ObjectId = require('bson-objectid').default;
 const models = require('../../../models');
 const {isEditorOrAbove} = require('./staff-scope');
 
-// 出納帳の口（全テナント共通。計画: receipts-common-plan 10.16（段階 5a・5d-1））。
-// 表の名前と docName だけを差し替えて、自治会（jichitai_*）と共通（social_*）で同じ中身を使う。
-// - 確定した領収書（social_receipts）を 1 枚ずつ受け取る。receipt_id の一意で二重を防ぐ
-//   （2 回目は 200 で同じ行を返す。created は host が 200/201 を決める印）。
-// - 領収書から渡すときの金額は確定額（税込）だけ。画面からは受け取らない
-// - 年度は entry_date と対象の年度表の start_month（既定 4 月）で決める。
-//   科目は同じ年度のものだけを使える
-// - 手で入れる行（manual）だけ kind（expense / income）と金額を受け取る
-// - staff（Editor 以上）のセッションだけ。会員・ゲストは触れない
-
-const RECEIPT_TABLE = 'social_receipts';
-const DEFAULT_START_MONTH = 4;
-const MAX_AMOUNT = 1000000000;
-const KINDS = new Set(['expense', 'income']);
-
-const message = {
-    userRequired: 'No login user authentication.',
-    editorRequired: 'You are not allowed to use the ledger (Editor or above).',
-    notFound: 'Ledger entry not found.',
-    receiptRequired: 'receipt_id must be a 24-character id.',
-    receiptNotFound: 'Receipt not found.',
-    receiptNotConfirmed: 'Only a confirmed receipt can be handed off to the ledger.',
-    receiptAmountMissing: 'The receipt has no amount.',
-    accountNotFound: 'Ledger account not found.',
-    accountYearMismatch: 'The account belongs to a different fiscal year.',
-    amountRequired: 'amount is required.',
-    amountInvalid: 'amount must be a non-negative integer.',
-    kindInvalid: 'kind must be expense or income.',
-    entryDateRequired: 'entry_date is required (YYYY-MM-DD).',
-    fiscalYearInvalid: 'fiscal_year must be an integer between 2000 and 2100.',
-    startMonthInvalid: 'start_month must be 1..12.',
-    openingBalanceInvalid: `opening_balance must be an integer within ±${MAX_AMOUNT}.`,
-    entryDateBeforeYears: 'entry_date is before the configured fiscal years.'
-};
-
-const nowSql = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
-// 日本時間の今日（UTC の 0〜9 時に前日にならない）
-const today = () => new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Tokyo'}).format(new Date());
-
-const currentUserId = frame => frame.options?.context?.user || null;
-
-const isDay = (value) => {
-    const text = String(value || '');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
-        return false;
-    }
-    const [year, month, day] = text.split('-').map(Number);
-    const date = new Date(Date.UTC(year, month - 1, day));
-    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
-};
-const isId = value => /^[0-9a-f]{24}$/i.test(String(value || ''));
-
-const textOrNull = (value, max, field) => {
-    if (value === null || value === undefined) {
-        return null;
-    }
-    const text = String(value).trim();
-    if (text.length > max) {
-        throw new errors.ValidationError({message: `${field} is too long.`});
-    }
-    return text || null;
-};
-
-const startMonthOf = (value) => {
-    const month = Number(value);
-    return Number.isInteger(month) && month >= 1 && month <= 12 ? month : DEFAULT_START_MONTH;
-};
-
-// 年度の導出: start_month が 4 なら 4 月〜翌 3 月が同じ年度。
-const deriveFiscalYear = (day, startMonth = DEFAULT_START_MONTH) => {
-    const [year, month] = String(day).split('-').map(Number);
-    return month >= startMonthOf(startMonth) ? year : year - 1;
-};
-
-/**
- * 表の名前と docName を受け取って、出納帳の controller を作る。
- * @param {{tables: {accounts: string, entries: string, years: string}, docName: string}} config
- */
+// 全テナント共通の出納帳の口。表の名前と docName だけを呼び出し側が決める。
 module.exports = function createLedgerController({tables, docName}) {
+    // 自治会の出納帳の口。計画: receipts-common-plan 10.16（段階 5a）。
+    // - 確定した領収書（social_receipts）を 1 枚ずつ受け取る。receipt_id の一意で二重を防ぐ
+    //   （2 回目は 200 で同じ行を返す。created は host が 200/201 を決める印）。
+    // - 領収書から渡すときの金額は確定額（税込）だけ。画面からは受け取らない
+    // - 年度は entry_date と jichitai_fiscal_years.start_month（既定 4 月）で決める。
+    //   科目は同じ年度のものだけを使える
+    // - 手で入れる行（manual）だけ kind（expense / income）と金額を受け取る
+    // - staff（Editor 以上）のセッションだけ。会員・ゲストは触れない
+
     const ENTRY_TABLE = tables.entries;
     const ACCOUNT_TABLE = tables.accounts;
     const FISCAL_YEAR_TABLE = tables.years;
+    const RECEIPT_TABLE = 'social_receipts';
+    const DEFAULT_START_MONTH = 4;
+    const MAX_AMOUNT = 1000000000;
+    const KINDS = new Set(['expense', 'income']);
+
+    const message = {
+        userRequired: 'No login user authentication.',
+        editorRequired: 'You are not allowed to use the jichitai ledger (Editor or above).',
+        notFound: 'Ledger entry not found.',
+        receiptRequired: 'receipt_id must be a 24-character id.',
+        receiptNotFound: 'Receipt not found.',
+        receiptNotConfirmed: 'Only a confirmed receipt can be handed off to the ledger.',
+        receiptAmountMissing: 'The receipt has no amount.',
+        accountNotFound: 'Ledger account not found.',
+        accountYearMismatch: 'The account belongs to a different fiscal year.',
+        amountRequired: 'amount is required.',
+        amountInvalid: 'amount must be a non-negative integer.',
+        kindInvalid: 'kind must be expense or income.',
+        entryDateRequired: 'entry_date is required (YYYY-MM-DD).',
+        fiscalYearInvalid: 'fiscal_year must be an integer between 2000 and 2100.',
+        startMonthInvalid: 'start_month must be 1..12.',
+        openingBalanceInvalid: `opening_balance must be an integer within ±${MAX_AMOUNT}.`,
+        entryDateBeforeYears: 'entry_date is before the configured fiscal years.'
+    };
+
+    const nowSql = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
+    // 日本時間の今日（UTC の 0〜9 時に前日にならない）
+    const today = () => new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Tokyo'}).format(new Date());
+
+    const currentUserId = frame => frame.options?.context?.user || null;
 
     /** staff（Editor 以上）だけ。開いていない役割は 403。 */
     const requireEditor = async (frame) => {
@@ -108,6 +70,39 @@ module.exports = function createLedgerController({tables, docName}) {
         return year;
     };
 
+    const isDay = (value) => {
+        const text = String(value || '');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+            return false;
+        }
+        const [year, month, day] = text.split('-').map(Number);
+        const date = new Date(Date.UTC(year, month - 1, day));
+        return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+    };
+    const isId = value => /^[0-9a-f]{24}$/i.test(String(value || ''));
+
+    const textOrNull = (value, max, field) => {
+        if (value === null || value === undefined) {
+            return null;
+        }
+        const text = String(value).trim();
+        if (text.length > max) {
+            throw new errors.ValidationError({message: `${field} is too long.`});
+        }
+        return text || null;
+    };
+
+    const startMonthOf = (value) => {
+        const month = Number(value);
+        return Number.isInteger(month) && month >= 1 && month <= 12 ? month : DEFAULT_START_MONTH;
+    };
+
+    // 年度の導出: start_month が 4 なら 4 月〜翌 3 月が同じ年度。
+    const deriveFiscalYear = (day, startMonth = DEFAULT_START_MONTH) => {
+        const [year, month] = String(day).split('-').map(Number);
+        return month >= startMonthOf(startMonth) ? year : year - 1;
+    };
+
     // 年度の決まりを引く。分かれ方は 4 通り:
     // 1. 当てはまる年度の行がある → その年度
     // 2. 複数の年度に当てはまる（開始月が年度ごとに違う） → fiscal_year の大きい方（新しい年度）
@@ -115,11 +110,15 @@ module.exports = function createLedgerController({tables, docName}) {
     // 4. 設定したどの年度より前 → 422（entryDateBeforeYears）。年度の行が 1 つも無ければ既定の 4 月。
     const fiscalYearFor = async (day) => {
         const rows = await models.Base.knex(FISCAL_YEAR_TABLE)
-            .select('fiscal_year', 'start_month')
+            .select('fiscal_year', 'start_month', 'opening_balance')
             .orderBy('fiscal_year', 'desc');
         for (const row of rows) {
             if (deriveFiscalYear(day, row.start_month) === Number(row.fiscal_year)) {
-                return Number(row.fiscal_year);
+                return {
+                    fiscal_year: Number(row.fiscal_year),
+                    start_month: startMonthOf(row.start_month),
+                    opening_balance: Number(row.opening_balance || 0)
+                };
             }
         }
         // 年度の設定はあるが、どの年度にも当てはまらない（設定の範囲外）。
@@ -129,13 +128,17 @@ module.exports = function createLedgerController({tables, docName}) {
         for (const row of rows) {
             const start = new Date(Date.UTC(Number(row.fiscal_year), startMonthOf(row.start_month) - 1, 1));
             if (start <= dayDate) {
-                return deriveFiscalYear(day, row.start_month);
+                return {
+                    fiscal_year: deriveFiscalYear(day, row.start_month),
+                    start_month: startMonthOf(row.start_month),
+                    opening_balance: 0
+                };
             }
         }
         if (rows.length > 0) {
             throw new errors.ValidationError({message: message.entryDateBeforeYears});
         }
-        return deriveFiscalYear(day);
+        return {fiscal_year: deriveFiscalYear(day), start_month: DEFAULT_START_MONTH, opening_balance: 0};
     };
 
     const formatEntry = row => ({
@@ -154,6 +157,27 @@ module.exports = function createLedgerController({tables, docName}) {
         created_at: row.created_at,
         updated_at: row.updated_at
     });
+
+    const browseFiscalContextFor = async (requestedYear) => {
+        const knex = models.Base.knex;
+        const exact = await knex(FISCAL_YEAR_TABLE).where({fiscal_year: requestedYear}).first();
+        if (exact) {
+            return {
+                fiscal_year: requestedYear,
+                start_month: startMonthOf(exact.start_month),
+                opening_balance: Number(exact.opening_balance || 0)
+            };
+        }
+        const previous = await knex(FISCAL_YEAR_TABLE)
+            .where('fiscal_year', '<=', requestedYear)
+            .orderBy('fiscal_year', 'desc')
+            .first();
+        return {
+            fiscal_year: requestedYear,
+            start_month: startMonthOf(previous?.start_month),
+            opening_balance: 0
+        };
+    };
 
     const formatFiscalYear = row => ({
         id: row.id,
@@ -196,6 +220,16 @@ module.exports = function createLedgerController({tables, docName}) {
     };
 
     /** @type {import('@tryghost/api-framework').Controller} */
+    // 本文のキーは新口が socialledger、旧口が jichitailedger（移行の間は両方をこの 1 か所で受ける）。
+    const getPayload = (frame) => {
+        const data = frame.data || {};
+        const wrapped = data.socialledger?.[0] || data.jichitailedger?.[0];
+        if (wrapped && typeof wrapped === 'object') {
+            return wrapped;
+        }
+        return data.socialledger || data.jichitailedger ? {} : data;
+    };
+
     const controller = {
         docName,
 
@@ -208,12 +242,14 @@ module.exports = function createLedgerController({tables, docName}) {
                 const knex = models.Base.knex;
 
                 const rawYear = frame.options?.fiscal_year;
-                let fiscalYear;
+                let fiscalContext;
                 if (rawYear === undefined || rawYear === null || rawYear === '') {
-                    fiscalYear = await fiscalYearFor(today());
+                    fiscalContext = await fiscalYearFor(today());
                 } else {
-                    fiscalYear = parseFiscalYear(rawYear);
+                    const requestedYear = parseFiscalYear(rawYear);
+                    fiscalContext = await browseFiscalContextFor(requestedYear);
                 }
+                const fiscalYear = fiscalContext.fiscal_year;
 
                 const parsedLimit = Number.parseInt(frame.options?.limit, 10);
                 const limit = Number.isNaN(parsedLimit) || parsedLimit <= 0 ? 100 : Math.min(parsedLimit, 500);
@@ -226,7 +262,12 @@ module.exports = function createLedgerController({tables, docName}) {
 
                 return {
                     data: rows.map(formatEntry),
-                    meta: {count: rows.length}
+                    meta: {
+                        count: rows.length,
+                        fiscal_year: fiscalYear,
+                        start_month: fiscalContext.start_month,
+                        opening_balance: fiscalContext.opening_balance
+                    }
                 };
             }
         },
@@ -258,8 +299,7 @@ module.exports = function createLedgerController({tables, docName}) {
             permissions: false,
             async query(frame) {
                 await requireEditor(frame);
-                const wrapped = frame.data?.[docName]?.[0];
-                const payload = wrapped && typeof wrapped === 'object' ? wrapped : (frame.data || {});
+                const payload = getPayload(frame);
                 const name = String(payload.name || '').trim();
                 if (!name || name.length > 100) {
                     throw new errors.ValidationError({message: 'name is required.'});
@@ -315,8 +355,7 @@ module.exports = function createLedgerController({tables, docName}) {
             permissions: false,
             async query(frame) {
                 await requireEditor(frame);
-                const wrapped = frame.data?.[docName]?.[0];
-                const payload = wrapped && typeof wrapped === 'object' ? wrapped : (frame.data || {});
+                const payload = getPayload(frame);
                 const fiscalYear = parseFiscalYear(payload.fiscal_year);
                 const rawStartMonth = payload.start_month;
                 const hasStartMonth = rawStartMonth !== undefined && rawStartMonth !== null && rawStartMonth !== '';
@@ -395,7 +434,7 @@ module.exports = function createLedgerController({tables, docName}) {
             async query(frame) {
                 const userId = await requireEditor(frame);
                 const knex = models.Base.knex;
-                const payload = frame.data[docName]?.[0] || {};
+                const payload = getPayload(frame);
 
                 const accountId = payload.account_id === null || payload.account_id === undefined
                     ? ''
@@ -458,7 +497,7 @@ module.exports = function createLedgerController({tables, docName}) {
                     source = 'manual';
                 }
 
-                const fiscalYear = await fiscalYearFor(entryDate);
+                const fiscalYear = (await fiscalYearFor(entryDate)).fiscal_year;
                 await requireAccount(accountId, fiscalYear);
 
                 const id = ObjectId().toHexString();

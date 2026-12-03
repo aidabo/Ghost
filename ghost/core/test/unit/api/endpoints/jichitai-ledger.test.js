@@ -229,8 +229,8 @@ describe('Jichitai ledger endpoint', function () {
     it('browse/accounts/read: 年度の行・科目・1 行を返す', async function () {
         const entry = await handOff({account_id: ACCOUNT_2026, receipt_id: RECEIPT_CONFIRMED});
 
-        await database('jichitai_fiscal_years').where({fiscal_year: 2026}).del();
-        await database('jichitai_fiscal_years').insert({id: 'fffffffffffffffffff4', fiscal_year: 2026, start_month: 1, opening_balance: 5000, created_at: '2026-12-02 00:00:00', updated_at: '2026-12-02 00:00:00'});
+        await database('social_ledger_fiscal_years').where({fiscal_year: 2026}).del();
+        await database('social_ledger_fiscal_years').insert({id: 'fffffffffffffffffff4', fiscal_year: 2026, start_month: 1, opening_balance: 5000, created_at: '2026-12-02 00:00:00', updated_at: '2026-12-02 00:00:00'});
 
         const list = await api.browse.query(staff(USER, {}, {fiscal_year: '2026'}));
         assert.equal(list.meta.count, 1);
@@ -248,8 +248,8 @@ describe('Jichitai ledger endpoint', function () {
     });
 
     it('browse: 年度行が無い年度は近い開始月を使い、開始残高は流用しない', async function () {
-        await database('jichitai_fiscal_years').del();
-        await database('jichitai_fiscal_years').insert({id: 'fffffffffffffffffff5', fiscal_year: 2025, start_month: 1, opening_balance: 5000, created_at: '2026-12-02 00:00:00', updated_at: '2026-12-02 00:00:00'});
+        await database('social_ledger_fiscal_years').del();
+        await database('social_ledger_fiscal_years').insert({id: 'fffffffffffffffffff5', fiscal_year: 2025, start_month: 1, opening_balance: 5000, created_at: '2026-12-02 00:00:00', updated_at: '2026-12-02 00:00:00'});
         const list = await api.browse.query(staff(USER, {}, {fiscal_year: '2026'}));
         assert.equal(list.meta.fiscal_year, 2026);
         assert.equal(list.meta.start_month, 1);
@@ -257,8 +257,8 @@ describe('Jichitai ledger endpoint', function () {
     });
 
     it('browse: 設定済みの最小年度より前でも空の一覧を返す', async function () {
-        await database('jichitai_fiscal_years').del();
-        await database('jichitai_fiscal_years').insert({id: 'fffffffffffffffffff6', fiscal_year: 2027, start_month: 4, opening_balance: 0, created_at: '2026-12-02 00:00:00', updated_at: '2026-12-02 00:00:00'});
+        await database('social_ledger_fiscal_years').del();
+        await database('social_ledger_fiscal_years').insert({id: 'fffffffffffffffffff6', fiscal_year: 2027, start_month: 4, opening_balance: 0, created_at: '2026-12-02 00:00:00', updated_at: '2026-12-02 00:00:00'});
         const list = await api.browse.query(staff(USER, {}, {fiscal_year: '2020'}));
         assert.equal(list.data.length, 0);
         assert.equal(list.meta.fiscal_year, 2020);
