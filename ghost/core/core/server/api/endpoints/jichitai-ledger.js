@@ -59,6 +59,7 @@ const requireEditor = async (frame) => {
     return userId;
 };
 
+// 年度は 2000〜2100 だけ。範囲外は 422（browse でも空の一覧ではなく断る）。
 const parseFiscalYear = (value) => {
     const year = Number(value);
     if (!Number.isInteger(year) || year < 2000 || year > 2100) {
@@ -335,6 +336,10 @@ const controller = {
                 }
                 if (hasOpeningBalance) {
                     update.opening_balance = openingBalance;
+                }
+                if (!hasStartMonth && !hasOpeningBalance) {
+                    // 何も渡されていない: updated_at だけ書き換えず、そのまま返す
+                    return {...formatFiscalYear(existing), created: false};
                 }
                 await knex(FISCAL_YEAR_TABLE).where({id: existing.id}).update(update);
                 return {...formatFiscalYear(await knex(FISCAL_YEAR_TABLE).where({id: existing.id}).first()), created: false};
