@@ -64,6 +64,9 @@ async function collectStaffEmails(propertyIds, agentUserId) {
             .join('users as u', 's.user_id', 'u.id')
             .whereIn('s.property_id', propertyIds)
             .whereNotNull('u.email')
+            .orderBy('s.property_id', 'asc')
+            .orderBy('s.is_primary', 'desc')
+            .orderBy('s.sort_order', 'asc')
             .select('s.property_id', 's.is_primary', 'u.email')
         : [];
 
@@ -105,6 +108,38 @@ async function collectStaffEmails(propertyIds, agentUserId) {
         }
     }
     return [...emails.values()];
+}
+
+// Customer replies must follow the staff selected for this inquiry, not the
+// incidental order of the notification recipient list. Persist the result so a
+// resend keeps the original destination even if staff assignments later change.
+async function resolveCustomerReplyTo(propertyIds, agentUserId) {
+    const selectedUserId = String(agentUserId || '').trim();
+    if (selectedUserId) {
+        const selectedUser = await db.knex('users')
+            .where({id: selectedUserId, status: 'active'})
+            .whereNotNull('email')
+            .first('email');
+        if (selectedUser && selectedUser.email) {
+            return String(selectedUser.email).trim();
+        }
+    }
+
+    const primaryPropertyId = Array.isArray(propertyIds) ? propertyIds[0] : null;
+    if (primaryPropertyId) {
+        const rows = await db.knex('estate_property_staff as s')
+            .join('users as u', 's.user_id', 'u.id')
+            .where('s.property_id', primaryPropertyId)
+            .whereNotNull('u.email')
+            .orderBy('s.is_primary', 'desc')
+            .orderBy('s.sort_order', 'asc')
+            .select('s.is_primary', 'u.email');
+        if (rows.length > 0 && rows[0].email) {
+            return String(rows[0].email).trim();
+        }
+    }
+
+    return String(process.env.ESTATE_AGENT_INBOX || '').trim();
 }
 
 function renderPropertyListHtml(inquiryProperties) {
@@ -185,6 +220,7 @@ async function sendInquiryNotifications({inquiryId, inquiry, inquiryProperties, 
         : '';
     const status = {staff: null, customer: null};
     let staffEmails = [];
+    let customerReplyTo = '';
 
     try {
         staffEmails = await collectStaffEmails(propertyIds, agentUserId);
@@ -212,9 +248,16 @@ async function sendInquiryNotifications({inquiryId, inquiry, inquiryProperties, 
         status.staff = {ok: false, error: err.message};
     }
 
+    try {
+        customerReplyTo = await resolveCustomerReplyTo(propertyIds, agentUserId);
+    } catch (err) {
+        logging.error(err);
+        customerReplyTo = String(process.env.ESTATE_AGENT_INBOX || '').trim();
+    }
+
     if (inquiry.email) {
-        const customerReplyTo = staffEmails[0] || String(process.env.ESTATE_AGENT_INBOX || '').trim();
-        status.customer = await sendCustomerConfirmationEmail(mailer, inquiry, inquiryProperties, customerReplyTo);
+        const customer = await sendCustomerConfirmationEmail(mailer, inquiry, inquiryProperties, customerReplyTo);
+        status.customer = {...customer, replyTo: customerReplyTo || null};
     }
 
     await recordNotificationStatus(inquiryId, status);
@@ -381,11 +424,16 @@ const controller = {
                 .where('inquiry_id', id)
                 .select('property_id', 'internal_inquiry_id', 'property_name', 'address');
 
-            const resendStaffEmails = await collectStaffEmails(
-                row.property_id ? [row.property_id] : [],
-                null
-            );
-            const customerReplyTo = resendStaffEmails[0] || String(process.env.ESTATE_AGENT_INBOX || '').trim();
+            const storedReplyTo = metadata?.notifications?.customer?.replyTo;
+            let customerReplyTo = typeof storedReplyTo === 'string' ? storedReplyTo.trim() : '';
+            if (!customerReplyTo) {
+                try {
+                    customerReplyTo = await resolveCustomerReplyTo(row.property_id ? [row.property_id] : [], null);
+                } catch (err) {
+                    logging.error(err);
+                    customerReplyTo = String(process.env.ESTATE_AGENT_INBOX || '').trim();
+                }
+            }
 
             const mailer = new GhostMailer();
             const customer = await sendCustomerConfirmationEmail(
@@ -396,7 +444,10 @@ const controller = {
             );
 
             metadata.confirmationResendCount = resendCount + 1;
-            metadata.notifications = {...(metadata.notifications || {}), customer};
+            metadata.notifications = {
+                ...(metadata.notifications || {}),
+                customer: {...customer, replyTo: customerReplyTo || null}
+            };
             await db.knex('estate_inquiries').where('id', id).update({metadata: JSON.stringify(metadata)});
 
             return models.EstateInquiry.findOne(
