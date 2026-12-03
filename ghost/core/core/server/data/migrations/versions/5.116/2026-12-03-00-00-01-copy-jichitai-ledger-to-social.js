@@ -66,4 +66,5 @@ const migration = createNonTransactionalMigration(
     }
 );
 migration.copyJichitaiLedgerToSocial = copyJichitaiLedgerToSocial;
+migration.TABLES = TABLES;
 module.exports = migration;
