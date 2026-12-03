@@ -50,6 +50,6 @@ module.exports = createNonTransactionalMigration(
         return copyTable(connection, 0);
     },
     async function down() {
-        // 戻さない（旧表を正として残している。新表の行は消さない）
+        // 戻さない（複写のあとは **social_ledger_* が正**。旧 jichitai_* は 5d-3 の削除まで残す（戻すとき用）。新表の行は消さない）
     }
 );
