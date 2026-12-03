@@ -287,6 +287,8 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             // The runner checks the real first segment against the per-job cap before sending.
             const transcribed = avatarPayload.validateMediaAvatarInput(avatarInput({lines: [], face_scope: 'first', source_duration_seconds: 60}), {lang: 'ja'}).estimate;
             assert.deepEqual([transcribed.voice_lines, transcribed.face_seconds], [6, 15]);
+            // Not less than one Wan3 call of the runner (a chunk up to 14 s, asked as ceil(14 + 1) = 15 s).
+            assert.ok(transcribed.face_seconds >= Math.ceil(14 + 1));
             // A video shorter than a chunk: the face is only as long as the video.
             assert.equal(avatarPayload.validateMediaAvatarInput(avatarInput({lines: [], face_scope: 'first', source_duration_seconds: 5}), {lang: 'ja'}).estimate.face_seconds, 7);
             // none (no face) needs an optional presenter: not taken yet. An unknown value is refused.
@@ -307,6 +309,10 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(avatarPayload.validateMediaAvatarInput(avatarInput(), {lang: 'ja'}).estimate.max_seconds, 139);
             assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines: lines.slice(0, 1), source_duration_seconds: 185, face_scope: 'first'}), {lang: 'ja'}),
                 error => error.code === 'VIDEO_JOB_TOO_LONG' && error.errorDetails.max_seconds === 180);
+            // An old length env still set wins when smaller (never looser than before), for first too.
+            process.env.VIDEO_JOB_MAX_SECONDS = '60';
+            assert.equal(avatarPayload.validateMediaAvatarInput(avatarInput({face_scope: 'first'}), {lang: 'ja'}).estimate.max_seconds, 60);
+            delete process.env.VIDEO_JOB_MAX_SECONDS;
             // A tiny per-job cap still refuses the first line's face.
             process.env.VIDEO_JOB_MAX_COST_USD = '0.5';
             assert.throws(() => avatarPayload.validateMediaAvatarInput(avatarInput({lines, source_duration_seconds: 165, face_scope: 'first'}), {lang: 'ja'}),
@@ -481,6 +487,8 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             const settings = JSON.parse(created.settings_json);
             assert.equal(settings.avatar.face_scope, 'first');
             assert.equal(settings.avatar.estimate.face_seconds, 12);
+            // The copy the runner compares against: the first scope's length (voice_only, 180 s at 7 USD).
+            assert.equal(settings.avatar.estimate.max_seconds, 180);
             assert.equal(created.cost_estimate_micros, 612000);
             const old = (await jobs.add.query(addAvatar(USER, avatarInput()))).toJSON();
             assert.equal(JSON.parse(old.settings_json).avatar.face_scope, 'all');

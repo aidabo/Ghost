@@ -25,7 +25,8 @@ front の `docs/planning/video-limits-simplify-plan.md`（決め §11）。**人
 
 | 作り方 | `limits.max_seconds` の鍵 | 7 USD のとき |
 |---|---|---|
-| `media_avatar` | `media_avatar` | 139 |
+| `media_avatar`（顔は全部の文、`face_scope: all`） | `media_avatar` | 139 |
+| `media_avatar`（顔は最初の 1 文だけ、`face_scope: first`） | `voice_only` | 180 |
 | `photo-story`・写真 → 動画・文字 → 動画 | `i2v["720P"]`・`i2v["1080P"]`（job の解像度） | 69・46 |
 | `intro`・`memories`・`clip-presenter`（声だけ） | `voice_only` | 180 |
 
@@ -183,6 +184,13 @@ front の `docs/planning/video-i2v-plan.md` §8.1・PR 6a-G。手元の動画に
 | 語りが動画より長い | 原稿の通しの語り ＞ 切った後の動画の秒＋**5 秒**（`SCRIPT_OVER_GRACE_SECONDS`、front の dialog・runner も同じ定数。2026-12-03）なら 422 `MEDIA_AVATAR_SCRIPT_TOO_LONG`。5 秒までは受け付け、runner が元の動画の最後のコマを止めて延ばす（声・口合わせ・字幕は語りの最後まで）。見込みの `hold_seconds` が延ばす秒（長くなければ 0）、出来上がりの長さの上限（`VIDEO_JOB_TOO_LONG`）は延ばした秒も数える。例: 動画 60 秒に語り 65.0 秒は作る（延ばす 5.0 秒）、65.1 秒は断る（1 字減らす）。`errors[0].details` に `{narration_seconds, video_seconds, over_seconds, over_chars}`（秒は小数 1 桁、`over_seconds` は動画より何秒長いかで 5.1 以上、`over_chars` は 5 秒の猶予に収まるまで減らす数で ja・zh・ko は字・en は語＝6 字で 1 語、1 以上）。message にも同じ数（details を見ない MCP など向け）。原稿なしは runner が実の声で確かめ、顔の前に `script_too_long` で止める（`avatar_result.too_long`） |
 | 字幕 | `captions` が無ければ `narration`（字幕を出す。2026-12-02 に `none` から変えた。画面は前から必ず送る） |
 | 一覧 | `?job_type=media_avatar` で絞る |
+
+### 顔の範囲 `face_scope`（2026-12-03、front `talking-video-flow-plan.md` §5）
+
+- `avatar.face_scope`: `all`（既定＝今まで。欄の無い古い front もこれ）／`first`（最初の 1 文＝`lines` の 1 行目だけ顔。そのあとは丸を出さず、声と字幕は最後まで）。`none`（顔なし）はまだ受けない（presenter を任意にする別の PR）。ほかの値は 422 `MEDIA_AVATAR_INVALID_INPUT`。
+- 見込み: 声は全部の行。顔は `first` なら 1 行目の秒（15 秒を超える 1 行目は 2 かたまり）、原稿なしは 1 かたまり（顔 15 秒＝runner の 1 回の最大）。`estimate.face_scope` に範囲。
+- 長さ: `first` は顔の秒で縛らず `voice_only`（7 USD で 180 秒）。費用は 1 本の USD で今どおり確かめる。job の写し `estimate.max_seconds` も範囲の値（runner はこれで比べる）。
+- 配る順: **Ghost を先に**（古い front は欄を送らず `all` のまま）→ front の画面と runner を一緒に。front だけ先だと古い Ghost が知らない欄で 422、runner だけ古いと `first` でも全部の文に顔を作る（見込みより多く使う）。
 
 ### 配る順（2026-12-02、口合わせ PR 2・3）
 

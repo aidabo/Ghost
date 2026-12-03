@@ -234,6 +234,12 @@ const estimate = (avatar, lang) => {
             const first = narrationPlan(avatar.lines.slice(0, 1), rate);
             faceSeconds = chunkedFaceSeconds(first.seconds, first.chunks);
         } else {
+            // Without a script the first sentence is the first segment of
+            // the transcription, unknown here: one chunk. ceil(13 + 1.5) =
+            // 15 s is what the runner asks Wan3 for at most in one call (its
+            // chunks are up to 14 s, asked as ceil(14 + 1) = 15 s). A first
+            // segment over 14 s (rare) takes two calls; the runner checks
+            // the real seconds against the per-job cap before sending.
             faceSeconds = chunkedFaceSeconds(Math.min(spoken, ESTIMATE_CHUNK_SECONDS), 1);
         }
     }
