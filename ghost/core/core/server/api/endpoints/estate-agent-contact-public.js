@@ -123,6 +123,8 @@ const controller = {
             try {
                 await mailer.send({
                     to: email,
+                    // A customer reply should return to the resolved staff mailbox.
+                    ...(recipient.email ? {replyTo: recipient.email} : {}),
                     subject: 'お問い合わせを受け付けました',
                     html: `
                         <p>${escapeHtml(name)} 様</p>

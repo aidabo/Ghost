@@ -140,7 +140,7 @@ async function recordNotificationStatus(inquiryId, status) {
 }
 
 // Customer confirmation email (also reused by the resend action). Never throws.
-async function sendCustomerConfirmationEmail(mailer, inquiry, inquiryProperties) {
+async function sendCustomerConfirmationEmail(mailer, inquiry, inquiryProperties, replyTo) {
     const reference = inquiry.reference_code || '';
     const isValuation = inquiry.inquiry_type === 'valuation';
     const subject = isValuation
@@ -152,6 +152,9 @@ async function sendCustomerConfirmationEmail(mailer, inquiry, inquiryProperties)
     try {
         await mailer.send({
             to: inquiry.email,
+            // Let the customer reply directly to the resolved staff mailbox.
+            // When no staff is resolved, callers may pass ESTATE_AGENT_INBOX.
+            ...(replyTo ? {replyTo} : {}),
             subject,
             html: `
                 <p>${escapeHtml(inquiry.name || '')} 様</p>
@@ -181,9 +184,10 @@ async function sendInquiryNotifications({inquiryId, inquiry, inquiryProperties, 
         ? `<p><strong>対象物件:</strong></p>${propertyListHtml}`
         : '';
     const status = {staff: null, customer: null};
+    let staffEmails = [];
 
     try {
-        const staffEmails = await collectStaffEmails(propertyIds, agentUserId);
+        staffEmails = await collectStaffEmails(propertyIds, agentUserId);
         if (staffEmails.length > 0) {
             await mailer.send({
                 to: staffEmails.join(', '),
@@ -209,7 +213,8 @@ async function sendInquiryNotifications({inquiryId, inquiry, inquiryProperties, 
     }
 
     if (inquiry.email) {
-        status.customer = await sendCustomerConfirmationEmail(mailer, inquiry, inquiryProperties);
+        const customerReplyTo = staffEmails[0] || String(process.env.ESTATE_AGENT_INBOX || '').trim();
+        status.customer = await sendCustomerConfirmationEmail(mailer, inquiry, inquiryProperties, customerReplyTo);
     }
 
     await recordNotificationStatus(inquiryId, status);
@@ -337,7 +342,7 @@ const controller = {
 
             const row = await db.knex('estate_inquiries')
                 .where('id', id)
-                .first('id', 'name', 'email', 'reference_code', 'metadata');
+                .first('id', 'name', 'email', 'property_id', 'reference_code', 'metadata');
             if (!row) {
                 throw new errors.NotFoundError({
                     message: tpl(messages.inquiryNotFound)
@@ -376,11 +381,18 @@ const controller = {
                 .where('inquiry_id', id)
                 .select('property_id', 'internal_inquiry_id', 'property_name', 'address');
 
+            const resendStaffEmails = await collectStaffEmails(
+                row.property_id ? [row.property_id] : [],
+                null
+            );
+            const customerReplyTo = resendStaffEmails[0] || String(process.env.ESTATE_AGENT_INBOX || '').trim();
+
             const mailer = new GhostMailer();
             const customer = await sendCustomerConfirmationEmail(
                 mailer,
                 {name: row.name, email, reference_code: row.reference_code},
-                properties
+                properties,
+                customerReplyTo
             );
 
             metadata.confirmationResendCount = resendCount + 1;
