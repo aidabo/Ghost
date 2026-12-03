@@ -372,8 +372,12 @@ const SCENES = {
             }
             shapes.set(shape.id, points);
         });
-        // Where each shape is after the moves so far (moves add up).
-        const offsets = new Map([...shapes.keys()].map(id => [id, [0, 0]]));
+        // Where each shape is after the moves so far (moves add up, a rotation
+        // included). A move is: shift by `by`, then turn `rotate` degrees about
+        // `about` (default: the mean of the shifted shape's points). The worker
+        // draws a move the same way (front tools/video-worker, PR E3).
+        const current = new Map(shapes);
+        const kinds = new Map(scene.shapes.map(shape => [shape.id, shape.kind]));
         list(scene.actions === undefined ? [] : scene.actions, `${where}.actions`, 0, MAX.actions).forEach((action, index) => {
             const at = `${where}.actions[${index}]`;
             onlyFields(action, new Set(['do', 'ids', 'at', 'by', 'rotate', 'about', 'seconds', 'label', 'text', 'tex']), at);
@@ -412,26 +416,25 @@ const SCENES = {
                 }
                 const about = action.about === undefined ? null : pair(action.about, `${at}.about`);
                 action.ids.forEach((id) => {
-                    const offset = offsets.get(id);
-                    const next = [offset[0] + by[0], offset[1] + by[1]];
-                    offsets.set(id, next);
-                    const moved = shapes.get(id).map(([x, y]) => {
-                        let px = x + next[0];
-                        let py = y + next[1];
-                        if (action.rotate) {
-                            const c = about || [px, py];
-                            const rad = (action.rotate * Math.PI) / 180;
-                            const dx = px - c[0];
-                            const dy = py - c[1];
-                            px = c[0] + (dx * Math.cos(rad)) - (dy * Math.sin(rad));
-                            py = c[1] + (dx * Math.sin(rad)) + (dy * Math.cos(rad));
-                        }
-                        return [px, py];
-                    });
+                    let moved = current.get(id).map(([x, y]) => [x + by[0], y + by[1]]);
+                    // A circle is kept as its bounding box, which a turn does not change.
+                    if (action.rotate && kinds.get(id) !== 'circle') {
+                        const c = about || [
+                            moved.reduce((sum, point) => sum + point[0], 0) / moved.length,
+                            moved.reduce((sum, point) => sum + point[1], 0) / moved.length
+                        ];
+                        const rad = (action.rotate * Math.PI) / 180;
+                        moved = moved.map(([px, py]) => [
+                            c[0] + ((px - c[0]) * Math.cos(rad)) - ((py - c[1]) * Math.sin(rad)),
+                            c[1] + ((px - c[0]) * Math.sin(rad)) + ((py - c[1]) * Math.cos(rad))
+                        ]);
+                    }
                     // A tiny float error on the frame's edge is still inside.
-                    if (!moved.every(([x, y]) => inside([Math.round(x * 1e6) / 1e6, Math.round(y * 1e6) / 1e6]))) {
+                    moved = moved.map(([x, y]) => [Math.round(x * 1e6) / 1e6, Math.round(y * 1e6) / 1e6]);
+                    if (!moved.every(inside)) {
                         fail(`${at} moves ${id} outside ${where}.frame.`);
                     }
+                    current.set(id, moved);
                 });
             } else if (action.by !== undefined || action.rotate !== undefined || action.about !== undefined) {
                 fail(`${at}.by, rotate and about are only for move.`);

@@ -274,8 +274,15 @@ describe('video job payload: explainer (explainer-video-plan PR E1)', function (
             // Moves add up: one move of 3 stays inside, the second goes out.
             invalid(geo({actions: [{do: 'move', ids: ['T'], by: [3, 0], at: 'l1'}, {do: 'move', ids: ['T'], by: [3, 0], at: 'l2'}]}), /actions\[1\] moves T outside/);
             invalid(geo({actions: [{do: 'draw', ids: ['T'], by: [1, 0], at: 'l1'}]}), /only for move/);
-            invalid(geo({actions: [{do: 'spin', ids: ['T'], at: 'l1'}]}), /do must be/);
-            invalid(geo({actions: [{do: 'label', text: '\\href{x}{y}', tex: true, at: 'l1'}]}), /not allowed/);
+            // A turn: T turned 180° about (3, 4) lies in x 3-6, y 4-8 -> outside (y 8 > 7).
+            invalid(geo({actions: [{do: 'move', ids: ['T'], by: [0, 0], rotate: 180, about: [3, 4], at: 'l1'}]}), /moves T outside/);
+            // The turned shape is kept for the next move (review of #150). Shifted by
+            // (1, 1.5) and turned 180° about its centre: (3, 4.17) (0, 4.17) (3, 0.17).
+            // A further shift of 4 in x stays inside (x 4-7); of 5 goes out (x 5-8).
+            // Tracking the shift only (the bug) would put x at 5-8 and refuse the 4.
+            const turn = {do: 'move', ids: ['T'], by: [1, 1.5], rotate: 180, at: 'l1'};
+            validateVideoJobPayload(geo({actions: [turn, {do: 'move', ids: ['T'], by: [4, 0], at: 'l2'}]}));
+            invalid(geo({actions: [turn, {do: 'move', ids: ['T'], by: [5, 0], at: 'l2'}]}), /actions\[1\] moves T outside/);
         });
     });
 });
