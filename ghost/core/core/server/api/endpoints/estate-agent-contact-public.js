@@ -89,6 +89,28 @@ const controller = {
                 ? `<p><strong>会社名:</strong> ${escapeHtml(company)}${companyKana ? `（${escapeHtml(companyKana)}）` : ''}</p>`
                 : '';
 
+            // Persist the submitted form before sending mail. The recipient and
+            // Reply-To are resolved server-side, while the opaque staff id and
+            // notification context remain internal metadata. This endpoint does
+            // not expose the saved record in its public response.
+            const inquiry = await models.EstateInquiry.add({
+                name,
+                email,
+                phone,
+                message,
+                inquiry_type: 'agent_contact',
+                metadata: JSON.stringify({
+                    source: 'agent-contact',
+                    name_kana: nameKana,
+                    company: company || null,
+                    company_kana: companyKana || null,
+                    consent,
+                    agent_name: agentName || null,
+                    agent_user_id: String(data.agent_user_id || '').trim() || null,
+                    recipient_email: recipient.email
+                })
+            }, frame.options);
+
             const mailer = new GhostMailer();
 
             // Agent notification (critical path). replyTo the visitor so the agent can
@@ -141,7 +163,8 @@ const controller = {
             return {
                 sent: true,
                 agent_notified: true,
-                customer_notified: customerOk
+                customer_notified: customerOk,
+                inquiry_id: inquiry.id
             };
         }
     }
