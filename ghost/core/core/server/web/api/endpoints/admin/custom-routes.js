@@ -7,6 +7,7 @@ const memberPostSearch = require('../../../../api/endpoints/member-post-search')
 const postReads = require('../../../../api/endpoints/post-reads');
 const jichitaiOfficers = require('../../../../api/endpoints/jichitai-officers');
 const jichitaiFees = require('../../../../api/endpoints/jichitai-fees');
+const jichitaiDeposits = require('../../../../api/endpoints/jichitai-deposits');
 const jichitaiDonations = require('../../../../api/endpoints/jichitai-donations');
 const jichitaiSchedule = require('../../../../api/endpoints/jichitai-schedule');
 const jichitaiEventShifts = require('../../../../api/endpoints/jichitai-event-shifts');
@@ -36,6 +37,11 @@ module.exports = function customApiRoutes(router) {
     router.get('/jichitai/fee-rounds', mw.authAdminApi, requireDeskRole, jichitaiFees.roundsList);
     router.post('/jichitai/fee-rounds', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.roundAdd);
     router.put('/jichitai/fee-rounds/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.roundEdit);
+
+    router.get('/jichitai/deposits', mw.authAdminApi, requireDeskRole, jichitaiDeposits.deskList);
+    router.post('/jichitai/deposits', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiDeposits.add);
+    router.put('/jichitai/deposits/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiDeposits.edit);
+    router.del('/jichitai/deposits/:id', mw.authAdminApi, requireDeskRole, jichitaiDeposits.destroy);
 
     router.get('/jichitai/fee-payments', mw.authAdminApi, requireDeskRole, jichitaiFees.paymentsList);
     router.post('/jichitai/fee-payments', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.paymentAdd);
