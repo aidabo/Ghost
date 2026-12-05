@@ -4,6 +4,10 @@
 // - 公開（members app・未ログイン可）: `GET /members/api/jichitai/donations` は
 //   **is_public が真の行だけ**、金額・種類・行事・品物だけ（**寄付者名は未決 19 が決まるまで返さない**）
 // - 金額は「現金」の円。品物は kind: 'item' と item の名前（金額は 0 でよい）
+// - 班（band_name）は自由入力（「1班」など。空は NULL）。**公開の口は返さない**
+//   （写真の photo_asset_id は PR 2 から扱う。列だけ先に足してある）
+//   変更（PUT）の約束: band_name を**送らなければ登録済みの班はそのまま**、
+//   null か空文字を送れば消す（古い画面・部分更新で班が消えないように）
 const logging = require('@tryghost/logging');
 const models = require('../../models');
 
@@ -11,6 +15,15 @@ const KINDS = ['cash', 'item'];
 const MAX_AMOUNT = 1000000000;
 
 const asText = value => (typeof value === 'string' ? value.trim() : '');
+
+/**
+ * 班の表記をそろえる（「１班」→「1班」・「1  班」→「1 班」）。
+ * 全角の英数字だけ半角にし、空白の続きを 1 つにする。空なら null。
+ */
+const normalizeBand = value => asText(value)
+    .replace(/[０-９Ａ-Ｚａ-ｚ]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    .replace(/\s+/g, ' ')
+    .trim() || null;
 
 function dateOnly(value) {
     const text = asText(value);
@@ -40,8 +53,12 @@ function validateDonation(body) {
     const kind = asText(body?.kind) || 'cash';
     const item = asText(body?.item);
     const note = asText(body?.note);
+    const bandName = normalizeBand(body?.band_name) || '';
     if (event.length > 191) {
         details.event = '行事は 191 文字までです。';
+    }
+    if (bandName.length > 191) {
+        details.band_name = '班は 191 文字までです。';
     }
     if (!donorName) {
         details.donor_name = '寄付者の名前を入れてください。';
@@ -84,6 +101,7 @@ function validateDonation(body) {
             kind,
             item: item || null,
             note,
+            band_name: bandName || null,
             is_public: body?.is_public === true,
             received_on: receivedOn
         }
@@ -122,7 +140,12 @@ async function edit(req, res) {
         return res.status(400).json({errors: [{message: '入力を確かめてください。', details: input.details}]});
     }
     try {
-        const donation = await models.JichitaiDonation.edit({...input.value, updated_at: new Date()}, {id});
+        const value = {...input.value, updated_at: new Date()};
+        // 班を送らない変更では、登録済みの班を消さない（古い画面・部分更新のため）
+        if (!req.body || !Object.prototype.hasOwnProperty.call(req.body, 'band_name')) {
+            delete value.band_name;
+        }
+        const donation = await models.JichitaiDonation.edit(value, {id});
         res.json({donation: donation.toJSON ? donation.toJSON() : donation});
     } catch (error) {
         if (error?.statusCode === 404 || error?.errorType === 'NotFoundError') {

@@ -2677,12 +2677,17 @@ module.exports = {
         note: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
         is_public: {type: 'bool', nullable: false, defaultTo: false},
         received_on: {type: 'dateTime', nullable: true},
+        // 班（「1班」など。自由入力。NULL は班なし）。写真を撮ったときに選ぶ
+        band_name: {type: 'string', maxlength: 191, nullable: true},
+        // 読んだ封筒の写真（gallery の「花代」project の asset。外部キーではない）
+        photo_asset_id: {type: 'string', maxlength: 24, nullable: true},
         created_by: {type: 'string', maxlength: 24, nullable: true},
         created_at: {type: 'dateTime', nullable: false},
         updated_at: {type: 'dateTime', nullable: false},
         '@@INDEXES@@': [
             ['event'],
-            ['is_public']
+            ['is_public'],
+            ['band_name']
         ]
     },
 

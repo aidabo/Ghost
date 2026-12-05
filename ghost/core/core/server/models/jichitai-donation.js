@@ -22,14 +22,18 @@ const JichitaiDonation = ghostBookshelf.Model.extend({
 }, {
     permittedAttributes: [
         'id', 'event', 'donor_name', 'amount', 'kind', 'item', 'note', 'is_public',
-        'received_on', 'created_by', 'created_at', 'updated_at'
+        'received_on', 'band_name', 'photo_asset_id', 'created_by', 'created_at', 'updated_at'
     ],
 
-    /** 机の一覧（行事・金額の大きい順）。is_public は 0/1 で返るので真偽にそろえる（add/edit の応答と合わせる）。 */
+    /**
+     * 机の一覧（行事 → 班 → 金額の大きい順 → 作った順）。is_public は 0/1 で返るので真偽にそろえる
+     * （add/edit の応答と合わせる）。班が NULL の行は、MySQL も SQLite も班の先頭に並ぶ
+     * （画面は「（班なし）」の見出しで出す）。
+     */
     async list() {
         const rows = await ghostBookshelf.knex('jichitai_donations')
-            .select('id', 'event', 'donor_name', 'amount', 'kind', 'item', 'note', 'is_public', 'received_on')
-            .orderBy([{column: 'event', order: 'asc'}, {column: 'amount', order: 'desc'}, {column: 'created_at', order: 'asc'}]);
+            .select('id', 'event', 'donor_name', 'amount', 'kind', 'item', 'note', 'is_public', 'received_on', 'band_name', 'photo_asset_id')
+            .orderBy([{column: 'event', order: 'asc'}, {column: 'band_name', order: 'asc'}, {column: 'amount', order: 'desc'}, {column: 'created_at', order: 'asc'}]);
         return rows.map(row => ({...row, is_public: Boolean(row.is_public)}));
     },
 
