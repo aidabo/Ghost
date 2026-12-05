@@ -1,7 +1,7 @@
 const errors = require('@tryghost/errors');
 const ObjectId = require('bson-objectid').default;
 const models = require('../../models');
-const {isEditorOrAbove, isOwnerOrAdmin} = require('./utils/staff-scope');
+const {isEditorOrAbove, isReceiptTemplateAdmin} = require('./utils/staff-scope');
 
 // 顧客のひな型 Excel の対応表（計画 4.3・段階 4b・10.19）。
 // - 1 テナント 1 行（singleton の UNIQUE）。PUT は原子的な upsert で、同時に来ても 1 行のまま
@@ -35,7 +35,7 @@ const requireTemplatePermission = async (frame, {write = false} = {}) => {
     if (!userId) {
         throw new errors.NoPermissionError({message: message.userRequired});
     }
-    const allowed = write ? await isOwnerOrAdmin(userId) : await isEditorOrAbove(userId);
+    const allowed = write ? await isReceiptTemplateAdmin(userId) : await isEditorOrAbove(userId);
     if (!allowed) {
         throw new errors.NoPermissionError({message: message.adminRequired});
     }
