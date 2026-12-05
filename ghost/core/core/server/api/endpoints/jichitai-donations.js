@@ -59,11 +59,11 @@ async function resolvePhotoAsset(body, userId, {current = null} = {}) {
     if (!PHOTO_ID_RE.test(id)) {
         return {present: true, error: '写真の id の形が違います。'};
     }
-    if (current && id === String(current)) {
-        return {present: true, value: id};
-    }
     if (!userId) {
         return {present: true, error: 'ログインし直してください。'};
+    }
+    if (current && id === String(current)) {
+        return {present: true, value: id};
     }
     const asset = await models.Base.knex('social_media_assets')
         .where({id})
