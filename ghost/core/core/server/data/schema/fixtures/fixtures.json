@@ -909,31 +909,6 @@
                     "object_type": "estatepropertytranslation"
                 },
                 {
-                    "name": "Add publish content",
-                    "action_type": "add",
-                    "object_type": "publishcontent"
-                },
-                {
-                    "name": "Browse publish content",
-                    "action_type": "browse",
-                    "object_type": "publishcontent"
-                },
-                {
-                    "name": "Delete publish content",
-                    "action_type": "destroy",
-                    "object_type": "publishcontent"
-                },
-                {
-                    "name": "Edit publish content",
-                    "action_type": "edit",
-                    "object_type": "publishcontent"
-                },
-                {
-                    "name": "Read publish content",
-                    "action_type": "read",
-                    "object_type": "publishcontent"
-                },
-                {
                     "name": "Add Social AI Agent Settings",
                     "action_type": "add",
                     "object_type": "socialaiagentsetting"
@@ -1608,7 +1583,6 @@
                     "estatepropertytranslation": "all",
                     "estatedictionaryterm": "all",
                     "estatesetting": "all",
-                    "publishcontent": "all",
                     "socialaiagentsetting": "all",
                     "socialaichat": "all",
                     "socialaidevice": "all",
@@ -1690,7 +1664,6 @@
                     "estatepropertytranslation": "all",
                     "estatedictionaryterm": "all",
                     "estatesetting": "all",
-                    "publishcontent": "all",
                     "socialaiagentsetting": "all",
                     "socialaichat": "all",
                     "socialaidevice": "all",
@@ -1744,7 +1717,6 @@
                     "estatepropertytranslation": "all",
                     "estatedictionaryterm": "all",
                     "estatesetting": ["browse", "read", "edit"],
-                    "publishcontent": ["browse", "read", "add", "destroy", "edit"],
                     "socialaiagentsetting": "all",
                     "socialaichat": "all",
                     "socialaidevice": "all",
@@ -1798,7 +1770,6 @@
                     "estatepropertytranslation": "all",
                     "estatedictionaryterm": "all",
                     "estatesetting": "all",
-                    "publishcontent": "all",
                     "socialaiagentsetting": "all",
                     "socialaichat": "all",
                     "socialaidevice": "all",
@@ -1847,7 +1818,6 @@
                     "estatepropertytag": "browse",
                     "estatedictionaryterm": ["browse", "read"],
                     "estatesetting": ["browse", "read"],
-                    "publishcontent": ["browse", "read"],
                     "socialaiagentsetting": "all",
                     "socialaichat": "all",
                     "socialaidevice": "all",
@@ -1894,7 +1864,6 @@
                     "estatepropertytag": "browse",
                     "estatedictionaryterm": ["browse", "read"],
                     "estatesetting": ["browse", "read"],
-                    "publishcontent": ["browse", "read"],
                     "socialaichat": "all",
                     "socialaiavatarbroadcastselection": ["browse", "read"],
                     "socialchart": ["browse", "read"],

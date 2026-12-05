@@ -508,12 +508,5 @@ module.exports = function customApiRoutes(router) {
     router.put('/estate/property-translations/:id', mw.authAdminApi, http(api.estatePropertyTranslations.edit));
     router.del('/estate/property-translations/:id', mw.authAdminApi, http(api.estatePropertyTranslations.destroy));
 
-    // ## publish content admin routes
-    router.get('/publish/content', mw.authAdminApi, http(api.publishContent.browse));
-    router.get('/publish/content/:id', mw.authAdminApi, http(api.publishContent.read));
-    router.post('/publish/content', mw.authAdminApi, http(api.publishContent.add));
-    router.put('/publish/content/:id', mw.authAdminApi, http(api.publishContent.edit));
-    router.del('/publish/content/:id', mw.authAdminApi, http(api.publishContent.destroy));
-
     return router;
 };

@@ -436,11 +436,6 @@ module.exports = {
         return apiFramework.pipeline(require('./estate-property-translations'), localUtils);
     },
 
-    // publish content admin endpoints
-    get publishContent() {
-        return apiFramework.pipeline(require('./publish-content'), localUtils);
-    },
-
     /**
      * Content API Controllers
      *
@@ -535,11 +530,6 @@ module.exports = {
 
     get estateAgentContactPublic() {
         return apiFramework.pipeline(require('./estate-agent-contact-public'), localUtils, 'content');
-    },
-
-    // publish content public endpoints
-    get publishContentPublic() {
-        return apiFramework.pipeline(require('./publish-content-public'), localUtils, 'content');
     }
 
 };

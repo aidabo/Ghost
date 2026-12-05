@@ -2133,31 +2133,6 @@ module.exports = {
         updated_at: {type: 'dateTime', nullable: true}
     },
 
-    publish_posts: {
-        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        post_id: {type: 'string', maxlength: 24, nullable: false, unique: true, references: 'posts.id'},
-        content_type: {
-            type: 'string',
-            maxlength: 50,
-            nullable: false,
-            defaultTo: 'news',
-            validations: {
-                isIn: [['news', 'government', 'publication', 'comic', 'entertainment']]
-            }
-        },
-        section: {type: 'string', maxlength: 200, nullable: true},
-        featured: {type: 'bool', nullable: false, defaultTo: false},
-        metadata_json: {type: 'text', maxlength: 1000000000, fieldtype: 'long', nullable: true},
-        sort_order: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
-        created_at: {type: 'dateTime', nullable: false},
-        updated_at: {type: 'dateTime', nullable: true},
-        '@@INDEXES@@': [
-            ['content_type'],
-            ['featured'],
-            ['content_type', 'section']
-        ]
-    },
-
     social_ai_dzi_jobs: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
         user_id: {type: 'string', maxlength: 24, nullable: true, references: 'users.id', setNullDelete: true, index: true},
