@@ -174,19 +174,49 @@ describe('Unit: jichitai-donations', function () {
 
         it('写真のハッシュ: 64 桁だけ受け、送らなければ触らない', async function () {
             const hash = 'f'.repeat(64);
-            let res = fakeRes();
-            await donations.add({body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_sha256: hash.toUpperCase()}, user: {id: USER_ID}}, res);
-            should.equal(res.statusCode, 201);
-            should.equal(models.JichitaiDonation.add.lastCall.args[0].photo_sha256, hash);
+            const originalKnex = models.Base.knex;
+            models.Base.knex = () => {
+                const query = {where: () => query, first: async () => ({user_id: USER_ID, asset_type: 'image'})};
+                return query;
+            };
+            try {
+                let res = fakeRes();
+                await donations.add({body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_asset_id: ID, photo_sha256: hash.toUpperCase()}, user: {id: USER_ID}}, res);
+                should.equal(res.statusCode, 201);
+                should.equal(models.JichitaiDonation.add.lastCall.args[0].photo_sha256, hash);
 
-            res = fakeRes();
-            await donations.add({body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_sha256: 'abc'}, user: {id: USER_ID}}, res);
-            should.equal(res.statusCode, 400);
-            should.equal(Boolean(res.body.errors[0].details.photo_sha256), true);
+                res = fakeRes();
+                await donations.add({body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_asset_id: ID, photo_sha256: 'abc'}, user: {id: USER_ID}}, res);
+                should.equal(res.statusCode, 400);
+                should.equal(Boolean(res.body.errors[0].details.photo_sha256), true);
 
-            res = fakeRes();
-            await donations.edit({params: {id: ID}, body: {donor_name: '山田', kind: 'cash', amount: 3000}, user: {id: USER_ID}}, res);
-            should.equal('photo_sha256' in models.JichitaiDonation.edit.lastCall.args[0], false);
+                res = fakeRes();
+                await donations.edit({params: {id: ID}, body: {donor_name: '山田', kind: 'cash', amount: 3000}, user: {id: USER_ID}}, res);
+                should.equal('photo_sha256' in models.JichitaiDonation.edit.lastCall.args[0], false);
+
+                // 前後の空白・大小はそろえる
+                res = fakeRes();
+                await donations.add({body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_asset_id: ID, photo_sha256: `  ${hash.toUpperCase()}  `}, user: {id: USER_ID}}, res);
+                should.equal(models.JichitaiDonation.add.lastCall.args[0].photo_sha256, hash);
+
+                // 写真の無いハッシュは断る
+                res = fakeRes();
+                await donations.add({body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_sha256: hash}, user: {id: USER_ID}}, res);
+                should.equal(res.statusCode, 400);
+                should.equal(Boolean(res.body.errors[0].details.photo_sha256), true);
+
+                // 写真を外す・変えるのにハッシュを送らなければ、古いハッシュを消す
+                res = fakeRes();
+                await donations.edit({params: {id: ID}, body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_asset_id: null}, user: {id: USER_ID}}, res);
+                should.equal(models.JichitaiDonation.edit.lastCall.args[0].photo_sha256, null);
+
+                // 写真を外してハッシュを送るのは断る
+                res = fakeRes();
+                await donations.edit({params: {id: ID}, body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_asset_id: null, photo_sha256: hash}, user: {id: USER_ID}}, res);
+                should.equal(res.statusCode, 400);
+            } finally {
+                models.Base.knex = originalKnex;
+            }
         });
 
         it('変更で保存済みと同じ写真の id を送れば、別の人でも通す（行を丸ごと送り返す画面）', async function () {
