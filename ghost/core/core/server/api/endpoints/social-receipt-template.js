@@ -1,12 +1,12 @@
 const errors = require('@tryghost/errors');
 const ObjectId = require('bson-objectid').default;
 const models = require('../../models');
-const {isEditorOrAbove, isOwnerOrAdmin} = require('./utils/staff-scope');
+const {isEditorOrAbove, isReceiptTemplateAdmin} = require('./utils/staff-scope');
 
 // 顧客のひな型 Excel の対応表（計画 4.3・段階 4b・10.19）。
 // - 1 テナント 1 行（singleton の UNIQUE）。PUT は原子的な upsert で、同時に来ても 1 行のまま
 // - ひな型の本体（xlsx）は gallery（social_media_assets）。ここは template_asset_id で指すだけ
-// - 見るのは Editor 以上、変えるのは Owner / Administrator だけ（会計の出し方に効くため。Super Editor は不可）
+// - 見るのは Editor 以上、変えるのは Owner / Administrator / Super Editor（会計の出し方に効くため。Super Editor は 2026-12-05 の決定で可）
 // - 戻す（git の雛形に戻す）は DELETE で行を消す。asset は消さない
 
 const TABLE = 'social_receipt_templates';
@@ -18,7 +18,7 @@ const currentUserId = frame => frame.options?.context?.user || null;
 
 const message = {
     userRequired: 'No login user authentication.',
-    adminRequired: 'Only an owner or administrator can change the receipt template.',
+    adminRequired: 'Only an owner, administrator or super editor can change the receipt template.',
     formatRequired: 'format_json must be a JSON object with a columns array.',
     formatTooLarge: `format_json is larger than ${MAX_FORMAT_JSON} characters.`,
     assetRequired: 'template_asset_id is required (an uploaded .xlsx in the gallery).',
@@ -29,13 +29,13 @@ const message = {
 
 const isId = value => /^[0-9a-f]{24}$/i.test(String(value || ''));
 
-/** 見るのは Editor 以上、変えるのは Owner / Administrator だけ。 */
+/** 見るのは Editor 以上、変えるのは Owner / Administrator / Super Editor。 */
 const requireTemplatePermission = async (frame, {write = false} = {}) => {
     const userId = currentUserId(frame);
     if (!userId) {
         throw new errors.NoPermissionError({message: message.userRequired});
     }
-    const allowed = write ? await isOwnerOrAdmin(userId) : await isEditorOrAbove(userId);
+    const allowed = write ? await isReceiptTemplateAdmin(userId) : await isEditorOrAbove(userId);
     if (!allowed) {
         throw new errors.NoPermissionError({message: message.adminRequired});
     }

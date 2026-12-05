@@ -178,7 +178,7 @@ describe('staff-scope', function () {
         assert.equal(await scope.isEditorOrAbove('author'), false);
         assert.equal(await scope.isEditorOrAbove('contrib'), false);
         assert.equal(await scope.isEditorOrAbove(null), false);
-        // ひな型を変えられるのは Owner / Administrator（legacy Admin も）だけ。Super Editor は不可
+        // isOwnerOrAdmin は Owner / Administrator（legacy Admin も）だけ。Super Editor は不可（ひな型は下の isReceiptTemplateAdmin）
         assert.equal(await scope.isOwnerOrAdmin('owner'), true);
         assert.equal(await scope.isOwnerOrAdmin('admin'), true);
         assert.equal(await scope.isOwnerOrAdmin('legacy'), true);
@@ -186,6 +186,15 @@ describe('staff-scope', function () {
         assert.equal(await scope.isOwnerOrAdmin('se-admin'), true);
         assert.equal(await scope.isOwnerOrAdmin('editor'), false);
         assert.equal(await scope.isOwnerOrAdmin(null), false);
+        // 領収書のひな型を変えられるのは Owner / Administrator（legacy Admin も）/ Super Editor（2026-12-05）。Editor は不可
+        assert.equal(await scope.isReceiptTemplateAdmin('owner'), true);
+        assert.equal(await scope.isReceiptTemplateAdmin('admin'), true);
+        assert.equal(await scope.isReceiptTemplateAdmin('legacy'), true);
+        assert.equal(await scope.isReceiptTemplateAdmin('se'), true);
+        assert.equal(await scope.isReceiptTemplateAdmin('se-admin'), true);
+        assert.equal(await scope.isReceiptTemplateAdmin('editor'), false);
+        assert.equal(await scope.isReceiptTemplateAdmin('author'), false);
+        assert.equal(await scope.isReceiptTemplateAdmin(null), false);
     });
 
     it('builds an NQL scope a caller filter cannot widen', function () {

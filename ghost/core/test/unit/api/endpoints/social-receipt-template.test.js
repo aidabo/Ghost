@@ -16,6 +16,7 @@ const SUPER_EDITOR = 'aaaaaaaaaaaaaaaaaaaaaaa4';
 const ASSET = 'ddddddddddddddddddddddd1';
 const ASSET_2 = 'ddddddddddddddddddddddd2';
 const NOT_XLSX = 'ddddddddddddddddddddddd3';
+const ASSET_SUPER = 'ddddddddddddddddddddddd4';
 
 const staff = (user, data = {}, options = {}) => ({data, options: {...options, context: {user}}});
 
@@ -40,8 +41,8 @@ describe('Social receipt template endpoint', function () {
                 if (request === './utils/staff-scope') {
                     return {
                         isEditorOrAbove: async id => [OWNER, ADMIN, EDITOR, SUPER_EDITOR].includes(id),
-                        // ひな型を変えられるのは Owner / Administrator だけ（Super Editor は不可）
-                        isOwnerOrAdmin: async id => [OWNER, ADMIN].includes(id)
+                        // ひな型を変えられるのは Owner / Administrator / Super Editor（2026-12-05）
+                        isReceiptTemplateAdmin: async id => [OWNER, ADMIN, SUPER_EDITOR].includes(id)
                     };
                 }
             }
@@ -84,7 +85,8 @@ describe('Social receipt template endpoint', function () {
         await database('social_media_assets').insert([
             asset(ASSET, 'template.xlsx', OWNER),
             asset(ASSET_2, 'template-2.xlsx', ADMIN),
-            asset(NOT_XLSX, 'receipt.pdf', ADMIN)
+            asset(NOT_XLSX, 'receipt.pdf', ADMIN),
+            asset(ASSET_SUPER, 'super.xlsx', SUPER_EDITOR)
         ]);
     });
 
@@ -96,12 +98,21 @@ describe('Social receipt template endpoint', function () {
         assert.equal(await api.read.query(staff(EDITOR)), null);
     });
 
-    it('変えられるのは Owner / Administrator だけ（Editor・Super Editor は 403）', async function () {
-        for (const user of [EDITOR, SUPER_EDITOR]) {
-            await rejects(api.edit.query(staff(user, {socialreceipttemplates: [{format_json: FORMAT, template_asset_id: ASSET}]})), {errorType: 'NoPermissionError'});
-            await rejects(api.destroy.query(staff(user)), {errorType: 'NoPermissionError'});
-        }
+    it('変えられるのは Owner / Administrator / Super Editor（Editor は 403）', async function () {
+        await rejects(api.edit.query(staff(EDITOR, {socialreceipttemplates: [{format_json: FORMAT, template_asset_id: ASSET}]})), {errorType: 'NoPermissionError'});
+        await rejects(api.destroy.query(staff(EDITOR)), {errorType: 'NoPermissionError'});
         await rejects(api.edit.query(staff(null, {socialreceipttemplates: [{format_json: FORMAT, template_asset_id: ASSET}]})), {errorType: 'NoPermissionError'});
+
+        // Super Editor は変えられる（2026-12-05）
+        const saved = await api.edit.query(staff(SUPER_EDITOR, {socialreceipttemplates: [{format_json: FORMAT, template_asset_id: ASSET_SUPER}]}));
+        assert.equal(saved.template_asset_id, ASSET_SUPER);
+        assert.equal(saved.updated_by_user_id, SUPER_EDITOR);
+        assert.equal(saved.format_json, FORMAT);
+        // Super Editor でも、他の人が上げた asset は指せない（持ち主の確かめは緩めていない）
+        await rejects(api.edit.query(staff(SUPER_EDITOR, {socialreceipttemplates: [{format_json: FORMAT, template_asset_id: ASSET}]})), {errorType: 'NoPermissionError'});
+        // Super Editor は戻す（DELETE）こともできる
+        await api.destroy.query(staff(SUPER_EDITOR));
+        assert.equal((await templateRows()).length, 0);
     });
 
     it('Owner が上げると 1 行でき、Administrator の上げ直しは同じ 1 行を更新する', async function () {
