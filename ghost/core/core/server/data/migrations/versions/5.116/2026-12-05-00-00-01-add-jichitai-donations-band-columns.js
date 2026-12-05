@@ -1,0 +1,55 @@
+const {createNonTransactionalMigration} = require('../../utils');
+const {addColumn, dropColumn, addIndex, dropIndex} = require('../../../schema/commands');
+
+// 花代（寄付）に班と写真を足す（2026-12-05 の決定。計画 jichitai-donations-photo-plan の PR 1）。
+// - band_name: 班（「1班」など。自由入力。NULL は班なし）
+// - photo_asset_id: 読んだ封筒の写真（gallery の「花代」project の asset）。
+//   **外部キーにしない**（写真の行が先にでき、寄付の行が後。gallery の既存の決まりに合わせる）
+const BAND_COLUMN = {
+    type: 'string',
+    maxlength: 191,
+    nullable: true
+};
+
+const PHOTO_COLUMN = {
+    type: 'string',
+    maxlength: 24,
+    nullable: true
+};
+
+module.exports = createNonTransactionalMigration(
+    async function up(knex) {
+        if (!(await knex.schema.hasTable('jichitai_donations'))) {
+            return;
+        }
+        if (!(await knex.schema.hasColumn('jichitai_donations', 'band_name'))) {
+            await addColumn('jichitai_donations', 'band_name', knex, BAND_COLUMN);
+        }
+        if (!(await knex.schema.hasColumn('jichitai_donations', 'photo_asset_id'))) {
+            await addColumn('jichitai_donations', 'photo_asset_id', knex, PHOTO_COLUMN);
+        }
+        try {
+            await addIndex('jichitai_donations', ['band_name'], knex);
+        } catch (err) {
+            // 途中まで当たった DB では索引が既にある（何もしない）
+        }
+    },
+    async function down(knex) {
+        if (!(await knex.schema.hasTable('jichitai_donations'))) {
+            return;
+        }
+        const hasBand = await knex.schema.hasColumn('jichitai_donations', 'band_name');
+        if (!hasBand) {
+            return;
+        }
+        try {
+            await dropIndex('jichitai_donations', ['band_name'], knex);
+        } catch (err) {
+            // 索引が既に無い
+        }
+        if (await knex.schema.hasColumn('jichitai_donations', 'photo_asset_id')) {
+            await dropColumn('jichitai_donations', 'photo_asset_id', knex, PHOTO_COLUMN);
+        }
+        await dropColumn('jichitai_donations', 'band_name', knex, BAND_COLUMN);
+    }
+);

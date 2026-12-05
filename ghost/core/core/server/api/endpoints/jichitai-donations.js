@@ -4,6 +4,8 @@
 // - 公開（members app・未ログイン可）: `GET /members/api/jichitai/donations` は
 //   **is_public が真の行だけ**、金額・種類・行事・品物だけ（**寄付者名は未決 19 が決まるまで返さない**）
 // - 金額は「現金」の円。品物は kind: 'item' と item の名前（金額は 0 でよい）
+// - 班（band_name）は自由入力（「1班」など。空は NULL）。**公開の口は返さない**
+//   （写真の photo_asset_id は PR 2 から扱う。列だけ先に足してある）
 const logging = require('@tryghost/logging');
 const models = require('../../models');
 
@@ -40,8 +42,12 @@ function validateDonation(body) {
     const kind = asText(body?.kind) || 'cash';
     const item = asText(body?.item);
     const note = asText(body?.note);
+    const bandName = asText(body?.band_name);
     if (event.length > 191) {
         details.event = '行事は 191 文字までです。';
+    }
+    if (bandName.length > 191) {
+        details.band_name = '班は 191 文字までです。';
     }
     if (!donorName) {
         details.donor_name = '寄付者の名前を入れてください。';
@@ -84,6 +90,7 @@ function validateDonation(body) {
             kind,
             item: item || null,
             note,
+            band_name: bandName || null,
             is_public: body?.is_public === true,
             received_on: receivedOn
         }

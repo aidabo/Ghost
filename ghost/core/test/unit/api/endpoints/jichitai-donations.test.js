@@ -72,6 +72,20 @@ describe('Unit: jichitai-donations', function () {
             should.equal(result.ok, false);
             should.equal(Boolean(result.details.is_public), true);
         });
+
+        it('班は前後の空白を落とし、空なら null。191 文字を超えたら断る', function () {
+            const trimmed = donations.validateDonation({donor_name: '山田', kind: 'cash', amount: 3000, band_name: '  1班  '});
+            should.equal(trimmed.ok, true);
+            should.equal(trimmed.value.band_name, '1班');
+
+            const empty = donations.validateDonation({donor_name: '山田', kind: 'cash', amount: 3000, band_name: '   '});
+            should.equal(empty.ok, true);
+            should.equal(empty.value.band_name, null);
+
+            const long = donations.validateDonation({donor_name: '山田', kind: 'cash', amount: 3000, band_name: '班'.repeat(192)});
+            should.equal(long.ok, false);
+            should.equal(Boolean(long.details.band_name), true);
+        });
     });
 
     describe('机の口', function () {
@@ -82,6 +96,15 @@ describe('Unit: jichitai-donations', function () {
             const [data, options] = models.JichitaiDonation.add.args[0];
             should.equal(data.donor_name, '山田');
             should.equal(options.context.user, USER_ID);
+        });
+
+        it('班も一緒に保存する（写真の id は PR 2 まで触らない）', async function () {
+            const res = fakeRes();
+            await donations.add({body: {donor_name: '山田', event: '夏祭り', kind: 'cash', amount: 3000, band_name: '1班', photo_asset_id: ID}, user: {id: USER_ID}}, res);
+            should.equal(res.statusCode, 201);
+            const [data] = models.JichitaiDonation.add.args[0];
+            should.equal(data.band_name, '1班');
+            should.equal('photo_asset_id' in data, false);
         });
 
         it('削除: 行が無ければ 404、あれば 204', async function () {
