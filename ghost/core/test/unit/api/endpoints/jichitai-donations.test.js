@@ -172,6 +172,23 @@ describe('Unit: jichitai-donations', function () {
             }
         });
 
+        it('写真のハッシュ: 64 桁だけ受け、送らなければ触らない', async function () {
+            const hash = 'f'.repeat(64);
+            let res = fakeRes();
+            await donations.add({body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_sha256: hash.toUpperCase()}, user: {id: USER_ID}}, res);
+            should.equal(res.statusCode, 201);
+            should.equal(models.JichitaiDonation.add.lastCall.args[0].photo_sha256, hash);
+
+            res = fakeRes();
+            await donations.add({body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_sha256: 'abc'}, user: {id: USER_ID}}, res);
+            should.equal(res.statusCode, 400);
+            should.equal(Boolean(res.body.errors[0].details.photo_sha256), true);
+
+            res = fakeRes();
+            await donations.edit({params: {id: ID}, body: {donor_name: '山田', kind: 'cash', amount: 3000}, user: {id: USER_ID}}, res);
+            should.equal('photo_sha256' in models.JichitaiDonation.edit.lastCall.args[0], false);
+        });
+
         it('変更で保存済みと同じ写真の id を送れば、別の人でも通す（行を丸ごと送り返す画面）', async function () {
             const originalKnex = models.Base.knex;
             let lookups = 0;

@@ -2681,6 +2681,8 @@ module.exports = {
         band_name: {type: 'string', maxlength: 191, nullable: true},
         // 読んだ封筒の写真（gallery の asset。外部キーではない）。自分の画像なら project は問わない
         photo_asset_id: {type: 'string', maxlength: 24, nullable: true},
+        // 写真の中身の SHA-256（同じ写真を二重に登録しないための照合。asset の id は上げるたびに変わる）
+        photo_sha256: {type: 'string', maxlength: 64, nullable: true},
         created_by: {type: 'string', maxlength: 24, nullable: true},
         created_at: {type: 'dateTime', nullable: false},
         updated_at: {type: 'dateTime', nullable: false},

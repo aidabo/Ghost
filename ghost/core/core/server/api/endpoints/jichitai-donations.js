@@ -5,7 +5,8 @@
 //   **is_public が真の行だけ**、金額・種類・行事・品物だけ（**寄付者名は未決 19 が決まるまで返さない**）
 // - 金額は「現金」の円。品物は kind: 'item' と item の名前（金額は 0 でよい）
 // - 班（band_name）は自由入力（「1班」など。空は NULL）。**公開の口は返さない**
-//   写真（photo_asset_id）は**自分が上げた画像の asset だけ**。送ったときだけ変える
+//   写真（photo_asset_id）は**自分が上げた画像の asset だけ**。送ったときだけ変える。
+//   中身の SHA-256（photo_sha256・64 桁）も持てる（同じ写真を二重に登録しないための照合）
 //   変更（PUT）の約束: band_name を**送らなければ登録済みの班はそのまま**、
 //   null か空文字を送れば消す（古い画面・部分更新で班が消えないように）
 const logging = require('@tryghost/logging');
@@ -38,6 +39,7 @@ function dateOnly(value) {
 }
 
 const PHOTO_ID_RE = /^[0-9a-f]{24}$/i;
+const PHOTO_SHA_RE = /^[0-9a-f]{64}$/i;
 
 /**
  * 写真（photo_asset_id）を確かめる。本文に無ければ触らない（present: false）。
@@ -78,6 +80,25 @@ async function resolvePhotoAsset(body, userId, {current = null} = {}) {
         return {present: true, error: '自分が上げた写真だけを使えます。'};
     }
     return {present: true, value: id};
+}
+
+/**
+ * 写真の中身の SHA-256（同じ写真を二重に登録しないための照合）。
+ * 本文に無ければ触らない。空は外す。形（64 桁の 16 進）だけ確かめる（所有の話は無い）。
+ */
+function resolvePhotoHash(body) {
+    if (!body || !Object.prototype.hasOwnProperty.call(body, 'photo_sha256')) {
+        return {present: false};
+    }
+    const raw = body.photo_sha256;
+    if (raw === null || raw === '') {
+        return {present: true, value: null};
+    }
+    const hash = asText(raw).toLowerCase();
+    if (!PHOTO_SHA_RE.test(hash)) {
+        return {present: true, error: '写真のハッシュの形が違います。'};
+    }
+    return {present: true, value: hash};
 }
 
 function sendError(res, error, message) {
@@ -170,9 +191,16 @@ async function add(req, res) {
         if (photo.error) {
             return res.status(400).json({errors: [{message: '入力を確かめてください。', details: {photo_asset_id: photo.error}}]});
         }
+        const hash = resolvePhotoHash(req.body);
+        if (hash.error) {
+            return res.status(400).json({errors: [{message: '入力を確かめてください。', details: {photo_sha256: hash.error}}]});
+        }
         const value = {...input.value};
         if (photo.present) {
             value.photo_asset_id = photo.value;
+        }
+        if (hash.present) {
+            value.photo_sha256 = hash.value;
         }
         const now = new Date();
         const donation = await models.JichitaiDonation.add({...value, created_at: now, updated_at: now}, {context: {user: userId}});
@@ -214,6 +242,13 @@ async function edit(req, res) {
         // 写真も、送ったときだけ変える（送らなければそのまま）
         if (photo.present) {
             value.photo_asset_id = photo.value;
+        }
+        const hash = resolvePhotoHash(req.body);
+        if (hash.error) {
+            return res.status(400).json({errors: [{message: '入力を確かめてください。', details: {photo_sha256: hash.error}}]});
+        }
+        if (hash.present) {
+            value.photo_sha256 = hash.value;
         }
         const donation = await models.JichitaiDonation.edit(value, {id});
         res.json({donation: donation.toJSON ? donation.toJSON() : donation});
