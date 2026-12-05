@@ -108,6 +108,11 @@ describe('Social receipt template endpoint', function () {
         assert.equal(saved.template_asset_id, ASSET_SUPER);
         assert.equal(saved.updated_by_user_id, SUPER_EDITOR);
         assert.equal(saved.format_json, FORMAT);
+        // Super Editor でも、他の人が上げた asset は指せない（持ち主の確かめは緩めていない）
+        await rejects(api.edit.query(staff(SUPER_EDITOR, {socialreceipttemplates: [{format_json: FORMAT, template_asset_id: ASSET}]})), {errorType: 'NoPermissionError'});
+        // Super Editor は戻す（DELETE）こともできる
+        await api.destroy.query(staff(SUPER_EDITOR));
+        assert.equal((await templateRows()).length, 0);
     });
 
     it('Owner が上げると 1 行でき、Administrator の上げ直しは同じ 1 行を更新する', async function () {
