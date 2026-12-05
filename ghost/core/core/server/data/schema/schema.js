@@ -2679,7 +2679,7 @@ module.exports = {
         received_on: {type: 'dateTime', nullable: true},
         // 班（「1班」など。自由入力。NULL は班なし）。写真を撮ったときに選ぶ
         band_name: {type: 'string', maxlength: 191, nullable: true},
-        // 読んだ封筒の写真（gallery の「花代」project の asset。外部キーではない）
+        // 読んだ封筒の写真（gallery の asset。外部キーではない）。自分の画像なら project は問わない
         photo_asset_id: {type: 'string', maxlength: 24, nullable: true},
         created_by: {type: 'string', maxlength: 24, nullable: true},
         created_at: {type: 'dateTime', nullable: false},
