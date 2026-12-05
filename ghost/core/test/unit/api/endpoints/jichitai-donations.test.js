@@ -103,13 +103,54 @@ describe('Unit: jichitai-donations', function () {
             should.equal(options.context.user, USER_ID);
         });
 
-        it('班も一緒に保存する（写真の id は PR 2 まで触らない）', async function () {
+        it('班も一緒に保存する（写真を送らなければ触らない）', async function () {
             const res = fakeRes();
-            await donations.add({body: {donor_name: '山田', event: '夏祭り', kind: 'cash', amount: 3000, band_name: '1班', photo_asset_id: ID}, user: {id: USER_ID}}, res);
+            await donations.add({body: {donor_name: '山田', event: '夏祭り', kind: 'cash', amount: 3000, band_name: '1班'}, user: {id: USER_ID}}, res);
             should.equal(res.statusCode, 201);
             const [data] = models.JichitaiDonation.add.args[0];
             should.equal(data.band_name, '1班');
             should.equal('photo_asset_id' in data, false);
+        });
+
+        it('写真: 自分が上げた画像だけを保存し、送らなければ触らない', async function () {
+            const originalKnex = models.Base.knex;
+            const asset = {user_id: USER_ID, asset_type: 'image'};
+            const fakeKnex = () => {
+                const query = {where: () => query, first: async () => asset};
+                return query;
+            };
+            models.Base.knex = fakeKnex;
+            try {
+                let res = fakeRes();
+                await donations.add({body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_asset_id: ID}, user: {id: USER_ID}}, res);
+                should.equal(res.statusCode, 201);
+                should.equal(models.JichitaiDonation.add.lastCall.args[0].photo_asset_id, ID);
+
+                // 他の人の画像・画像でない asset は断る
+                asset.user_id = 'x'.repeat(24);
+                res = fakeRes();
+                await donations.add({body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_asset_id: ID}, user: {id: USER_ID}}, res);
+                should.equal(res.statusCode, 400);
+                should.equal(Boolean(res.body.errors[0].details.photo_asset_id), true);
+
+                asset.user_id = USER_ID;
+                asset.asset_type = 'file';
+                res = fakeRes();
+                await donations.add({body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_asset_id: ID}, user: {id: USER_ID}}, res);
+                should.equal(res.statusCode, 400);
+
+                // 変更で送らなければ触らない・null で外す
+                res = fakeRes();
+                await donations.edit({params: {id: ID}, body: {donor_name: '山田', kind: 'cash', amount: 3000}, user: {id: USER_ID}}, res);
+                should.equal('photo_asset_id' in models.JichitaiDonation.edit.lastCall.args[0], false);
+
+                asset.asset_type = 'image';
+                res = fakeRes();
+                await donations.edit({params: {id: ID}, body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_asset_id: null}, user: {id: USER_ID}}, res);
+                should.equal(models.JichitaiDonation.edit.lastCall.args[0].photo_asset_id, null);
+            } finally {
+                models.Base.knex = originalKnex;
+            }
         });
 
         it('変更で班を送らなければ、登録済みの班を消さない', async function () {

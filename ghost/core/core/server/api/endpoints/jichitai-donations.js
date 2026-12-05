@@ -5,7 +5,7 @@
 //   **is_public が真の行だけ**、金額・種類・行事・品物だけ（**寄付者名は未決 19 が決まるまで返さない**）
 // - 金額は「現金」の円。品物は kind: 'item' と item の名前（金額は 0 でよい）
 // - 班（band_name）は自由入力（「1班」など。空は NULL）。**公開の口は返さない**
-//   （写真の photo_asset_id は PR 2 から扱う。列だけ先に足してある）
+//   写真（photo_asset_id）は**自分が上げた画像の asset だけ**。送ったときだけ変える
 //   変更（PUT）の約束: band_name を**送らなければ登録済みの班はそのまま**、
 //   null か空文字を送れば消す（古い画面・部分更新で班が消えないように）
 const logging = require('@tryghost/logging');
@@ -35,6 +35,40 @@ function dateOnly(value) {
         return null;
     }
     return date.toISOString().slice(0, 10) === text ? date : null;
+}
+
+const PHOTO_ID_RE = /^[0-9a-f]{24}$/i;
+
+/**
+ * 写真（photo_asset_id）を確かめる。本文に無ければ触らない（present: false）。
+ * 空（null・''）は「写真を外す」。あるときは、自分が上げた画像の asset だけ許す
+ * （他の人・グループの asset を指させない。tenant のテンプレートと同じ考え）。
+ */
+async function resolvePhotoAsset(body, userId) {
+    if (!body || !Object.prototype.hasOwnProperty.call(body, 'photo_asset_id')) {
+        return {present: false};
+    }
+    const raw = body.photo_asset_id;
+    if (raw === null || raw === '') {
+        return {present: true, value: null};
+    }
+    const id = asText(raw);
+    if (!PHOTO_ID_RE.test(id)) {
+        return {present: true, error: '写真の id の形が違います。'};
+    }
+    const asset = await models.Base.knex('social_media_assets')
+        .where({id})
+        .first('user_id', 'asset_type');
+    if (!asset) {
+        return {present: true, error: '写真が見つかりません。'};
+    }
+    if (String(asset.asset_type || '') !== 'image') {
+        return {present: true, error: '写真（画像）ではありません。'};
+    }
+    if (String(asset.user_id || '') !== String(userId || '')) {
+        return {present: true, error: '自分が上げた写真だけを使えます。'};
+    }
+    return {present: true, value: id};
 }
 
 function sendError(res, error, message) {
@@ -122,8 +156,17 @@ async function add(req, res) {
         return res.status(400).json({errors: [{message: '入力を確かめてください。', details: input.details}]});
     }
     try {
+        const userId = req.user?.id;
+        const photo = await resolvePhotoAsset(req.body, userId);
+        if (photo.error) {
+            return res.status(400).json({errors: [{message: '入力を確かめてください。', details: {photo_asset_id: photo.error}}]});
+        }
+        const value = {...input.value};
+        if (photo.present) {
+            value.photo_asset_id = photo.value;
+        }
         const now = new Date();
-        const donation = await models.JichitaiDonation.add({...input.value, created_at: now, updated_at: now}, {context: {user: req.user?.id}});
+        const donation = await models.JichitaiDonation.add({...value, created_at: now, updated_at: now}, {context: {user: userId}});
         res.status(201).json({donation: donation.toJSON ? donation.toJSON() : donation});
     } catch (error) {
         sendError(res, error, 'Failed to add jichitai donation.');
@@ -140,10 +183,19 @@ async function edit(req, res) {
         return res.status(400).json({errors: [{message: '入力を確かめてください。', details: input.details}]});
     }
     try {
+        const userId = req.user?.id;
+        const photo = await resolvePhotoAsset(req.body, userId);
+        if (photo.error) {
+            return res.status(400).json({errors: [{message: '入力を確かめてください。', details: {photo_asset_id: photo.error}}]});
+        }
         const value = {...input.value, updated_at: new Date()};
         // 班を送らない変更では、登録済みの班を消さない（古い画面・部分更新のため）
         if (!req.body || !Object.prototype.hasOwnProperty.call(req.body, 'band_name')) {
             delete value.band_name;
+        }
+        // 写真も、送ったときだけ変える（送らなければそのまま）
+        if (photo.present) {
+            value.photo_asset_id = photo.value;
         }
         const donation = await models.JichitaiDonation.edit(value, {id});
         res.json({donation: donation.toJSON ? donation.toJSON() : donation});
