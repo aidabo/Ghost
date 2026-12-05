@@ -39,9 +39,5 @@ module.exports = function customApiRoutes(router) {
     router.post('/estate/inquiries/:id/resend-confirmation', mw.authenticatePublic, http(api.estateInquiriesPublic.resendConfirmation));
     router.post('/estate/agent-contact', mw.authenticatePublic, http(api.estateAgentContactPublic.add));
 
-    // ## publish content routes
-    router.get('/publish/content', mw.authenticatePublic, http(api.publishContentPublic.browse));
-    router.get('/publish/content/:id', mw.authenticatePublic, http(api.publishContentPublic.read));
-
     return router;
 };
