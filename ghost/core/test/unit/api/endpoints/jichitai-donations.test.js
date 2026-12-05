@@ -214,7 +214,30 @@ describe('Unit: jichitai-donations', function () {
                 res = fakeRes();
                 await donations.edit({params: {id: ID}, body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_asset_id: null, photo_sha256: hash}, user: {id: USER_ID}}, res);
                 should.equal(res.statusCode, 400);
+
+                // 保存済みと同じ写真の id を送り返すだけなら、ハッシュを消さない（班や金額だけ直す画面）
+                models.JichitaiDonation.findOne.resolves({photo_asset_id: ID});
+                res = fakeRes();
+                await donations.edit({params: {id: ID}, body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_asset_id: ID}, user: {id: USER_ID}}, res);
+                should.equal(res.statusCode, 200);
+                should.equal('photo_sha256' in models.JichitaiDonation.edit.lastCall.args[0], false);
+
+                // 別の写真に変えてハッシュを送らなければ消す
+                res = fakeRes();
+                await donations.edit({params: {id: ID}, body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_asset_id: 'b'.repeat(24)}, user: {id: USER_ID}}, res);
+                should.equal(models.JichitaiDonation.edit.lastCall.args[0].photo_sha256, null);
+
+                // ハッシュだけ送る: 写真のある行なら入る・無い行は断る
+                res = fakeRes();
+                await donations.edit({params: {id: ID}, body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_sha256: hash}, user: {id: USER_ID}}, res);
+                should.equal(models.JichitaiDonation.edit.lastCall.args[0].photo_sha256, hash);
+
+                models.JichitaiDonation.findOne.resolves({id: ID});
+                res = fakeRes();
+                await donations.edit({params: {id: ID}, body: {donor_name: '山田', kind: 'cash', amount: 3000, photo_sha256: hash}, user: {id: USER_ID}}, res);
+                should.equal(res.statusCode, 400);
             } finally {
+                models.JichitaiDonation.findOne.resolves({id: ID});
                 models.Base.knex = originalKnex;
             }
         });

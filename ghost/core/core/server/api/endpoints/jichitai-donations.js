@@ -232,9 +232,12 @@ async function edit(req, res) {
         if (hash.error) {
             return res.status(400).json({errors: [{message: '入力を確かめてください。', details: {photo_sha256: hash.error}}]});
         }
-        // 送り返された写真が、いま保存されているものと同じなら所有者の確認を飛ばす（別の人が直せる）
+        const hasPhotoKey = Boolean(req.body && Object.prototype.hasOwnProperty.call(req.body, 'photo_asset_id'));
+        const hasHashKey = Boolean(req.body && Object.prototype.hasOwnProperty.call(req.body, 'photo_sha256'));
+        // 送り返された写真が、いま保存されているものと同じなら所有者の確認を飛ばす（別の人が直せる）。
+        // ハッシュだけ送る変更でも「いま写真があるか」が要るので、どちらかのキーがあれば読む
         let storedPhoto = null;
-        if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'photo_asset_id') && req.body.photo_asset_id) {
+        if (hasPhotoKey || hasHashKey) {
             const current = await models.JichitaiDonation.findOne({id}, {require: false});
             const storedValue = current && typeof current.get === 'function'
                 ? current.get('photo_asset_id')
@@ -257,10 +260,15 @@ async function edit(req, res) {
         if (photo.present && photo.value === null && hash.present && hash.value) {
             return res.status(400).json({errors: [{message: '入力を確かめてください。', details: {photo_sha256: '写真を外すときはハッシュも外してください。'}}]});
         }
+        // 写真の無い行に、ハッシュだけ付けない（add と同じ決まり）
+        if (hash.present && hash.value && !storedPhoto && !photo.value) {
+            return res.status(400).json({errors: [{message: '入力を確かめてください。', details: {photo_sha256: '写真（photo_asset_id）と一緒に送ってください。'}}]});
+        }
         if (hash.present) {
             value.photo_sha256 = hash.value;
-        } else if (photo.present) {
-            // 写真を変える・外すのにハッシュを送らないときは、古いハッシュを残さない（別の写真を同じと誤認しない）
+        } else if (hasPhotoKey && String(photo.value ?? '') !== String(storedPhoto ?? '')) {
+            // **写真が変わった（外した）ときだけ**古いハッシュを消す。
+            // 同じ id を送り返す画面（班や金額だけ直す）ではハッシュを残す
             value.photo_sha256 = null;
         }
         const donation = await models.JichitaiDonation.edit(value, {id});
