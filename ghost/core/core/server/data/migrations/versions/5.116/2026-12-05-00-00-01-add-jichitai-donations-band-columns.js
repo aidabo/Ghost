@@ -28,12 +28,18 @@ module.exports = createNonTransactionalMigration(
         if (!(await knex.schema.hasColumn('jichitai_donations', 'photo_asset_id'))) {
             await addColumn('jichitai_donations', 'photo_asset_id', knex, PHOTO_COLUMN);
         }
-        try {
-            await addIndex('jichitai_donations', ['band_name'], knex);
-        } catch (err) {
-            // 途中まで当たった DB では索引が既にある。それ以外の失敗は隠さない
-            if (!/already exist|duplicate/i.test(String(err?.message || ''))) {
-                throw err;
+        // 索引は「既にある」だけを許す。SQLite は commands.addIndex が SQLITE_ERROR を
+        // すべて「既にある」と扱うので、こちらで IF NOT EXISTS を使う（ほかの失敗は隠さない）。
+        const client = String(knex?.client?.config?.client || '');
+        if (client.includes('sqlite')) {
+            await knex.raw('CREATE INDEX IF NOT EXISTS jichitai_donations_band_name_index ON jichitai_donations (band_name)');
+        } else {
+            try {
+                await addIndex('jichitai_donations', ['band_name'], knex);
+            } catch (err) {
+                if (!/already exist|duplicate/i.test(String(err?.message || ''))) {
+                    throw err;
+                }
             }
         }
     },

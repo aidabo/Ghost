@@ -124,6 +124,15 @@ describe('Unit: jichitai-donations', function () {
             should.equal(res.statusCode, 200);
             [data] = models.JichitaiDonation.edit.args[1];
             should.equal(data.band_name, '2班');
+
+            // null か空文字を送れば消す（約束をテストで固める）
+            for (const cleared of [null, '  ']) {
+                res = fakeRes();
+                await donations.edit({params: {id: ID}, body: {donor_name: '山田', kind: 'cash', amount: 3000, band_name: cleared}}, res);
+                should.equal(res.statusCode, 200);
+                const last = models.JichitaiDonation.edit.lastCall.args[0];
+                should.equal(last.band_name, null);
+            }
         });
 
         it('削除: 行が無ければ 404、あれば 204', async function () {

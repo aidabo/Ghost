@@ -6,6 +6,8 @@
 // - 金額は「現金」の円。品物は kind: 'item' と item の名前（金額は 0 でよい）
 // - 班（band_name）は自由入力（「1班」など。空は NULL）。**公開の口は返さない**
 //   （写真の photo_asset_id は PR 2 から扱う。列だけ先に足してある）
+//   変更（PUT）の約束: band_name を**送らなければ登録済みの班はそのまま**、
+//   null か空文字を送れば消す（古い画面・部分更新で班が消えないように）
 const logging = require('@tryghost/logging');
 const models = require('../../models');
 
