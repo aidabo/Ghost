@@ -14,6 +14,15 @@ const MAX_AMOUNT = 1000000000;
 
 const asText = value => (typeof value === 'string' ? value.trim() : '');
 
+/**
+ * 班の表記をそろえる（「１班」→「1班」・「1  班」→「1 班」）。
+ * 全角の英数字だけ半角にし、空白の続きを 1 つにする。空なら null。
+ */
+const normalizeBand = value => asText(value)
+    .replace(/[０-９Ａ-Ｚａ-ｚ]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    .replace(/\s+/g, ' ')
+    .trim() || null;
+
 function dateOnly(value) {
     const text = asText(value);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
@@ -42,7 +51,7 @@ function validateDonation(body) {
     const kind = asText(body?.kind) || 'cash';
     const item = asText(body?.item);
     const note = asText(body?.note);
-    const bandName = asText(body?.band_name);
+    const bandName = normalizeBand(body?.band_name) || '';
     if (event.length > 191) {
         details.event = '行事は 191 文字までです。';
     }
@@ -129,7 +138,12 @@ async function edit(req, res) {
         return res.status(400).json({errors: [{message: '入力を確かめてください。', details: input.details}]});
     }
     try {
-        const donation = await models.JichitaiDonation.edit({...input.value, updated_at: new Date()}, {id});
+        const value = {...input.value, updated_at: new Date()};
+        // 班を送らない変更では、登録済みの班を消さない（古い画面・部分更新のため）
+        if (!req.body || !Object.prototype.hasOwnProperty.call(req.body, 'band_name')) {
+            delete value.band_name;
+        }
+        const donation = await models.JichitaiDonation.edit(value, {id});
         res.json({donation: donation.toJSON ? donation.toJSON() : donation});
     } catch (error) {
         if (error?.statusCode === 404 || error?.errorType === 'NotFoundError') {

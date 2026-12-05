@@ -86,6 +86,11 @@ describe('Unit: jichitai-donations', function () {
             should.equal(long.ok, false);
             should.equal(Boolean(long.details.band_name), true);
         });
+
+        it('班の表記をそろえる（全角の数字は半角・空白は 1 つ）', function () {
+            should.equal(donations.validateDonation({donor_name: '山田', kind: 'cash', amount: 3000, band_name: '１班'}).value.band_name, '1班');
+            should.equal(donations.validateDonation({donor_name: '山田', kind: 'cash', amount: 3000, band_name: '1  班'}).value.band_name, '1 班');
+        });
     });
 
     describe('机の口', function () {
@@ -105,6 +110,20 @@ describe('Unit: jichitai-donations', function () {
             const [data] = models.JichitaiDonation.add.args[0];
             should.equal(data.band_name, '1班');
             should.equal('photo_asset_id' in data, false);
+        });
+
+        it('変更で班を送らなければ、登録済みの班を消さない', async function () {
+            let res = fakeRes();
+            await donations.edit({params: {id: ID}, body: {donor_name: '山田', kind: 'cash', amount: 3000}}, res);
+            should.equal(res.statusCode, 200);
+            let [data] = models.JichitaiDonation.edit.args[0];
+            should.equal('band_name' in data, false);
+
+            res = fakeRes();
+            await donations.edit({params: {id: ID}, body: {donor_name: '山田', kind: 'cash', amount: 3000, band_name: '2班'}}, res);
+            should.equal(res.statusCode, 200);
+            [data] = models.JichitaiDonation.edit.args[1];
+            should.equal(data.band_name, '2班');
         });
 
         it('削除: 行が無ければ 404、あれば 204', async function () {

@@ -31,25 +31,34 @@ module.exports = createNonTransactionalMigration(
         try {
             await addIndex('jichitai_donations', ['band_name'], knex);
         } catch (err) {
-            // 途中まで当たった DB では索引が既にある（何もしない）
+            // 途中まで当たった DB では索引が既にある。それ以外の失敗は隠さない
+            if (!/already exist|duplicate/i.test(String(err?.message || ''))) {
+                throw err;
+            }
         }
     },
     async function down(knex) {
         if (!(await knex.schema.hasTable('jichitai_donations'))) {
             return;
         }
+        // 途中まで当たった DB（片方だけ足りない）でも、ある列だけを消す
         const hasBand = await knex.schema.hasColumn('jichitai_donations', 'band_name');
-        if (!hasBand) {
+        const hasPhoto = await knex.schema.hasColumn('jichitai_donations', 'photo_asset_id');
+        if (!hasBand && !hasPhoto) {
             return;
         }
-        try {
-            await dropIndex('jichitai_donations', ['band_name'], knex);
-        } catch (err) {
-            // 索引が既に無い
+        if (hasBand) {
+            try {
+                await dropIndex('jichitai_donations', ['band_name'], knex);
+            } catch (err) {
+                // 索引が既に無い
+            }
         }
-        if (await knex.schema.hasColumn('jichitai_donations', 'photo_asset_id')) {
+        if (hasPhoto) {
             await dropColumn('jichitai_donations', 'photo_asset_id', knex, PHOTO_COLUMN);
         }
-        await dropColumn('jichitai_donations', 'band_name', knex, BAND_COLUMN);
+        if (hasBand) {
+            await dropColumn('jichitai_donations', 'band_name', knex, BAND_COLUMN);
+        }
     }
 );
