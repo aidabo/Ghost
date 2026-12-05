@@ -41,10 +41,13 @@ const PHOTO_ID_RE = /^[0-9a-f]{24}$/i;
 
 /**
  * 写真（photo_asset_id）を確かめる。本文に無ければ触らない（present: false）。
- * 空（null・''）は「写真を外す」。あるときは、自分が上げた画像の asset だけ許す
+ * 空（null・''）は「写真を外す」。あるときは、**自分が上げた画像**の asset だけ許す
  * （他の人・グループの asset を指させない。tenant のテンプレートと同じ考え）。
+ * **すでに保存されている id と同じなら、上げた人でなくても通す**
+ * （机は複数の人で使う。行を丸ごと送り返す画面で、班や金額を直すだけの人が 400 にならないように）。
+ * project までは確かめない（自分の画像なら、どの project のものでもよい。写真の置き場所は Host が決める）。
  */
-async function resolvePhotoAsset(body, userId) {
+async function resolvePhotoAsset(body, userId, {current = null} = {}) {
     if (!body || !Object.prototype.hasOwnProperty.call(body, 'photo_asset_id')) {
         return {present: false};
     }
@@ -55,6 +58,12 @@ async function resolvePhotoAsset(body, userId) {
     const id = asText(raw);
     if (!PHOTO_ID_RE.test(id)) {
         return {present: true, error: '写真の id の形が違います。'};
+    }
+    if (current && id === String(current)) {
+        return {present: true, value: id};
+    }
+    if (!userId) {
+        return {present: true, error: 'ログインし直してください。'};
     }
     const asset = await models.Base.knex('social_media_assets')
         .where({id})
@@ -184,7 +193,16 @@ async function edit(req, res) {
     }
     try {
         const userId = req.user?.id;
-        const photo = await resolvePhotoAsset(req.body, userId);
+        // 送り返された写真が、いま保存されているものと同じなら所有者の確認を飛ばす（別の人が直せる）
+        let storedPhoto = null;
+        if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'photo_asset_id') && req.body.photo_asset_id) {
+            const current = await models.JichitaiDonation.findOne({id}, {require: false});
+            const storedValue = current && typeof current.get === 'function'
+                ? current.get('photo_asset_id')
+                : current?.photo_asset_id;
+            storedPhoto = storedValue ? String(storedValue) : null;
+        }
+        const photo = await resolvePhotoAsset(req.body, userId, {current: storedPhoto});
         if (photo.error) {
             return res.status(400).json({errors: [{message: '入力を確かめてください。', details: {photo_asset_id: photo.error}}]});
         }
