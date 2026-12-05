@@ -22,7 +22,7 @@ const JichitaiDonation = ghostBookshelf.Model.extend({
 }, {
     permittedAttributes: [
         'id', 'event', 'donor_name', 'amount', 'kind', 'item', 'note', 'is_public',
-        'received_on', 'band_name', 'photo_asset_id', 'created_by', 'created_at', 'updated_at'
+        'received_on', 'band_name', 'photo_asset_id', 'photo_sha256', 'created_by', 'created_at', 'updated_at'
     ],
 
     /**
@@ -32,7 +32,7 @@ const JichitaiDonation = ghostBookshelf.Model.extend({
      */
     async list() {
         const rows = await ghostBookshelf.knex('jichitai_donations')
-            .select('id', 'event', 'donor_name', 'amount', 'kind', 'item', 'note', 'is_public', 'received_on', 'band_name', 'photo_asset_id')
+            .select('id', 'event', 'donor_name', 'amount', 'kind', 'item', 'note', 'is_public', 'received_on', 'band_name', 'photo_asset_id', 'photo_sha256')
             .orderBy([{column: 'event', order: 'asc'}, {column: 'band_name', order: 'asc'}, {column: 'amount', order: 'desc'}, {column: 'created_at', order: 'asc'}]);
         return rows.map(row => ({...row, is_public: Boolean(row.is_public)}));
     },

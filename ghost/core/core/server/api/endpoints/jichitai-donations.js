@@ -5,7 +5,10 @@
 //   **is_public が真の行だけ**、金額・種類・行事・品物だけ（**寄付者名は未決 19 が決まるまで返さない**）
 // - 金額は「現金」の円。品物は kind: 'item' と item の名前（金額は 0 でよい）
 // - 班（band_name）は自由入力（「1班」など。空は NULL）。**公開の口は返さない**
-//   写真（photo_asset_id）は**自分が上げた画像の asset だけ**。送ったときだけ変える
+//   写真（photo_asset_id）は**自分が上げた画像の asset だけ**。送ったときだけ変える。
+//   中身の SHA-256（photo_sha256・64 桁）も持てる。照合は**画面（Host）**が一覧のハッシュと比べる
+//   （スタッフが送る値。改ざんしても二重登録の知らせがずれるだけで、写真の権限は asset の所有で見る）。
+//   写真を変える・外すときはハッシュも消す（古いハッシュで別の写真を同じと誤認しない）
 //   変更（PUT）の約束: band_name を**送らなければ登録済みの班はそのまま**、
 //   null か空文字を送れば消す（古い画面・部分更新で班が消えないように）
 const logging = require('@tryghost/logging');
@@ -38,6 +41,7 @@ function dateOnly(value) {
 }
 
 const PHOTO_ID_RE = /^[0-9a-f]{24}$/i;
+const PHOTO_SHA_RE = /^[0-9a-f]{64}$/i;
 
 /**
  * 写真（photo_asset_id）を確かめる。本文に無ければ触らない（present: false）。
@@ -78,6 +82,25 @@ async function resolvePhotoAsset(body, userId, {current = null} = {}) {
         return {present: true, error: '自分が上げた写真だけを使えます。'};
     }
     return {present: true, value: id};
+}
+
+/**
+ * 写真の中身の SHA-256（同じ写真を二重に登録しないための照合）。
+ * 本文に無ければ触らない。空は外す。形（64 桁の 16 進）だけ確かめる（所有の話は無い）。
+ */
+function resolvePhotoHash(body) {
+    if (!body || !Object.prototype.hasOwnProperty.call(body, 'photo_sha256')) {
+        return {present: false};
+    }
+    const raw = body.photo_sha256;
+    if (raw === null || raw === '') {
+        return {present: true, value: null};
+    }
+    const hash = asText(raw).toLowerCase();
+    if (!PHOTO_SHA_RE.test(hash)) {
+        return {present: true, error: '写真のハッシュの形が違います。'};
+    }
+    return {present: true, value: hash};
 }
 
 function sendError(res, error, message) {
@@ -166,13 +189,25 @@ async function add(req, res) {
     }
     try {
         const userId = req.user?.id;
+        // 形の確認は DB を引く前に済ませる（形が違うだけの 400 で問い合わせない）
+        const hash = resolvePhotoHash(req.body);
+        if (hash.error) {
+            return res.status(400).json({errors: [{message: '入力を確かめてください。', details: {photo_sha256: hash.error}}]});
+        }
         const photo = await resolvePhotoAsset(req.body, userId);
         if (photo.error) {
             return res.status(400).json({errors: [{message: '入力を確かめてください。', details: {photo_asset_id: photo.error}}]});
         }
+        // ハッシュは写真と一緒にだけ持てる（写真の無い行にハッシュだけ残さない）
+        if (hash.present && hash.value && !photo.value) {
+            return res.status(400).json({errors: [{message: '入力を確かめてください。', details: {photo_sha256: '写真（photo_asset_id）と一緒に送ってください。'}}]});
+        }
         const value = {...input.value};
         if (photo.present) {
             value.photo_asset_id = photo.value;
+        }
+        if (hash.present) {
+            value.photo_sha256 = hash.value;
         }
         const now = new Date();
         const donation = await models.JichitaiDonation.add({...value, created_at: now, updated_at: now}, {context: {user: userId}});
@@ -193,9 +228,16 @@ async function edit(req, res) {
     }
     try {
         const userId = req.user?.id;
-        // 送り返された写真が、いま保存されているものと同じなら所有者の確認を飛ばす（別の人が直せる）
+        const hash = resolvePhotoHash(req.body);
+        if (hash.error) {
+            return res.status(400).json({errors: [{message: '入力を確かめてください。', details: {photo_sha256: hash.error}}]});
+        }
+        const hasPhotoKey = Boolean(req.body && Object.prototype.hasOwnProperty.call(req.body, 'photo_asset_id'));
+        const hasHashKey = Boolean(req.body && Object.prototype.hasOwnProperty.call(req.body, 'photo_sha256'));
+        // 送り返された写真が、いま保存されているものと同じなら所有者の確認を飛ばす（別の人が直せる）。
+        // ハッシュだけ送る変更でも「いま写真があるか」が要るので、どちらかのキーがあれば読む
         let storedPhoto = null;
-        if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'photo_asset_id') && req.body.photo_asset_id) {
+        if (hasPhotoKey || hasHashKey) {
             const current = await models.JichitaiDonation.findOne({id}, {require: false});
             const storedValue = current && typeof current.get === 'function'
                 ? current.get('photo_asset_id')
@@ -214,6 +256,20 @@ async function edit(req, res) {
         // 写真も、送ったときだけ変える（送らなければそのまま）
         if (photo.present) {
             value.photo_asset_id = photo.value;
+        }
+        if (photo.present && photo.value === null && hash.present && hash.value) {
+            return res.status(400).json({errors: [{message: '入力を確かめてください。', details: {photo_sha256: '写真を外すときはハッシュも外してください。'}}]});
+        }
+        // 写真の無い行に、ハッシュだけ付けない（add と同じ決まり）
+        if (hash.present && hash.value && !storedPhoto && !photo.value) {
+            return res.status(400).json({errors: [{message: '入力を確かめてください。', details: {photo_sha256: '写真（photo_asset_id）と一緒に送ってください。'}}]});
+        }
+        if (hash.present) {
+            value.photo_sha256 = hash.value;
+        } else if (hasPhotoKey && String(photo.value ?? '') !== String(storedPhoto ?? '')) {
+            // **写真が変わった（外した）ときだけ**古いハッシュを消す。
+            // 同じ id を送り返す画面（班や金額だけ直す）ではハッシュを残す
+            value.photo_sha256 = null;
         }
         const donation = await models.JichitaiDonation.edit(value, {id});
         res.json({donation: donation.toJSON ? donation.toJSON() : donation});
