@@ -106,7 +106,9 @@ module.exports = {
                 query.where('a.user_id', userId);
             }
             const rows = (await query).map(toItem);
-            return {bgm: mine || all ? rows : rows.filter(row => row.complete)};
+            // Ghost の決まり: 応答は {socialbgm: [曲, ...]}（serializer が data を docName の配列にする）
+            const data = mine || all ? rows : rows.filter(row => row.complete);
+            return {data, meta: {count: data.length}};
         }
     },
 
@@ -117,7 +119,8 @@ module.exports = {
         permissions: false,
         async query(frame) {
             const row = await loadForChange(frame, frame.options.id);
-            const input = frame.data.socialbgm?.[0] || frame.data || {};
+            // 送る形も {socialbgm: [{...}]}（Ghost の決まり）
+            const input = frame.data.socialbgm?.[0] || {};
             const patch = {
                 title: text(input.title, 191, 'title'),
                 author: text(input.author, 191, 'author'),
@@ -156,7 +159,7 @@ module.exports = {
                 .where('a.id', row.id)
                 .first('a.id', 'a.storage_url', 'a.original_filename', 'a.display_name', 'a.user_id', 'a.created_at',
                     't.title', 't.author', 't.source_url', 't.license', 't.credit_required', 't.checked_at', 't.seconds', 't.lufs');
-            return {bgm: [toItem(saved)]};
+            return {data: [toItem(saved)]};
         }
     },
 
