@@ -338,7 +338,8 @@ describe('Unit: jichitai-donations', function () {
                 should.deepEqual(calls.where, ['is_public', true]);
                 should.equal(result[0].donor_name, '山田');
                 should.equal(result[1].donor_name, null);
-                should.equal('publish_donor_name' in result[0], false);
+                should.equal(result[0].publish_donor_name, true);
+                should.equal(result[1].publish_donor_name, false);
                 should.equal('band_name' in result[0], false);
                 should.equal('memo' in result[0], false);
             } finally {

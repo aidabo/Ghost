@@ -49,7 +49,8 @@ const JichitaiDonation = ghostBookshelf.Model.extend({
      * 公開の口。is_public の行だけ。
      * **名前は publish_donor_name の行だけ返す**（2026-12-06 の決定。is_public だけでは名前を出さない。
      * 既存の公開の行が遡って名前を出さないように、専用の印で行ごとに選ぶ）。
-     * 名前を出さない行は donor_name を null にして返す。班・メモ・日付・印そのものは返さない。
+     * 名前を出さない行は donor_name を null にして返す。印（publish_donor_name）も返す
+     * （Host が画面側でもう一度確かめるための二重の守り）。班・メモ・日付は返さない。
      */
     async listPublic() {
         const rows = await ghostBookshelf.knex('jichitai_donations')
@@ -59,6 +60,7 @@ const JichitaiDonation = ghostBookshelf.Model.extend({
         return rows.map(row => ({
             event: row.event,
             donor_name: row.publish_donor_name ? row.donor_name : null,
+            publish_donor_name: Boolean(row.publish_donor_name),
             amount: row.amount,
             kind: row.kind,
             item: row.item
