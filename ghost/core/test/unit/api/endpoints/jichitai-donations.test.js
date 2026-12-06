@@ -3,6 +3,7 @@ const sinon = require('sinon');
 const models = require('../../../../core/server/models');
 const logging = require('@tryghost/logging');
 const donations = require('../../../../core/server/api/endpoints/jichitai-donations');
+const {JichitaiDonation, PUBLIC_COLUMNS} = require('../../../../core/server/models/jichitai-donation');
 
 // 花代（寄付）。机は全部の列、公開の口は is_public の行だけ・寄付者名は返さない。
 
@@ -71,6 +72,14 @@ describe('Unit: jichitai-donations', function () {
             const result = donations.validateDonation({donor_name: '山田', kind: 'cash', amount: 3000, is_public: 'true'});
             should.equal(result.ok, false);
             should.equal(Boolean(result.details.is_public), true);
+        });
+
+        it('名前の公開は公開の行だけ true。true/false 以外は断る', function () {
+            should.equal(donations.validateDonation({donor_name: '山田', kind: 'cash', amount: 3000, is_public: true, publish_donor_name: true}).value.publish_donor_name, true);
+            should.equal(donations.validateDonation({donor_name: '山田', kind: 'cash', amount: 3000, is_public: false, publish_donor_name: true}).value.publish_donor_name, false);
+            const bad = donations.validateDonation({donor_name: '山田', kind: 'cash', amount: 3000, is_public: true, publish_donor_name: 'yes'});
+            should.equal(bad.ok, false);
+            should.equal(Boolean(bad.details.publish_donor_name), true);
         });
 
         it('班は前後の空白を落とし、空なら null。191 文字を超えたら断る', function () {
@@ -298,14 +307,89 @@ describe('Unit: jichitai-donations', function () {
         });
     });
 
+    describe('机の一覧の model（list）', function () {
+        it('is_public と publish_donor_name は真偽値で返す（0/1 のままにしない）', async function () {
+            const originalKnex = models.Base.knex;
+            models.Base.knex = () => {
+                const query = {
+                    select: () => query,
+                    orderBy: () => query,
+                    then: resolve => Promise.resolve([
+                        {id: ID, is_public: 1, publish_donor_name: 1},
+                        {id: 'b'.repeat(24), is_public: 0, publish_donor_name: 0}
+                    ]).then(resolve)
+                };
+                return query;
+            };
+            models.JichitaiDonation.list.restore();
+            try {
+                const rows = await JichitaiDonation.list();
+                should.equal(rows[0].is_public, true);
+                should.equal(rows[0].publish_donor_name, true);
+                should.equal(rows[1].is_public, false);
+                should.equal(rows[1].publish_donor_name, false);
+            } finally {
+                models.Base.knex = originalKnex;
+            }
+        });
+    });
+
+    describe('公開の model（listPublic）', function () {
+        it('公開の行だけを PUBLIC_COLUMNS で引き、名前は publish_donor_name の行だけ返す', async function () {
+            const originalKnex = models.Base.knex;
+            const calls = {select: null, where: null};
+            const rows = [
+                {event: '夏祭り', donor_name: '山田', publish_donor_name: true, amount: 3000, kind: 'cash', item: null},
+                {event: '夏祭り', donor_name: '佐藤', publish_donor_name: false, amount: 5000, kind: 'cash', item: null}
+            ];
+            models.Base.knex = () => {
+                const query = {
+                    select: (...columns) => {
+                        calls.select = columns;
+                        return query;
+                    },
+                    where: (...args) => {
+                        calls.where = args;
+                        return query;
+                    },
+                    orderBy: () => query,
+                    then: resolve => Promise.resolve(rows).then(resolve)
+                };
+                return query;
+            };
+            // beforeEach の stub を外して、model の本物の listPublic を流す
+            models.JichitaiDonation.listPublic.restore();
+            try {
+                const result = await JichitaiDonation.listPublic();
+                should.deepEqual(calls.select, PUBLIC_COLUMNS);
+                should.deepEqual(calls.where, ['is_public', true]);
+                should.equal(result[0].donor_name, '山田');
+                should.equal(result[1].donor_name, null);
+                should.equal(result[0].publish_donor_name, true);
+                should.equal(result[1].publish_donor_name, false);
+                should.deepEqual(
+                    Object.keys(result[0]).sort(),
+                    ['amount', 'donor_name', 'event', 'item', 'kind', 'publish_donor_name']
+                );
+            } finally {
+                models.Base.knex = originalKnex;
+            }
+        });
+    });
+
     describe('公開の口', function () {
-        it('model の公開の一覧をそのまま返す（寄付者名はモデルが返さない）', async function () {
-            models.JichitaiDonation.listPublic.resolves([{event: '夏祭り', amount: 3000, kind: 'cash', item: null}]);
+        it('model の公開の一覧をそのまま返す（名前は model が印で伏せる）', async function () {
+            models.JichitaiDonation.listPublic.resolves([
+                {event: '夏祭り', donor_name: '山田', amount: 3000, kind: 'cash', item: null},
+                {event: '夏祭り', donor_name: null, amount: 5000, kind: 'cash', item: null}
+            ]);
             const res = fakeRes();
             await donations.publicList({}, res);
             should.equal(res.statusCode, 200);
-            should.deepEqual(res.body.donations[0], {event: '夏祭り', amount: 3000, kind: 'cash', item: null});
-            should.equal('donor_name' in res.body.donations[0], false);
+            should.deepEqual(res.body.donations[0], {event: '夏祭り', donor_name: '山田', amount: 3000, kind: 'cash', item: null});
+            should.equal(res.body.donations[1].donor_name, null);
+            should.equal('band_name' in res.body.donations[0], false);
+            should.equal('memo' in res.body.donations[0], false);
         });
 
         it('model が落ちたら 500（中身を出さない）', async function () {

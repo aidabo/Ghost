@@ -79,7 +79,7 @@ module.exports = function customApiRoutes(router) {
     router.put('/jichitai/events/:post_id/shifts/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiEventShifts.edit);
     router.del('/jichitai/events/:post_id/shifts/:id', mw.authAdminApi, requireDeskRole, jichitaiEventShifts.destroy);
 
-    // 花代（寄付）。公開の口は is_public の行だけ・寄付者名は返さない
+    // 花代（寄付）。公開の口は is_public の行だけ・名前は publish_donor_name の行だけ
     router.get('/jichitai/donations', mw.authAdminApi, requireDeskRole, jichitaiDonations.list);
     router.post('/jichitai/donations', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiDonations.add);
     router.put('/jichitai/donations/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiDonations.edit);

@@ -2,10 +2,13 @@
 //
 // - 机（staff＋requireDeskRole）: 一覧・追加・変更・削除。寄付者名・メモ・公開の印も扱う
 // - 公開（members app・未ログイン可）: `GET /members/api/jichitai/donations` は
-//   **is_public が真の行だけ**、金額・種類・行事・品物だけ（**寄付者名は未決 19 が決まるまで返さない**）
+//   **is_public が真の行だけ**、金額・種類・行事・品物・**寄付者の名前**（2026-12-06 の決定。
+//   名前を出すかは行ごとの公開の印で自治会が決める。班・メモ・日付は返さない）
 // - 金額は「現金」の円。品物は kind: 'item' と item の名前（金額は 0 でよい）
 // - 班（band_name）は自由入力（「1班」など。空は NULL）。**公開の口は返さない**
 //   写真（photo_asset_id）は**自分が上げた画像の asset だけ**。送ったときだけ変える。
+//   名前も公開するか（publish_donor_name）は公開の行だけ true（is_public を false に戻すと名前の印も false。
+//   もう一度公開するときは、画面が名前の印も送り直す）
 //   中身の SHA-256（photo_sha256・64 桁）も持てる。照合は**画面（Host）**が一覧のハッシュと比べる
 //   （スタッフが送る値。改ざんしても二重登録の知らせがずれるだけで、写真の権限は asset の所有で見る）。
 //   写真を変える・外すときはハッシュも消す（古いハッシュで別の写真を同じと誤認しない）
@@ -120,6 +123,7 @@ function validateDonation(body) {
     const item = asText(body?.item);
     const note = asText(body?.note);
     const bandName = normalizeBand(body?.band_name) || '';
+    const publishDonorName = body?.publish_donor_name === true;
     if (event.length > 191) {
         details.event = '行事は 191 文字までです。';
     }
@@ -150,6 +154,9 @@ function validateDonation(body) {
     if (body?.is_public !== undefined && typeof body.is_public !== 'boolean') {
         details.is_public = '公開は true / false で送ってください。';
     }
+    if (body?.publish_donor_name !== undefined && typeof body.publish_donor_name !== 'boolean') {
+        details.publish_donor_name = '名前の公開は true / false で送ってください。';
+    }
     let receivedOn = null;
     if (body?.received_on !== undefined && body?.received_on !== null && asText(body.received_on) !== '') {
         receivedOn = dateOnly(body.received_on);
@@ -169,6 +176,8 @@ function validateDonation(body) {
             note,
             band_name: bandName || null,
             is_public: body?.is_public === true,
+            // 名前も公開するかは公開の行だけ意味がある（公開していない行は読者面に出ない）
+            publish_donor_name: body?.is_public === true && publishDonorName,
             received_on: receivedOn
         }
     };

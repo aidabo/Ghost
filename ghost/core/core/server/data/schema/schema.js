@@ -2682,7 +2682,7 @@ module.exports = {
         ]
     },
 
-    // 自治会の花代（寄付）。公開の口は is_public の行だけで、寄付者名は返さない
+    // 自治会の花代（寄付）。公開の口は is_public の行だけ。名前は publish_donor_name の行だけ
     jichitai_donations: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
         event: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
@@ -2699,6 +2699,9 @@ module.exports = {
         photo_asset_id: {type: 'string', maxlength: 24, nullable: true},
         // 写真の中身の SHA-256（同じ写真を二重に登録しないための照合。asset の id は上げるたびに変わる）
         photo_sha256: {type: 'string', maxlength: 64, nullable: true},
+        // 名前も公開するか（2026-12-06 の決定）。is_public とは別の印で、既定は出さない。
+        // 既存の is_public の行が遡って名前を出さないように、専用の列にする
+        publish_donor_name: {type: 'bool', nullable: false, defaultTo: false},
         created_by: {type: 'string', maxlength: 24, nullable: true},
         created_at: {type: 'dateTime', nullable: false},
         updated_at: {type: 'dateTime', nullable: false},

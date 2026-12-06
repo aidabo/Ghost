@@ -86,7 +86,7 @@ module.exports = function setupMembersApp() {
     membersApp.get('/api/jichitai/schedule', jichitaiSchedule.publicSchedule);
     // 行事の当日表（公開の印の行だけ。役割だけ・氏名なし）
     membersApp.get('/api/jichitai/events/:post_id/shifts', jichitaiEventShifts.publicList);
-    // 花代（公開の印の行だけ。寄付者名は返さない）
+    // 花代（公開の印の行だけ。名前は publish_donor_name の行だけ）
     membersApp.get('/api/jichitai/donations', jichitaiDonations.publicList);
     membersApp.get('/api/content-products', contentProducts.list);
     membersApp.get('/api/content-products/:slug', contentProducts.read);
