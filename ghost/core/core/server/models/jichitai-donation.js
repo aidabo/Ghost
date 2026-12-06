@@ -38,12 +38,12 @@ const JichitaiDonation = ghostBookshelf.Model.extend({
     },
 
     /**
-     * 公開の口。is_public の行だけ。**寄付者名は返さない**（未決 19 が決まるまで。
-     * 決まったら、この select に donor_name を足すだけで済むように、伏せる場所はここ 1 か所）。
+     * 公開の口。is_public の行だけ。**寄付者の名前も返す**（2026-12-06 の決定: 札には名前と金額の両方を出す。
+     * 名前を出すかは行ごとの is_public で自治会が決める。班・メモ・日付は返さない）。
      */
     async listPublic() {
         return await ghostBookshelf.knex('jichitai_donations')
-            .select('event', 'amount', 'kind', 'item')
+            .select('event', 'donor_name', 'amount', 'kind', 'item')
             .where('is_public', true)
             .orderBy([{column: 'event', order: 'asc'}, {column: 'amount', order: 'desc'}]);
     }

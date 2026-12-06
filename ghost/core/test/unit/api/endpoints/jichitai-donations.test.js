@@ -299,13 +299,14 @@ describe('Unit: jichitai-donations', function () {
     });
 
     describe('公開の口', function () {
-        it('model の公開の一覧をそのまま返す（寄付者名はモデルが返さない）', async function () {
-            models.JichitaiDonation.listPublic.resolves([{event: '夏祭り', amount: 3000, kind: 'cash', item: null}]);
+        it('model の公開の一覧をそのまま返す（名前は行ごとの公開の印で出る）', async function () {
+            models.JichitaiDonation.listPublic.resolves([{event: '夏祭り', donor_name: '山田', amount: 3000, kind: 'cash', item: null}]);
             const res = fakeRes();
             await donations.publicList({}, res);
             should.equal(res.statusCode, 200);
-            should.deepEqual(res.body.donations[0], {event: '夏祭り', amount: 3000, kind: 'cash', item: null});
-            should.equal('donor_name' in res.body.donations[0], false);
+            should.deepEqual(res.body.donations[0], {event: '夏祭り', donor_name: '山田', amount: 3000, kind: 'cash', item: null});
+            should.equal('band_name' in res.body.donations[0], false);
+            should.equal('memo' in res.body.donations[0], false);
         });
 
         it('model が落ちたら 500（中身を出さない）', async function () {
