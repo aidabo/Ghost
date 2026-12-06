@@ -73,6 +73,11 @@ describe('Unit: jichitai-event-shifts', function () {
             result = shifts.validateShift({start_time: '09:00', title: '山車', roles: Array.from({length: 11}, (_, i) => `役${i}`)});
             should.equal(result.ok, false);
             should.equal(Boolean(result.details.roles), true);
+
+            // 重複を除いて 10 個以下なら通る
+            result = shifts.validateShift({start_time: '09:00', title: '山車', roles: Array.from({length: 11}, () => '進行')});
+            should.equal(result.ok, true);
+            should.equal(result.value.roles, JSON.stringify(['進行']));
         });
 
         it('担当（名前）は配列で受け、重複を除き、10 人・1 人 40 文字まで', function () {
@@ -83,6 +88,11 @@ describe('Unit: jichitai-event-shifts', function () {
             result = shifts.validateShift({start_time: '09:00', title: '山車', assignees: Array.from({length: 11}, (_, i) => `人${i}`)});
             should.equal(result.ok, false);
             should.equal(Boolean(result.details.assignees), true);
+
+            // 重複を除いて 10 人以下なら通る
+            result = shifts.validateShift({start_time: '09:00', title: '山車', assignees: Array.from({length: 11}, () => '山田')});
+            should.equal(result.ok, true);
+            should.equal(result.value.assignees, JSON.stringify(['山田']));
 
             result = shifts.validateShift({start_time: '09:00', title: '山車', assignees: ['名'.repeat(41)]});
             should.equal(result.ok, false);
@@ -95,6 +105,9 @@ describe('Unit: jichitai-event-shifts', function () {
             const bad = shifts.validateShift({start_time: '09:00', title: '山車', is_public: 'true'});
             should.equal(bad.ok, false);
             should.equal(Boolean(bad.details.is_public), true);
+
+            // 担当を送らないと空で置き換える（PUT も同じ）
+            should.equal(shifts.validateShift({start_time: '09:00', title: '山車'}).value.assignees, '[]');
         });
 
         it('終了が開始より前なら 400', function () {

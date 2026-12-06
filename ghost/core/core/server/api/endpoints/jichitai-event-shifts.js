@@ -5,6 +5,7 @@
 //   **is_public が真の行だけ**を、時刻・何を・役割・**担当者の名前（assignees）**で返す
 //   （2026-12-06 の決定）。**メモ（note）は返さない**（自由記述。公開してよい文は title に書く）。
 //   公開の口は行事の Post が**公開・掲載中**のときだけ返す（下書き・予約・members 限定は 404）。
+// - `roles` と `assignees` は**送った配列で丸ごと置き換える**（省略すると空になる。PUT も同じ）。
 const logging = require('@tryghost/logging');
 const models = require('../../models');
 const {isPubliclyReadablePost} = require('./utils/public-post');
@@ -66,7 +67,8 @@ function validateShift(body) {
         details.note = 'メモは 500 文字までです。';
     }
     const rawRoles = Array.isArray(body?.roles) ? body.roles : [];
-    const roles = rawRoles.map(role => asText(role)).filter(Boolean);
+    // 重複は先に除く（10 個の上限は「送った数」ではなく「残る数」で見る）
+    const roles = [...new Set(rawRoles.map(role => asText(role)).filter(Boolean))];
     if (roles.length > MAX_ROLES) {
         details.roles = `役割は ${MAX_ROLES} 個までです。`;
     }
@@ -74,7 +76,7 @@ function validateShift(body) {
         details.roles = '役割は 1 つ 40 文字までです。';
     }
     const rawAssignees = Array.isArray(body?.assignees) ? body.assignees : [];
-    const assignees = rawAssignees.map(name => asText(name)).filter(Boolean);
+    const assignees = [...new Set(rawAssignees.map(name => asText(name)).filter(Boolean))];
     if (assignees.length > MAX_ASSIGNEES) {
         details.assignees = `担当は ${MAX_ASSIGNEES} 人までです。`;
     }
@@ -100,8 +102,8 @@ function validateShift(body) {
             end_time: endTime || null,
             title,
             note,
-            roles: JSON.stringify([...new Set(roles)]),
-            assignees: JSON.stringify([...new Set(assignees)]),
+            roles: JSON.stringify(roles),
+            assignees: JSON.stringify(assignees),
             is_public: body?.is_public === true
         }
     };
