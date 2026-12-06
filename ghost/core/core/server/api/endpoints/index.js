@@ -330,6 +330,10 @@ module.exports = {
         return apiFramework.pipeline(require('./social-family'), localUtils);
     },
 
+    get socialBgm() {
+        return apiFramework.pipeline(require('./social-bgm'), localUtils);
+    },
+
     get socialReceipts() {
         return apiFramework.pipeline(require('./social-receipts'), localUtils);
     },

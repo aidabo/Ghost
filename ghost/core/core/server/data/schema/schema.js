@@ -1389,6 +1389,25 @@ module.exports = {
         ]
     },
 
+    // 図解動画の BGM（テナント共通）。曲は social_media_assets の行（owner_scope 'bgm'）、ここは曲の情報。
+    // front docs/planning/explainer-bgm-assets-plan.md。migration: 2026-12-06-00-00-00-add-social-bgm-tracks-table.js
+    social_bgm_tracks: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        // 1 曲に 1 行。曲（行）を消すと情報も消える。
+        asset_id: {type: 'string', maxlength: 24, nullable: false, unique: true, references: 'social_media_assets.id', cascadeDelete: true},
+        title: {type: 'string', maxlength: 191, nullable: true},
+        author: {type: 'string', maxlength: 191, nullable: true},
+        source_url: {type: 'string', maxlength: 2000, nullable: true},
+        license: {type: 'string', maxlength: 2000, nullable: true},
+        credit_required: {type: 'boolean', nullable: true},
+        checked_at: {type: 'string', maxlength: 10, nullable: true},
+        seconds: {type: 'float', nullable: true},
+        lufs: {type: 'float', nullable: true},
+        // 上げた人（記録だけ。人を消しても曲は残すので外部キーにしない）
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: true}
+    },
     // 領収書（システム共通）。1 行 = 1 枚。画像は social_media_assets の行で asset_id は一意。
     // migration: 2026-12-02-00-00-00-add-social-receipts-table.js
     social_receipts: {

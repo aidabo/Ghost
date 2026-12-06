@@ -9,6 +9,7 @@ const socialMediaAssets = require('./utils/social-media-assets');
 const staffScope = require('./utils/staff-scope');
 const {validateVideoJobPayload, estimate, copyOf} = require('./utils/video-job-payload');
 const videoLimits = require('./utils/video-limits');
+const bgmTracks = require('./utils/bgm-tracks');
 const explainer = require('./utils/explainer-payload');
 const {assertAssetsUsable, assertOwnVideo} = require('./utils/video-asset-access');
 const {isIntegrationRequest} = require('./utils/integration-context');
@@ -519,6 +520,11 @@ const controller = {
                 SocialGroup: models.SocialGroup,
                 isSystemAdmin
             }, actor, validated.assetIds);
+            // explainer background music: a tenant-wide BGM row with its information
+            // filled in (front explainer-bgm-assets-plan §6). Anyone may use it.
+            if (validated.payload.bgm_asset_id && !(await bgmTracks.loadUsableBgm(models.Base.knex, validated.payload.bgm_asset_id))) {
+                throw new errors.ValidationError({message: 'bgm_asset_id is not usable background music.', code: 'VIDEO_JOB_BGM_NOT_USABLE'});
+            }
             // photo-story sends every scene to the image-to-video model as a
             // frame, so each must be a photo (front video-photo-story-plan §3.3).
             // Size and shape are checked by the screen and the worker (the gallery
@@ -884,6 +890,22 @@ const controller = {
                 asset_type: asset.asset_type,
                 original_filename: asset.original_filename
             }));
+            // Background music is tenant-wide, so it is returned whoever owns the job
+            // (not through assertAssetsUsable). Gone or no longer usable: left out, and the
+            // worker makes the video without music and notes it.
+            if (payload.template_id === explainer.TEMPLATE && payload.bgm_asset_id) {
+                const music = await bgmTracks.loadUsableBgm(models.Base.knex, payload.bgm_asset_id);
+                if (music) {
+                    assets.push({
+                        id: music.id,
+                        storage_key: music.storage_key,
+                        storage_url: music.storage_url,
+                        asset_type: music.asset_type,
+                        original_filename: music.original_filename,
+                        bgm: {title: music.title, author: music.author, credit_required: Boolean(music.credit_required)}
+                    });
+                }
+            }
             return {job_id: row.id, assets};
         }
     },

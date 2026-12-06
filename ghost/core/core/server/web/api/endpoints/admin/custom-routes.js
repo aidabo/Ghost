@@ -252,6 +252,13 @@ module.exports = function customApiRoutes(router) {
 
     // ## receipts（領収書。システム共通。1 行 = 1 枚）
     // 固定の語（confirm）は /:id より前に置く。
+    // 図解動画の BGM（テナント共通）。front docs/planning/explainer-bgm-assets-plan.md
+    router.get('/social/gallery/bgm', mw.authAdminApi, http(api.socialBgm.browse));
+    router.get('/social/gallery/bgm/', mw.authAdminApi, http(api.socialBgm.browse));
+    router.put('/social/gallery/bgm/:id', mw.authAdminApi, http(api.socialBgm.edit));
+    router.put('/social/gallery/bgm/:id/', mw.authAdminApi, http(api.socialBgm.edit));
+    router.del('/social/gallery/bgm/:id', mw.authAdminApi, http(api.socialBgm.destroy));
+    router.del('/social/gallery/bgm/:id/', mw.authAdminApi, http(api.socialBgm.destroy));
     router.get('/social/receipts', mw.authAdminApi, http(api.socialReceipts.browse));
     router.get('/social/receipts/', mw.authAdminApi, http(api.socialReceipts.browse));
     router.post('/social/receipts', mw.authAdminApi, http(api.socialReceipts.add));
