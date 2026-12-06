@@ -2,9 +2,10 @@
 //
 // - 机（staff＋requireDeskRole）: `GET/POST /jichitai/events/:post_id/shifts`、`PUT/DELETE /jichitai/events/:post_id/shifts/:id`
 // - 公開（members app・未ログイン可）: `GET /members/api/jichitai/events/:post_id/shifts` は
-//   **is_public が真の行だけ**を、時刻・何を・**役割だけ**で返す。**メモ（note）は返さない**
-//   （机の自由記述に氏名が入り得るため。公開してよい文は title に書く）。
+//   **is_public が真の行だけ**を、時刻・何を・役割・**担当者の名前（assignees）**で返す
+//   （2026-12-06 の決定）。**メモ（note）は返さない**（自由記述。公開してよい文は title に書く）。
 //   公開の口は行事の Post が**公開・掲載中**のときだけ返す（下書き・予約・members 限定は 404）。
+// - `roles` と `assignees` は**送った配列で丸ごと置き換える**（省略すると空になる。PUT も同じ）。
 const logging = require('@tryghost/logging');
 const models = require('../../models');
 const {isPubliclyReadablePost} = require('./utils/public-post');
@@ -13,6 +14,7 @@ const OBJECT_ID_RE = /^[0-9a-f]{24}$/i;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_ROLES = 10;
+const MAX_ASSIGNEES = 10;
 
 const asText = value => (typeof value === 'string' ? value.trim() : '');
 const isId = value => OBJECT_ID_RE.test(String(value || '').trim());
@@ -65,12 +67,21 @@ function validateShift(body) {
         details.note = 'メモは 500 文字までです。';
     }
     const rawRoles = Array.isArray(body?.roles) ? body.roles : [];
-    const roles = rawRoles.map(role => asText(role)).filter(Boolean);
+    // 重複は先に除く（10 個の上限は「送った数」ではなく「残る数」で見る）
+    const roles = [...new Set(rawRoles.map(role => asText(role)).filter(Boolean))];
     if (roles.length > MAX_ROLES) {
         details.roles = `役割は ${MAX_ROLES} 個までです。`;
     }
     if (roles.some(role => role.length > 40)) {
         details.roles = '役割は 1 つ 40 文字までです。';
+    }
+    const rawAssignees = Array.isArray(body?.assignees) ? body.assignees : [];
+    const assignees = [...new Set(rawAssignees.map(name => asText(name)).filter(Boolean))];
+    if (assignees.length > MAX_ASSIGNEES) {
+        details.assignees = `担当は ${MAX_ASSIGNEES} 人までです。`;
+    }
+    if (assignees.some(name => name.length > 40)) {
+        details.assignees = '担当の名前は 1 人 40 文字までです。';
     }
     if (body?.is_public !== undefined && typeof body.is_public !== 'boolean') {
         details.is_public = '公開は true / false で送ってください。';
@@ -91,7 +102,8 @@ function validateShift(body) {
             end_time: endTime || null,
             title,
             note,
-            roles: JSON.stringify([...new Set(roles)]),
+            roles: JSON.stringify(roles),
+            assignees: JSON.stringify(assignees),
             is_public: body?.is_public === true
         }
     };
