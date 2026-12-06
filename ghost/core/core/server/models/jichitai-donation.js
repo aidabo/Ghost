@@ -1,10 +1,14 @@
 // 自治会の花代（寄付。計画 15.3）。
 //
 // - 机: 全部の列（寄付者名・メモ・公開の印）。金額別の一覧と札に使う
-// - 公開の口: **is_public が真の行だけ**、金額・種類・行事・品物だけを返す
-//   （**寄付者名は未決 19 が決まるまでサーバー側で伏せる**。メモ・日付も返さない）
+// - 公開の口: **is_public が真の行だけ**、金額・種類・行事・品物を返す。
+//   名前は **publish_donor_name の行だけ**（2026-12-06 の決定。行ごとの専用の印。既定は伏せる）。
+//   メモ・日付・班・印そのものは返さない
 const ObjectId = require('bson-objectid').default;
 const ghostBookshelf = require('./base');
+
+/** 公開の口が返す列（公開の境界。変えるときはテストもこの定数を見る） */
+const PUBLIC_COLUMNS = ['event', 'donor_name', 'publish_donor_name', 'amount', 'kind', 'item'];
 
 const JichitaiDonation = ghostBookshelf.Model.extend({
     tableName: 'jichitai_donations',
@@ -45,7 +49,7 @@ const JichitaiDonation = ghostBookshelf.Model.extend({
      */
     async listPublic() {
         const rows = await ghostBookshelf.knex('jichitai_donations')
-            .select('event', 'donor_name', 'publish_donor_name', 'amount', 'kind', 'item')
+            .select(...PUBLIC_COLUMNS)
             .where('is_public', true)
             .orderBy([{column: 'event', order: 'asc'}, {column: 'amount', order: 'desc'}]);
         return rows.map(row => ({
@@ -59,5 +63,6 @@ const JichitaiDonation = ghostBookshelf.Model.extend({
 });
 
 module.exports = {
-    JichitaiDonation: ghostBookshelf.model('JichitaiDonation', JichitaiDonation)
+    JichitaiDonation: ghostBookshelf.model('JichitaiDonation', JichitaiDonation),
+    PUBLIC_COLUMNS
 };

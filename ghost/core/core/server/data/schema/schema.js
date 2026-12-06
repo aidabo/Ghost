@@ -2682,7 +2682,7 @@ module.exports = {
         ]
     },
 
-    // 自治会の花代（寄付）。公開の口は is_public の行だけで、寄付者名は返さない
+    // 自治会の花代（寄付）。公開の口は is_public の行だけ。名前は publish_donor_name の行だけ
     jichitai_donations: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
         event: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},

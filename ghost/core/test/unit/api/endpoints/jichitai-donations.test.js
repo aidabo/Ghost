@@ -3,6 +3,7 @@ const sinon = require('sinon');
 const models = require('../../../../core/server/models');
 const logging = require('@tryghost/logging');
 const donations = require('../../../../core/server/api/endpoints/jichitai-donations');
+const {JichitaiDonation, PUBLIC_COLUMNS} = require('../../../../core/server/models/jichitai-donation');
 
 // 花代（寄付）。机は全部の列、公開の口は is_public の行だけ・寄付者名は返さない。
 
@@ -303,6 +304,46 @@ describe('Unit: jichitai-donations', function () {
             res = fakeRes();
             await donations.destroy({params: {id: ID}}, res);
             should.equal(res.statusCode, 404);
+        });
+    });
+
+    describe('公開の model（listPublic）', function () {
+        it('公開の行だけを PUBLIC_COLUMNS で引き、名前は publish_donor_name の行だけ返す', async function () {
+            const originalKnex = models.Base.knex;
+            const calls = {select: null, where: null};
+            const rows = [
+                {event: '夏祭り', donor_name: '山田', publish_donor_name: true, amount: 3000, kind: 'cash', item: null},
+                {event: '夏祭り', donor_name: '佐藤', publish_donor_name: false, amount: 5000, kind: 'cash', item: null}
+            ];
+            models.Base.knex = () => {
+                const query = {
+                    select: (...columns) => {
+                        calls.select = columns;
+                        return query;
+                    },
+                    where: (...args) => {
+                        calls.where = args;
+                        return query;
+                    },
+                    orderBy: () => query,
+                    then: resolve => Promise.resolve(rows).then(resolve)
+                };
+                return query;
+            };
+            // beforeEach の stub を外して、model の本物の listPublic を流す
+            models.JichitaiDonation.listPublic.restore();
+            try {
+                const result = await JichitaiDonation.listPublic();
+                should.deepEqual(calls.select, PUBLIC_COLUMNS);
+                should.deepEqual(calls.where, ['is_public', true]);
+                should.equal(result[0].donor_name, '山田');
+                should.equal(result[1].donor_name, null);
+                should.equal('publish_donor_name' in result[0], false);
+                should.equal('band_name' in result[0], false);
+                should.equal('memo' in result[0], false);
+            } finally {
+                models.Base.knex = originalKnex;
+            }
         });
     });
 
