@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const should = require('should');
 const sinon = require('sinon');
 const models = require('../../../../core/server/models');
@@ -73,6 +75,18 @@ describe('Unit: jichitai-ai-photo-reads', function () {
 
     afterEach(function () {
         sinon.restore();
+    });
+
+    it('ルートの結線: /jichitai/ai-photo-reads の handler が実在する（add のような消えた名前を指さない）', function () {
+        const source = fs.readFileSync(
+            path.join(__dirname, '../../../../core/server/web/api/endpoints/admin/custom-routes.js'),
+            'utf8'
+        );
+        const names = [...source.matchAll(/jichitaiAiPhotoReads\.(\w+)/g)].map((match) => match[1]);
+        should.equal(names.length > 0, true);
+        names.forEach((name) => {
+            should.equal(typeof photoReads[name], 'function', name);
+        });
     });
 
     describe('deskGet', function () {

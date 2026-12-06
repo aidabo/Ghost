@@ -46,7 +46,7 @@ module.exports = function customApiRoutes(router) {
 
     // AI で読んだ写真の回数（費用の歯止め。上限は Host の環境変数）
     router.get('/jichitai/ai-photo-reads', mw.authAdminApi, requireDeskRole, jichitaiAiPhotoReads.deskGet);
-    router.post('/jichitai/ai-photo-reads', bodyParser.json({limit: '8kb'}), mw.authAdminApi, requireDeskRole, jichitaiAiPhotoReads.add);
+    router.post('/jichitai/ai-photo-reads', bodyParser.json({limit: '8kb'}), mw.authAdminApi, requireDeskRole, jichitaiAiPhotoReads.reserve);
 
     router.get('/jichitai/fee-payments', mw.authAdminApi, requireDeskRole, jichitaiFees.paymentsList);
     router.post('/jichitai/fee-payments', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.paymentAdd);
