@@ -4,7 +4,7 @@ const models = require('../../../../core/server/models');
 const logging = require('@tryghost/logging');
 const photoReads = require('../../../../core/server/api/endpoints/jichitai-ai-photo-reads');
 
-// AI で読んだ写真の回数（費用の歯止め）。1 行 = 1 枚。上限は Host の環境変数。
+// AI で読んだ写真の枚数（月ごとの合計）。Host が読み取りの前に予約し、上限を超える予約は 429。
 
 function fakeRes() {
     const res = {statusCode: 200, body: null};
@@ -20,7 +20,6 @@ function fakeRes() {
 }
 
 describe('Unit: jichitai-ai-photo-reads', function () {
-    let inserted;
     let chain;
 
     before(function () {
@@ -28,20 +27,44 @@ describe('Unit: jichitai-ai-photo-reads', function () {
     });
 
     beforeEach(function () {
-        inserted = [];
         chain = {
+            inserted: [],
+            updated: null,
+            incremented: null,
+            locked: false,
+            allowUpdate: 1,
+            used: 0,
+            insert(row) {
+                chain.inserted.push(row);
+                return {
+                    onConflict() {
+                        return {
+                            ignore() {
+                                return Promise.resolve();
+                            }
+                        };
+                    }
+                };
+            },
             where() {
                 return chain;
             },
-            andWhere() {
+            andWhereRaw() {
+                chain.locked = true;
                 return chain;
             },
-            count() {
-                return Promise.resolve([{count: 5}]);
+            first() {
+                return Promise.resolve({month: '2026-12', used: chain.used});
             },
-            insert(rows) {
-                inserted.push(...rows);
-                return Promise.resolve();
+            increment(amount) {
+                chain.incremented = amount;
+                if (chain.allowUpdate && typeof chain.nextUsed === 'number') {
+                    chain.used = chain.nextUsed;
+                }
+                return Promise.resolve(chain.allowUpdate);
+            },
+            update() {
+                return Promise.resolve(1);
             }
         };
         sinon.stub(models.Base, 'knex').returns(chain);
@@ -52,52 +75,63 @@ describe('Unit: jichitai-ai-photo-reads', function () {
         sinon.restore();
     });
 
-    describe('deskCount', function () {
-        it('from と to が無い・逆なら 400', async function () {
+    describe('deskGet', function () {
+        it('month の形を確かめ、その月の合計を返す', async function () {
             let res = fakeRes();
-            await photoReads.deskCount({query: {}}, res);
+            await photoReads.deskGet({query: {}}, res);
             should.equal(res.statusCode, 400);
 
+            chain.used = 7;
             res = fakeRes();
-            await photoReads.deskCount({query: {from: '2026-12-01T00:00:00Z', to: '2026-11-01T00:00:00Z'}}, res);
-            should.equal(res.statusCode, 400);
-        });
-
-        it('その間の枚数を返す', async function () {
-            const res = fakeRes();
-            await photoReads.deskCount({query: {from: '2026-12-01T00:00:00Z', to: '2027-01-01T00:00:00Z'}}, res);
+            await photoReads.deskGet({query: {month: '2026-12'}}, res);
             should.equal(res.statusCode, 200);
-            should.equal(res.body.count, 5);
+            should.equal(res.body.used, 7);
         });
     });
 
-    describe('add', function () {
-        it('kind と count を確かめる', async function () {
+    describe('reserve', function () {
+        it('month・count・limit を確かめる', async function () {
             let res = fakeRes();
-            await photoReads.add({body: {kind: 'unknown', count: 1}}, res);
+            await photoReads.reserve({body: {}}, res);
             should.equal(res.statusCode, 422);
 
             res = fakeRes();
-            await photoReads.add({body: {kind: 'donation', count: 0}}, res);
+            await photoReads.reserve({body: {month: '2026-12', count: 0, limit: 200}}, res);
             should.equal(res.statusCode, 422);
 
             res = fakeRes();
-            await photoReads.add({body: {kind: 'donation', count: 51}}, res);
+            await photoReads.reserve({body: {month: '2026-12', count: 1, limit: -1}}, res);
             should.equal(res.statusCode, 422);
         });
 
-        it('count の行を足す（24 桁の id・kind・作成者）', async function () {
+        it('上限の内なら足して 201（残りを返す）', async function () {
+            chain.used = 9;
+            chain.nextUsed = 11;
             const res = fakeRes();
-            await photoReads.add({body: {kind: 'donation', count: 2}, user: {id: 'u'.repeat(24)}}, res);
+            await photoReads.reserve({body: {month: '2026-12', count: 2, limit: 50}}, res);
             should.equal(res.statusCode, 201);
-            should.equal(res.body.added, 2);
-            should.equal(inserted.length, 2);
-            inserted.forEach((row) => {
-                should.equal(/^[0-9a-f]{24}$/.test(row.id), true);
-                should.equal(row.kind, 'donation');
-                should.equal(row.created_by, 'u'.repeat(24));
-                should.equal(row.created_at instanceof Date, true);
-            });
+            should.equal(res.body.used, 11);
+            should.equal(res.body.remaining, 39);
+            should.equal(chain.inserted.length, 1);
+            should.equal(chain.locked, true); // used + count <= limit を 1 文で見ている
+        });
+
+        it('上限を超える予約は 429（足さない）', async function () {
+            chain.allowUpdate = 0;
+            chain.used = 50;
+            const res = fakeRes();
+            await photoReads.reserve({body: {month: '2026-12', count: 1, limit: 50}}, res);
+            should.equal(res.statusCode, 429);
+            should.equal(res.body.used, 50);
+            should.equal(res.body.remaining, 0);
+        });
+
+        it('limit 0 は無制限（条件を付けない）', async function () {
+            const res = fakeRes();
+            await photoReads.reserve({body: {month: '2026-12', count: 3, limit: 0}}, res);
+            should.equal(res.statusCode, 201);
+            should.equal(chain.locked, false);
+            should.equal(res.body.remaining, null);
         });
     });
 });

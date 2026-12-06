@@ -1,25 +1,18 @@
-// AI で読んだ写真の回数（費用の歯止め。計画 15 章の未決 7・11。机: staff＋requireDeskRole）。
+// AI で読んだ写真の枚数（費用の歯止め。計画 15 章の未決 7・11。机: staff＋requireDeskRole）。
 //
-// - 1 行 = 1 枚。領収書・花代の読み取りの前に「今月あと何枚読めるか」を Host が見る
-// - 上限の数（AI_PHOTO_MONTHLY_LIMIT）は Host の環境変数。ここは数えるだけ
-// - GET ?from=<ISO>&to=<ISO>: その間の枚数（Host が JST の月初・翌月初を渡す）
-// - POST {kind, count}: 読んだ枚数を足す（1〜50）
+// - 1 か月（JST の YYYY-MM）ごとの合計を 1 行で持つ。領収書と花代で同じ数
+// - 上限の数（AI_PHOTO_MONTHLY_LIMIT）は Host の環境変数。Host は読み取りの**前に**
+//   枚数を予約する（`POST {month, count, limit}`）。上限を超える予約は 429 で断る
+// - 予約は 1 つの UPDATE（used + count <= limit のときだけ足す）で行う。
+//   同時に読まれても、上限を大きく超えない（1 文で判定と加算をする）
+// - GET ?month= はその月の合計（表示用）
 const logging = require('@tryghost/logging');
 const models = require('../../models');
 
-const MAX_ADD = 50;
-const KINDS = new Set(['receipt', 'donation', 'photo']);
+const MAX_RESERVE = 50;
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 const asText = value => (typeof value === 'string' ? value.trim() : '');
-
-function parseDate(value) {
-    const text = asText(value);
-    if (!text) {
-        return null;
-    }
-    const date = new Date(text);
-    return Number.isNaN(date.getTime()) ? null : date;
-}
 
 function sendError(res, error, message) {
     const status = error?.statusCode || 500;
@@ -30,55 +23,79 @@ function sendError(res, error, message) {
     res.status(status).json({errors: [{message: error?.message || message}]});
 }
 
-const table = () => models.Base.knex('jichitai_ai_photo_reads');
+const table = () => models.Base.knex('jichitai_ai_photo_months');
 
-async function deskCount(req, res) {
-    const from = parseDate(req.query?.from);
-    const to = parseDate(req.query?.to);
-    if (!from || !to || from >= to) {
-        return res.status(400).json({errors: [{message: 'from と to（ISO の日時）を指定してください。'}]});
+const monthRow = async month => table().where({month}).first();
+
+async function deskGet(req, res) {
+    const month = asText(req.query?.month);
+    if (!MONTH_RE.test(month)) {
+        return res.status(400).json({errors: [{message: 'month は 2026-12 の形で指定してください。'}]});
     }
     try {
-        const rows = await table()
-            .where('created_at', '>=', from)
-            .andWhere('created_at', '<', to)
-            .count({count: '*'});
-        const first = Array.isArray(rows) ? rows[0] : rows;
-        const count = Number(first?.count ?? 0) || 0;
-        res.json({count});
+        const row = await monthRow(month);
+        res.json({month, used: Number(row?.used ?? 0)});
     } catch (error) {
-        sendError(res, error, 'Failed to count AI photo reads.');
+        sendError(res, error, 'Failed to read AI photo reads.');
     }
 }
 
-async function add(req, res) {
-    const kind = asText(req.body?.kind) || 'photo';
-    if (!KINDS.has(kind)) {
-        return res.status(422).json({errors: [{message: 'kind は receipt・donation・photo のどれかです。'}]});
-    }
+async function reserve(req, res) {
+    const month = asText(req.body?.month);
     const count = Number(req.body?.count ?? 1);
-    if (!Number.isInteger(count) || count < 1 || count > MAX_ADD) {
-        return res.status(422).json({errors: [{message: `count は 1〜${MAX_ADD} の整数です。`}]});
+    const limit = Number(req.body?.limit ?? 0);
+    const details = {};
+    if (!MONTH_RE.test(month)) {
+        details.month = 'month は 2026-12 の形で送ってください。';
     }
+    if (!Number.isInteger(count) || count < 1 || count > MAX_RESERVE) {
+        details.count = `count は 1〜${MAX_RESERVE} の整数です。`;
+    }
+    if (!Number.isInteger(limit) || limit < 0) {
+        details.limit = 'limit は 0（無制限）以上の整数です。';
+    }
+    if (Object.keys(details).length > 0) {
+        return res.status(422).json({errors: [{message: '入力を確かめてください。', details}]});
+    }
+
     const now = new Date();
-    const userId = req.user?.id ? String(req.user.id) : null;
     try {
-        // id は 24 桁の hex（ほかの表と同じ形）
-        const ObjectId = require('bson-objectid').default;
-        const payload = Array.from({length: count}, () => ({
-            id: ObjectId().toHexString(),
-            kind,
-            created_by: userId,
-            created_at: now
-        }));
-        await table().insert(payload);
-        res.status(201).json({added: payload.length});
+        // 月の行が無ければ 0 で作る（同時でも 1 行）
+        await table().insert({month, used: 0, updated_at: now}).onConflict('month').ignore();
+
+        // 判定と加算を 1 文で行う。limit 0 は無制限
+        const query = table().where({month});
+        if (limit > 0) {
+            query.andWhereRaw('used + ? <= ?', [count, limit]);
+        }
+        // `used = used + count`（1 文）。上限の条件は同じ WHERE に入っている
+        const affected = await query.increment({used: count});
+        if (affected) {
+            await table().where({month}).update({updated_at: now});
+        }
+
+        const row = await monthRow(month);
+        const used = Number(row?.used ?? 0);
+        if (!affected) {
+            return res.status(429).json({
+                errors: [{message: '今月 AI で読める写真の上限に達しました。'}],
+                month,
+                used,
+                remaining: 0
+            });
+        }
+        res.status(201).json({
+            month,
+            used,
+            remaining: limit > 0 ? Math.max(0, limit - used) : null,
+            reserved: count
+        });
     } catch (error) {
-        sendError(res, error, 'Failed to add AI photo reads.');
+        sendError(res, error, 'Failed to reserve AI photo reads.');
     }
 }
 
 module.exports = {
-    deskCount,
-    add
+    deskGet,
+    reserve
 };
