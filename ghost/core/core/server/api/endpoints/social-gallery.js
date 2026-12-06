@@ -7,6 +7,7 @@ const storage = require('../../adapters/storage');
 const models = require('../../models');
 const socialMediaAssets = require('./utils/social-media-assets');
 const staffScope = require('./utils/staff-scope');
+const bgmTracks = require('./utils/bgm-tracks');
 const permissionsService = require('../../services/permissions');
 const galleryKeyScope = require('./utils/gallery-key-scope');
 const {isAdminUser, canRenameAsset, canRetagAsset} = require('./utils/asset-write-access');
@@ -1381,6 +1382,17 @@ const resolveGalleryScope = ({ target, groupId, propertyId, personId, chartId, p
 
     // Chart-job artifacts (CSV・images・manifest) uploaded from the host UI.
     // Folder name is `chart_jobs` (user-specified), NOT the table name.
+    // Background music of explainer videos (tenant-wide): gallery/bgm/. front
+    // docs/planning/explainer-bgm-assets-plan.md.
+    if (normalizedTarget === 'bgm') {
+        return {
+            scope: 'bgm',
+            propertyId: null,
+            groupId: null,
+            personId: null
+        };
+    }
+
     if (normalizedTarget === 'chart_jobs' || normalizedTarget === 'chartjob') {
         return {
             scope: 'chart_jobs',
@@ -1626,6 +1638,43 @@ const resolveUploadContext = async (frame) => {
                 galleryKeyScope.buildAreaPrefix(root, 'gallery', 'projects', pid),
                 galleryKeyScope.buildAreaPrefix(root, 'gallery', 'chart_projects', pid)
             ],
+            tag
+        };
+    }
+
+    // BGM target: gallery/bgm/YYYY/MM/  (owner_scope = 'bgm', no group: used by the whole tenant).
+    // Editors or above only; mp3 / m4a only; size up to env BGM_UPLOAD_MAX_MB (default 20).
+    if (resolvedScope.scope === 'bgm') {
+        if (!userId) {
+            throw new errors.NoPermissionError({message: tpl(messages.userRequired)});
+        }
+        if (!(await staffScope.isEditorOrAbove(userId))) {
+            throw new errors.NoPermissionError({message: 'Only Editors or above can upload background music.'});
+        }
+        const contentType = String(getFrameValue(frame, 'content_type') || '').trim().toLowerCase();
+        if (contentType && !bgmTracks.CONTENT_TYPES.has(contentType)) {
+            throw new errors.ValidationError({message: 'Background music must be mp3 or m4a.'});
+        }
+        const fileName = String(getFrameValue(frame, 'filename') || getFrameValue(frame, 'original_filename') || '').trim();
+        if (fileName && !bgmTracks.EXTENSIONS.test(fileName)) {
+            throw new errors.ValidationError({message: 'Background music must be mp3 or m4a.'});
+        }
+        const assetType = String(getFrameValue(frame, 'asset_type') || '').trim().toLowerCase();
+        if (assetType && assetType !== 'audio') {
+            throw new errors.ValidationError({message: 'Background music must be an audio file.'});
+        }
+        const length = Number(getFrameValue(frame, 'content_length'));
+        if (Number.isFinite(length) && length > bgmTracks.maxBytes()) {
+            throw new errors.ValidationError({message: `Background music must be at most ${Math.round(bgmTracks.maxBytes() / 1024 / 1024)} MB.`});
+        }
+        const baseDir = path.posix.join(root, 'gallery', 'bgm');
+        return {
+            mediaStore,
+            targetDir: mediaStore.getTargetDir(baseDir),
+            userId,
+            groupId: null,
+            ownerScope: bgmTracks.OWNER_SCOPE,
+            areaPrefixes: [galleryKeyScope.buildAreaPrefix(baseDir)],
             tag
         };
     }
