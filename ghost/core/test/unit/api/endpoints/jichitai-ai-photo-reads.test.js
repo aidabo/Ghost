@@ -102,6 +102,15 @@ describe('Unit: jichitai-ai-photo-reads', function () {
             res = fakeRes();
             await photoReads.reserve({body: {month: '2026-12', count: 1, limit: -1}}, res);
             should.equal(res.statusCode, 422);
+
+            // 0（無制限）は受けない（上限を外せないように）
+            res = fakeRes();
+            await photoReads.reserve({body: {month: '2026-12', count: 1, limit: 0}}, res);
+            should.equal(res.statusCode, 422);
+
+            res = fakeRes();
+            await photoReads.reserve({body: {month: '2026-12', count: 1, limit: 100001}}, res);
+            should.equal(res.statusCode, 422);
         });
 
         it('上限の内なら足して 201（残りを返す）', async function () {
@@ -126,12 +135,13 @@ describe('Unit: jichitai-ai-photo-reads', function () {
             should.equal(res.body.remaining, 0);
         });
 
-        it('limit 0 は無制限（条件を付けない）', async function () {
+        it('上限の条件はいつも入る（limit は 1 以上だけ）', async function () {
+            chain.nextUsed = 3;
             const res = fakeRes();
-            await photoReads.reserve({body: {month: '2026-12', count: 3, limit: 0}}, res);
+            await photoReads.reserve({body: {month: '2026-12', count: 3, limit: 5}}, res);
             should.equal(res.statusCode, 201);
-            should.equal(chain.locked, false);
-            should.equal(res.body.remaining, null);
+            should.equal(chain.locked, true);
+            should.equal(res.body.remaining, 2);
         });
     });
 });

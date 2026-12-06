@@ -3,6 +3,8 @@
 // - 1 か月（JST の YYYY-MM）ごとの合計を 1 行で持つ。領収書と花代で同じ数
 // - 上限の数（AI_PHOTO_MONTHLY_LIMIT）は Host の環境変数。Host は読み取りの**前に**
 //   枚数を予約する（`POST {month, count, limit}`）。上限を超える予約は 429 で断る
+// - **limit 0（無制限）は受けない**（無制限のとき Host はここを呼ばない）。
+//   1〜100000 の整数だけ受ける（誰かが 0 を送って上限を外せないように）
 // - 予約は 1 つの UPDATE（used + count <= limit のときだけ足す）で行う。
 //   同時に読まれても、上限を大きく超えない（1 文で判定と加算をする）
 // - GET ?month= はその月の合計（表示用）
@@ -51,8 +53,8 @@ async function reserve(req, res) {
     if (!Number.isInteger(count) || count < 1 || count > MAX_RESERVE) {
         details.count = `count は 1〜${MAX_RESERVE} の整数です。`;
     }
-    if (!Number.isInteger(limit) || limit < 0) {
-        details.limit = 'limit は 0（無制限）以上の整数です。';
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100000) {
+        details.limit = 'limit は 1〜100000 の整数です（無制限のときは呼びません）。';
     }
     if (Object.keys(details).length > 0) {
         return res.status(422).json({errors: [{message: '入力を確かめてください。', details}]});
@@ -63,11 +65,9 @@ async function reserve(req, res) {
         // 月の行が無ければ 0 で作る（同時でも 1 行）
         await table().insert({month, used: 0, updated_at: now}).onConflict('month').ignore();
 
-        // 判定と加算を 1 文で行う。limit 0 は無制限
+        // 判定と加算を 1 文で行う
         const query = table().where({month});
-        if (limit > 0) {
-            query.andWhereRaw('used + ? <= ?', [count, limit]);
-        }
+        query.andWhereRaw('used + ? <= ?', [count, limit]);
         // `used = used + count`（1 文）。上限の条件は同じ WHERE に入っている
         const affected = await query.increment({used: count});
         if (affected) {
@@ -87,7 +87,7 @@ async function reserve(req, res) {
         res.status(201).json({
             month,
             used,
-            remaining: limit > 0 ? Math.max(0, limit - used) : null,
+            remaining: Math.max(0, limit - used),
             reserved: count
         });
     } catch (error) {
