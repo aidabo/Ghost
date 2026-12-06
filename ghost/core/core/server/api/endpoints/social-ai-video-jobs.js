@@ -9,6 +9,7 @@ const socialMediaAssets = require('./utils/social-media-assets');
 const staffScope = require('./utils/staff-scope');
 const {validateVideoJobPayload, estimate, copyOf} = require('./utils/video-job-payload');
 const videoLimits = require('./utils/video-limits');
+const explainer = require('./utils/explainer-payload');
 const {assertAssetsUsable, assertOwnVideo} = require('./utils/video-asset-access');
 const {isIntegrationRequest} = require('./utils/integration-context');
 const galleryKeyScope = require('./utils/gallery-key-scope');
@@ -864,7 +865,10 @@ const controller = {
             const ids = [...new Set([
                 ...(Array.isArray(payload.scenes) ? payload.scenes.map(scene => scene?.image_asset_id) : []),
                 payload.avatar?.photo_asset_id,
-                payload.clip?.video_asset_id
+                payload.clip?.video_asset_id,
+                // explainer pictures (scenes[].asset_id, steps[].asset_id): the same
+                // reading that add used to check access
+                ...(payload.template_id === explainer.TEMPLATE ? explainer.assetIdsOf(payload) : [])
             ].filter(Boolean))];
             // Return the rows that were checked, not a second read of them.
             const checked = await assertAssetsUsable({

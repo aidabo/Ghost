@@ -580,6 +580,25 @@ const validateExplainer = (payload) => {
 };
 
 /**
+ * The gallery asset ids a stored explainer payload names (image_callouts
+ * asset_id, steps[].asset_id). It only reads: the stored payload also carries
+ * fields the server added (limits, ...), which validateExplainer refuses.
+ * Keep it in step with the scene checks above (the test compares them).
+ * @param {object} payload
+ * @returns {string[]}
+ */
+const assetIdsOf = (payload) => {
+    const scenes = Array.isArray(payload?.scenes) ? payload.scenes : [];
+    const ids = scenes.flatMap((scene) => {
+        if (scene?.type === 'image_callouts') {
+            return [scene.asset_id];
+        }
+        return scene?.type === 'steps' && Array.isArray(scene.steps) ? scene.steps.map(step => step?.asset_id) : [];
+    });
+    return [...new Set(ids.filter(id => typeof id === 'string' && id))];
+};
+
+/**
  * How long past its start a scene must last for its last `at` (plus 1 s to
  * see it), given each line's start in the scene (seconds). 0 when none.
  * @param {object} scene
@@ -615,6 +634,7 @@ module.exports = {
     SCENE_TYPES,
     MODELS,
     validateExplainer,
+    assetIdsOf,
     lastAtSeconds,
     parseAt
 };
