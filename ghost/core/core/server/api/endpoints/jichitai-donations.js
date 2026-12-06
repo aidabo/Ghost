@@ -121,6 +121,7 @@ function validateDonation(body) {
     const item = asText(body?.item);
     const note = asText(body?.note);
     const bandName = normalizeBand(body?.band_name) || '';
+    const publishDonorName = body?.publish_donor_name === true;
     if (event.length > 191) {
         details.event = '行事は 191 文字までです。';
     }
@@ -151,6 +152,9 @@ function validateDonation(body) {
     if (body?.is_public !== undefined && typeof body.is_public !== 'boolean') {
         details.is_public = '公開は true / false で送ってください。';
     }
+    if (body?.publish_donor_name !== undefined && typeof body.publish_donor_name !== 'boolean') {
+        details.publish_donor_name = '名前の公開は true / false で送ってください。';
+    }
     let receivedOn = null;
     if (body?.received_on !== undefined && body?.received_on !== null && asText(body.received_on) !== '') {
         receivedOn = dateOnly(body.received_on);
@@ -170,6 +174,8 @@ function validateDonation(body) {
             note,
             band_name: bandName || null,
             is_public: body?.is_public === true,
+            // 名前も公開するかは公開の行だけ意味がある（公開していない行は読者面に出ない）
+            publish_donor_name: body?.is_public === true && publishDonorName,
             received_on: receivedOn
         }
     };

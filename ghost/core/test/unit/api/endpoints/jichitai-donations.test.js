@@ -73,6 +73,14 @@ describe('Unit: jichitai-donations', function () {
             should.equal(Boolean(result.details.is_public), true);
         });
 
+        it('名前の公開は公開の行だけ true。true/false 以外は断る', function () {
+            should.equal(donations.validateDonation({donor_name: '山田', kind: 'cash', amount: 3000, is_public: true, publish_donor_name: true}).value.publish_donor_name, true);
+            should.equal(donations.validateDonation({donor_name: '山田', kind: 'cash', amount: 3000, is_public: false, publish_donor_name: true}).value.publish_donor_name, false);
+            const bad = donations.validateDonation({donor_name: '山田', kind: 'cash', amount: 3000, is_public: true, publish_donor_name: 'yes'});
+            should.equal(bad.ok, false);
+            should.equal(Boolean(bad.details.publish_donor_name), true);
+        });
+
         it('班は前後の空白を落とし、空なら null。191 文字を超えたら断る', function () {
             const trimmed = donations.validateDonation({donor_name: '山田', kind: 'cash', amount: 3000, band_name: '  1班  '});
             should.equal(trimmed.ok, true);
@@ -299,12 +307,16 @@ describe('Unit: jichitai-donations', function () {
     });
 
     describe('公開の口', function () {
-        it('model の公開の一覧をそのまま返す（名前は行ごとの公開の印で出る）', async function () {
-            models.JichitaiDonation.listPublic.resolves([{event: '夏祭り', donor_name: '山田', amount: 3000, kind: 'cash', item: null}]);
+        it('model の公開の一覧をそのまま返す（名前は model が印で伏せる）', async function () {
+            models.JichitaiDonation.listPublic.resolves([
+                {event: '夏祭り', donor_name: '山田', amount: 3000, kind: 'cash', item: null},
+                {event: '夏祭り', donor_name: null, amount: 5000, kind: 'cash', item: null}
+            ]);
             const res = fakeRes();
             await donations.publicList({}, res);
             should.equal(res.statusCode, 200);
             should.deepEqual(res.body.donations[0], {event: '夏祭り', donor_name: '山田', amount: 3000, kind: 'cash', item: null});
+            should.equal(res.body.donations[1].donor_name, null);
             should.equal('band_name' in res.body.donations[0], false);
             should.equal('memo' in res.body.donations[0], false);
         });

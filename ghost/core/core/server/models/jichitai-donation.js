@@ -22,7 +22,7 @@ const JichitaiDonation = ghostBookshelf.Model.extend({
 }, {
     permittedAttributes: [
         'id', 'event', 'donor_name', 'amount', 'kind', 'item', 'note', 'is_public',
-        'received_on', 'band_name', 'photo_asset_id', 'photo_sha256', 'created_by', 'created_at', 'updated_at'
+        'received_on', 'band_name', 'photo_asset_id', 'photo_sha256', 'publish_donor_name', 'created_by', 'created_at', 'updated_at'
     ],
 
     /**
@@ -32,20 +32,29 @@ const JichitaiDonation = ghostBookshelf.Model.extend({
      */
     async list() {
         const rows = await ghostBookshelf.knex('jichitai_donations')
-            .select('id', 'event', 'donor_name', 'amount', 'kind', 'item', 'note', 'is_public', 'received_on', 'band_name', 'photo_asset_id', 'photo_sha256')
+            .select('id', 'event', 'donor_name', 'amount', 'kind', 'item', 'note', 'is_public', 'received_on', 'band_name', 'photo_asset_id', 'photo_sha256', 'publish_donor_name')
             .orderBy([{column: 'event', order: 'asc'}, {column: 'band_name', order: 'asc'}, {column: 'amount', order: 'desc'}, {column: 'created_at', order: 'asc'}]);
         return rows.map(row => ({...row, is_public: Boolean(row.is_public)}));
     },
 
     /**
-     * 公開の口。is_public の行だけ。**寄付者の名前も返す**（2026-12-06 の決定: 札には名前と金額の両方を出す。
-     * 名前を出すかは行ごとの is_public で自治会が決める。班・メモ・日付は返さない）。
+     * 公開の口。is_public の行だけ。
+     * **名前は publish_donor_name の行だけ返す**（2026-12-06 の決定。is_public だけでは名前を出さない。
+     * 既存の公開の行が遡って名前を出さないように、専用の印で行ごとに選ぶ）。
+     * 名前を出さない行は donor_name を null にして返す。班・メモ・日付・印そのものは返さない。
      */
     async listPublic() {
-        return await ghostBookshelf.knex('jichitai_donations')
-            .select('event', 'donor_name', 'amount', 'kind', 'item')
+        const rows = await ghostBookshelf.knex('jichitai_donations')
+            .select('event', 'donor_name', 'publish_donor_name', 'amount', 'kind', 'item')
             .where('is_public', true)
             .orderBy([{column: 'event', order: 'asc'}, {column: 'amount', order: 'desc'}]);
+        return rows.map(row => ({
+            event: row.event,
+            donor_name: row.publish_donor_name ? row.donor_name : null,
+            amount: row.amount,
+            kind: row.kind,
+            item: row.item
+        }));
     }
 });
 
