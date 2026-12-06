@@ -183,31 +183,37 @@ const parseRoles = (value) => {
 const JichitaiEventShift = ghostBookshelf.Model.extend({
     tableName: 'jichitai_event_shifts',
     defaults() {
-        return {...withId(), note: '', roles: '[]', is_public: false};
+        return {...withId(), note: '', roles: '[]', assignees: '[]', is_public: false};
     }
 }, {
-    permittedAttributes: ['id', 'event_post_id', 'date', 'start_time', 'end_time', 'title', 'note', 'roles', 'is_public', 'created_at', 'updated_at'],
+    permittedAttributes: ['id', 'event_post_id', 'date', 'start_time', 'end_time', 'title', 'note', 'roles', 'assignees', 'is_public', 'created_at', 'updated_at'],
 
-    /** 机の一覧（行事 1 本。時刻の順）。roles は配列にする。 */
+    /** 机の一覧（行事 1 本。時刻の順）。roles と assignees は配列にする。 */
     async listForEvent(postId) {
         const rows = await ghostBookshelf.knex('jichitai_event_shifts')
-            .select('id', 'event_post_id', 'date', 'start_time', 'end_time', 'title', 'note', 'roles', 'is_public')
+            .select('id', 'event_post_id', 'date', 'start_time', 'end_time', 'title', 'note', 'roles', 'assignees', 'is_public')
             .where('event_post_id', postId)
             .orderBy([{column: 'start_time', order: 'asc'}, {column: 'created_at', order: 'asc'}]);
-        return rows.map(row => ({...row, roles: parseRoles(row.roles), is_public: Boolean(row.is_public)}));
+        return rows.map(row => ({
+            ...row,
+            roles: parseRoles(row.roles),
+            assignees: parseRoles(row.assignees),
+            is_public: Boolean(row.is_public)
+        }));
     },
 
     /**
      * 公開の口（is_public の行だけ）。**note（メモ）は返さない**（机の自由記述に氏名が入り得るため。
-     * 公開してよい文は title に書く）。
+     * 公開してよい文は title に書く）。**assignees（担当者の名前）は返す**（2026-12-06 の決定:
+     * 当日表は名前も出す。名前を出したくない行は公開の印を付けない）。
      */
     async listPublicForEvent(postId) {
         const rows = await ghostBookshelf.knex('jichitai_event_shifts')
-            .select('id', 'date', 'start_time', 'end_time', 'title', 'roles')
+            .select('id', 'date', 'start_time', 'end_time', 'title', 'roles', 'assignees')
             .where('event_post_id', postId)
             .andWhere('is_public', true)
             .orderBy([{column: 'start_time', order: 'asc'}, {column: 'created_at', order: 'asc'}]);
-        return rows.map(row => ({...row, roles: parseRoles(row.roles)}));
+        return rows.map(row => ({...row, roles: parseRoles(row.roles), assignees: parseRoles(row.assignees)}));
     }
 });
 

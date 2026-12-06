@@ -2749,6 +2749,9 @@ module.exports = {
         title: {type: 'string', maxlength: 191, nullable: false},
         note: {type: 'string', maxlength: 500, nullable: false, defaultTo: ''},
         roles: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+        // 担当者の名前（JSON 配列の文字列。読めなければカンマ・読点でも読む。
+        // 公開の印の行だけ公開の口が返す。2026-12-06 の決定）
+        assignees: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
         is_public: {type: 'bool', nullable: false, defaultTo: false},
         created_at: {type: 'dateTime', nullable: false},
         updated_at: {type: 'dateTime', nullable: false},
