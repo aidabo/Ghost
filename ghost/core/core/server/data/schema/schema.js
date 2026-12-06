@@ -2629,6 +2629,17 @@ module.exports = {
         ]
     },
 
+    // AI で読んだ写真の回数（領収書・花代。1 か月の上限は Host が環境変数 AI_PHOTO_MONTHLY_LIMIT で見る）
+    jichitai_ai_photo_reads: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        kind: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'photo'},
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            ['created_at']
+        ]
+    },
+
     // 自治会の年間予定（役員向け。is_public の行だけ公開の口が返す）
     jichitai_schedule_entries: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},

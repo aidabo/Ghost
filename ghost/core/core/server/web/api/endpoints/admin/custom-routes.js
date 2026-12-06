@@ -7,6 +7,7 @@ const memberPostSearch = require('../../../../api/endpoints/member-post-search')
 const postReads = require('../../../../api/endpoints/post-reads');
 const jichitaiOfficers = require('../../../../api/endpoints/jichitai-officers');
 const jichitaiFees = require('../../../../api/endpoints/jichitai-fees');
+const jichitaiAiPhotoReads = require('../../../../api/endpoints/jichitai-ai-photo-reads');
 const jichitaiDeposits = require('../../../../api/endpoints/jichitai-deposits');
 const jichitaiDonations = require('../../../../api/endpoints/jichitai-donations');
 const jichitaiSchedule = require('../../../../api/endpoints/jichitai-schedule');
@@ -42,6 +43,10 @@ module.exports = function customApiRoutes(router) {
     router.post('/jichitai/deposits', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiDeposits.add);
     router.put('/jichitai/deposits/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiDeposits.edit);
     router.del('/jichitai/deposits/:id', mw.authAdminApi, requireDeskRole, jichitaiDeposits.destroy);
+
+    // AI で読んだ写真の回数（費用の歯止め。上限は Host の環境変数）
+    router.get('/jichitai/ai-photo-reads', mw.authAdminApi, requireDeskRole, jichitaiAiPhotoReads.deskCount);
+    router.post('/jichitai/ai-photo-reads', bodyParser.json({limit: '8kb'}), mw.authAdminApi, requireDeskRole, jichitaiAiPhotoReads.add);
 
     router.get('/jichitai/fee-payments', mw.authAdminApi, requireDeskRole, jichitaiFees.paymentsList);
     router.post('/jichitai/fee-payments', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.paymentAdd);
