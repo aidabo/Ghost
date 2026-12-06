@@ -120,7 +120,10 @@ module.exports = {
         async query(frame) {
             const row = await loadForChange(frame, frame.options.id);
             // 送る形も {socialbgm: [{...}]}（Ghost の決まり）
-            const input = frame.data.socialbgm?.[0] || {};
+            const input = frame.data?.socialbgm?.[0];
+            if (!input || typeof input !== 'object' || Array.isArray(input)) {
+                throw new errors.ValidationError({message: 'Send {socialbgm: [{...}]}.'});
+            }
             const patch = {
                 title: text(input.title, 191, 'title'),
                 author: text(input.author, 191, 'author'),
@@ -147,6 +150,9 @@ module.exports = {
                 }
             }
             Object.keys(patch).forEach(key => patch[key] === undefined && delete patch[key]);
+            if (!Object.keys(patch).length) {
+                throw new errors.ValidationError({message: 'Nothing to save.'});
+            }
             const knex = models.Base.knex;
             const existing = await knex(bgm.TABLE).where({asset_id: row.id}).first();
             if (existing) {

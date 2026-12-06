@@ -93,4 +93,11 @@ describe('Social BGM: the API shape is {socialbgm: [track, ...]}', function () {
         assert.equal(response.socialbgm[0].title, '深く暗い井戸');
         assert.equal(response.socialbgm[0].complete, true);
     });
+
+    it('a body that is not {socialbgm: [{...}]} or has nothing to save is refused (422)', async function () {
+        const edit = data => endpoint.edit.query({options: {id: B, context: {user: ME}}, data});
+        for (const data of [{}, {socialbgm: []}, {socialbgm: ['x']}, {socialbgm: [[1]]}, {title: '直置き'}, {socialbgm: [{}]}]) {
+            await assert.rejects(edit(data), {errorType: 'ValidationError'}, JSON.stringify(data));
+        }
+    });
 });
