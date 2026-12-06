@@ -125,6 +125,10 @@ describe('Unit: jichitai-ai-photo-reads', function () {
             res = fakeRes();
             await photoReads.reserve({body: {month: '2026-12', count: 1, limit: 100001}}, res);
             should.equal(res.statusCode, 422);
+
+            res = fakeRes();
+            await photoReads.reserve({body: {month: '2026-12', count: 0, limit: 50}}, res);
+            should.equal(res.statusCode, 422);
         });
 
         it('上限の内なら足して 201（残りを返す）', async function () {
@@ -147,6 +151,22 @@ describe('Unit: jichitai-ai-photo-reads', function () {
             should.equal(res.statusCode, 429);
             should.equal(res.body.used, 50);
             should.equal(res.body.remaining, 0);
+        });
+
+        it('負の count は払い戻し（used を 0 未満にしない）', async function () {
+            chain.used = 2;
+            chain.nextUsed = 1;
+            let res = fakeRes();
+            await photoReads.reserve({body: {month: '2026-12', count: -1, limit: 50}}, res);
+            should.equal(res.statusCode, 201);
+            should.equal(res.body.used, 1);
+
+            // 戻しすぎは 409（足さない）
+            chain.allowUpdate = 0;
+            chain.used = 0;
+            res = fakeRes();
+            await photoReads.reserve({body: {month: '2026-12', count: -1, limit: 50}}, res);
+            should.equal(res.statusCode, 409);
         });
 
         it('上限の条件はいつも入る（limit は 1 以上だけ）', async function () {

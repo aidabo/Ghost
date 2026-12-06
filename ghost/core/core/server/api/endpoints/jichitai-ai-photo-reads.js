@@ -5,6 +5,7 @@
 //   枚数を予約する（`POST {month, count, limit}`）。上限を超える予約は 429 で断る
 // - **limit 0（無制限）は受けない**（無制限のとき Host はここを呼ばない）。
 //   1〜100000 の整数だけ受ける（誰かが 0 を送って上限を外せないように）
+// - count は **負**も受ける（読まなかった枚の払い戻し。-1〜-50。used は 0 未満にしない）
 // - 予約は 1 つの UPDATE（used + count <= limit のときだけ足す）で行う。
 //   同時に読まれても、上限を大きく超えない（1 文で判定と加算をする）
 // - GET ?month= はその月の合計（表示用）
@@ -50,8 +51,8 @@ async function reserve(req, res) {
     if (!MONTH_RE.test(month)) {
         details.month = 'month は 2026-12 の形で送ってください。';
     }
-    if (!Number.isInteger(count) || count < 1 || count > MAX_RESERVE) {
-        details.count = `count は 1〜${MAX_RESERVE} の整数です。`;
+    if (!Number.isInteger(count) || count === 0 || Math.abs(count) > MAX_RESERVE) {
+        details.count = `count は ±1〜${MAX_RESERVE} の整数です（負は払い戻し）。`;
     }
     if (!Number.isInteger(limit) || limit < 1 || limit > 100000) {
         details.limit = 'limit は 1〜100000 の整数です（無制限のときは呼びません）。';
@@ -65,10 +66,13 @@ async function reserve(req, res) {
         // 月の行が無ければ 0 で作る（同時でも 1 行）
         await table().insert({month, used: 0, updated_at: now}).onConflict('month').ignore();
 
-        // 判定と加算を 1 文で行う
+        // 判定と加算を 1 文で行う。払い戻し（負）は used が 0 を下回らないときだけ
         const query = table().where({month});
-        query.andWhereRaw('used + ? <= ?', [count, limit]);
-        // `used = used + count`（1 文）。上限の条件は同じ WHERE に入っている
+        if (count > 0) {
+            query.andWhereRaw('used + ? <= ?', [count, limit]);
+        } else {
+            query.andWhereRaw('used + ? >= 0', [count]);
+        }
         const affected = await query.increment({used: count});
         if (affected) {
             await table().where({month}).update({updated_at: now});
@@ -77,6 +81,14 @@ async function reserve(req, res) {
         const row = await monthRow(month);
         const used = Number(row?.used ?? 0);
         if (!affected) {
+            if (count < 0) {
+                return res.status(409).json({
+                    errors: [{message: '戻す数が今月の合計より多いです。'}],
+                    month,
+                    used,
+                    remaining: Math.max(0, limit - used)
+                });
+            }
             return res.status(429).json({
                 errors: [{message: '今月 AI で読める写真の上限に達しました。'}],
                 month,
