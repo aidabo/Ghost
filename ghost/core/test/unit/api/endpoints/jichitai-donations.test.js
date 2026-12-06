@@ -307,6 +307,33 @@ describe('Unit: jichitai-donations', function () {
         });
     });
 
+    describe('机の一覧の model（list）', function () {
+        it('is_public と publish_donor_name は真偽値で返す（0/1 のままにしない）', async function () {
+            const originalKnex = models.Base.knex;
+            models.Base.knex = () => {
+                const query = {
+                    select: () => query,
+                    orderBy: () => query,
+                    then: resolve => Promise.resolve([
+                        {id: ID, is_public: 1, publish_donor_name: 1},
+                        {id: 'b'.repeat(24), is_public: 0, publish_donor_name: 0}
+                    ]).then(resolve)
+                };
+                return query;
+            };
+            models.JichitaiDonation.list.restore();
+            try {
+                const rows = await JichitaiDonation.list();
+                should.equal(rows[0].is_public, true);
+                should.equal(rows[0].publish_donor_name, true);
+                should.equal(rows[1].is_public, false);
+                should.equal(rows[1].publish_donor_name, false);
+            } finally {
+                models.Base.knex = originalKnex;
+            }
+        });
+    });
+
     describe('公開の model（listPublic）', function () {
         it('公開の行だけを PUBLIC_COLUMNS で引き、名前は publish_donor_name の行だけ返す', async function () {
             const originalKnex = models.Base.knex;
@@ -340,8 +367,10 @@ describe('Unit: jichitai-donations', function () {
                 should.equal(result[1].donor_name, null);
                 should.equal(result[0].publish_donor_name, true);
                 should.equal(result[1].publish_donor_name, false);
-                should.equal('band_name' in result[0], false);
-                should.equal('memo' in result[0], false);
+                should.deepEqual(
+                    Object.keys(result[0]).sort(),
+                    ['amount', 'donor_name', 'event', 'item', 'kind', 'publish_donor_name']
+                );
             } finally {
                 models.Base.knex = originalKnex;
             }
