@@ -74,6 +74,9 @@ COPY --chown=node:node ghost/core/core/server/services/staff/email-templates/new
 COPY --chown=node:node ghost/core/core/server/web/shared/middleware/brute.js ${GHOST_INSTALL}/current/core/server/web/shared/middleware
 # 家族・グループの招待（招待の group_id・登録したらそのグループへ・token で 1 件読む。jibunsee-react docs/planning/invite-links.md）
 COPY --chown=node:node ghost/core/core/server/services/invitations ${GHOST_INSTALL}/current/core/server/services/invitations
+# Users.js: hands tenant-wide background music (owner_scope 'bgm') to the site owner before a user is deleted
+# (front docs/planning/explainer-bgm-assets-plan.md §4).
+COPY --chown=node:node ghost/core/core/server/services/Users.js ${GHOST_INSTALL}/current/core/server/services/
 COPY --chown=node:node ghost/core/core/server/web/shared/middleware/api/spam-prevention.js ${GHOST_INSTALL}/current/core/server/web/shared/middleware/api
 COPY --chown=node:node ghost/core/core/server/services/stripe/StripeAPI.js ${GHOST_INSTALL}/current/core/server/services/stripe
 COPY --chown=node:node ghost/core/core/server/services/stripe/StripeService.js ${GHOST_INSTALL}/current/core/server/services/stripe
@@ -189,7 +192,11 @@ RUN set -eux; \
     test -f core/server/data/migrations/versions/5.116/2026-11-25-00-00-06-add-video-job-cost-columns.js; \
     test -f core/server/api/endpoints/utils/explainer-payload.js; \
     test -f core/server/api/endpoints/utils/explainer-math.js; \
-    node -e "for (const p of ['video-job-payload','video-job-budget','media-avatar-payload','video-asset-access','video-limits','explainer-payload','explainer-math']) require('./core/server/api/endpoints/utils/' + p)"; \
+    test -f core/server/api/endpoints/utils/bgm-tracks.js; \
+    test -f core/server/api/endpoints/social-bgm.js; \
+    test -f core/server/data/migrations/versions/5.116/2026-12-06-00-00-00-add-social-bgm-tracks-table.js; \
+    grep -q "owner_scope: 'bgm'" core/server/services/Users.js; \
+    node -e "for (const p of ['video-job-payload','video-job-budget','media-avatar-payload','video-asset-access','video-limits','explainer-payload','explainer-math','bgm-tracks']) require('./core/server/api/endpoints/utils/' + p)"; \
     grep -q 'group_id: {type' core/server/data/schema/schema.js; \
     test -f core/server/services/members/SingleUseTokenProvider.js; \
     grep -q memberOtcVerifyPerRef core/server/web/shared/middleware/brute.js; \

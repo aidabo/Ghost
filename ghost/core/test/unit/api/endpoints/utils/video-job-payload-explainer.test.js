@@ -123,6 +123,22 @@ describe('video job payload: explainer (explainer-video-plan PR E1)', function (
             invalid({...copy('engine'), captions: 'karaoke'}, /captions/);
         });
 
+        it('takes a look of none, cinema, manga or tv (explainer-look-runner-plan)', function () {
+            for (const look of ['none', 'cinema', 'manga', 'tv']) {
+                assert.equal(validateVideoJobPayload({...copy('engine'), look}).payload.look, look);
+            }
+            assert.equal(validateVideoJobPayload(copy('engine')).payload.look, undefined);
+            invalid({...copy('engine'), look: 'anime'}, /look/);
+            invalid({...copy('engine'), look: 1}, /look/);
+        });
+
+        it('takes a bgm_asset_id shaped like a gallery id (explainer-bgm-assets-plan)', function () {
+            const id = 'a'.repeat(24);
+            assert.equal(validateVideoJobPayload({...copy('engine'), bgm_asset_id: id}).payload.bgm_asset_id, id);
+            invalid({...copy('engine'), bgm_asset_id: 'natsunokiri'}, /bgm_asset_id/);
+            invalid({...copy('engine'), bgm_asset_id: 42}, /bgm_asset_id/);
+        });
+
         it('takes 16:9 and 9:16 only', function () {
             assert.equal(validateVideoJobPayload({...copy('engine'), aspect: '9:16'}).payload.aspect, '9:16');
             invalid({...copy('engine'), aspect: '1:1'}, /aspect/);

@@ -21,6 +21,9 @@ const DEFAULT_PRESET = 'machine';
 const ASPECTS = ['16:9', '9:16'];
 const DEFAULT_ASPECT = '16:9';
 const CAPTIONS = ['none', 'narration'];
+// The look (genre) of the picture, front docs/planning/explainer-look-runner-plan.md.
+// Absent means the worker's plain look (`none`); the screen sends `cinema` by default.
+const LOOKS = ['none', 'cinema', 'manga', 'tv'];
 
 const KEY = /^[A-Za-z0-9_-]{1,64}$/;
 const ASSET_ID = /^[a-f0-9]{24}$/;
@@ -28,7 +31,7 @@ const ASSET_ID = /^[a-f0-9]{24}$/;
 const AT = /^([A-Za-z0-9_-]{1,64})(?:\+(\d{1,2}(?:\.\d{1,2})?))?$/;
 const AT_MAX_OFFSET_SECONDS = 30;
 
-const TOP_FIELDS = new Set(['template_id', 'template_version', 'preset', 'aspect', 'lang', 'voice', 'scenes', 'lines', 'base_job_id', 'captions']);
+const TOP_FIELDS = new Set(['template_id', 'template_version', 'preset', 'aspect', 'lang', 'voice', 'scenes', 'lines', 'base_job_id', 'captions', 'look', 'bgm_asset_id']);
 const LINE_FIELDS = new Set(['key', 'text']);
 const TOP_LINE_FIELDS = new Set(['key', 'text', 'scene_key']);
 
@@ -544,6 +547,14 @@ const validateExplainer = (payload) => {
     if (payload.captions !== undefined && !CAPTIONS.includes(payload.captions)) {
         fail(`captions must be one of ${CAPTIONS.join(', ')}.`);
     }
+    if (payload.look !== undefined && !LOOKS.includes(payload.look)) {
+        fail(`look must be one of ${LOOKS.join(', ')}.`);
+    }
+    // The background music is a gallery row of the tenant's BGM (front docs/planning/explainer-bgm-assets-plan.md).
+    // The shape is checked here; that the row is a usable BGM is checked when the job is saved.
+    if (payload.bgm_asset_id !== undefined && (typeof payload.bgm_asset_id !== 'string' || !ASSET_ID.test(payload.bgm_asset_id))) {
+        fail('bgm_asset_id must be a gallery asset id.');
+    }
     if (!Array.isArray(payload.scenes) || payload.scenes.length < 1) {
         fail('scenes must have at least 1 entry.');
     }
@@ -629,6 +640,7 @@ const lastAtSeconds = (scene, lineStarts) => {
 
 module.exports = {
     TEMPLATE,
+    LOOKS,
     PRESETS,
     ASPECTS,
     SCENE_TYPES,
