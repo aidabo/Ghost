@@ -1,6 +1,7 @@
 const assert = require('assert/strict');
 const {validateVideoJobPayload, estimate, limits} = require('../../../../../core/server/api/endpoints/utils/video-job-payload');
 const {compileFn, parseFn, slopeAt, texProblem} = require('../../../../../core/server/api/endpoints/utils/explainer-math');
+const explainer = require('../../../../../core/server/api/endpoints/utils/explainer-payload');
 
 // front docs/planning/explainer-video-plan.md PR E1: Ghost accepts the
 // `explainer` template (scene types, preset, `at` links, KaTeX allow list, the
@@ -203,6 +204,8 @@ describe('video job payload: explainer (explainer-video-plan PR E1)', function (
                 ]
             });
             assert.deepEqual(result.assetIds.sort(), [PHOTO, other]);
+            // input-assets reads the stored payload with the same judgement
+            assert.deepEqual(explainer.assetIdsOf({...result.payload, limits: {}}).sort(), [PHOTO, other]);
             invalid(one({type: 'image_callouts', asset_id: 'not-an-id'}), /gallery asset id/);
             invalid(one({type: 'image_callouts', asset_id: PHOTO, callouts: [{x: 1.2, y: 0, text: 'a'}]}), /0-1/);
         });

@@ -738,6 +738,21 @@ describe('Video jobs and avatar consents', function () {
             assert.equal(result.assets.find(a => a.id === OWN_PHOTO).storage_key, `gallery/${OWN_PHOTO}.jpg`);
         });
 
+        it('returns an explainer\'s picture ids (scene asset_id and steps asset_id)', async function () {
+            process.env.VIDEO_JOB_TEMPLATE_IDS = 'intro,memories,clip-presenter,photo-story,explainer';
+            const {job, claim} = await start({
+                template_id: 'explainer',
+                scenes: [
+                    {key: 's1', type: 'image_callouts', asset_id: OWN_PHOTO, callouts: [{x: 0.5, y: 0.5, text: '弁'}],
+                        lines: [{key: 'l1', text: 'ここが弁です。'}]},
+                    {key: 's2', type: 'steps', steps: [{text: '開く', asset_id: OTHER_IN_GROUP}],
+                        lines: [{key: 'l2', text: '開きます。'}]}
+                ]
+            });
+            const result = await jobs.inputAssets.query(worker(lease(claim), {id: job.id}));
+            assert.deepEqual(result.assets.map(a => a.id).sort(), [OWN_PHOTO, OTHER_IN_GROUP].sort());
+        });
+
         it('refuses a session (not a worker integration)', async function () {
             const {job, claim} = await start();
             await rejects(jobs.inputAssets.query(staff(USER, lease(claim), {id: job.id})), {errorType: 'NoPermissionError'});
