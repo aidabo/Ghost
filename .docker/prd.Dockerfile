@@ -140,6 +140,9 @@ COPY --chown=node:node ghost/core/core/boot.js ${GHOST_INSTALL}/current/core
 COPY --chown=node:node ghost/core/core/server/services/social-comments ${GHOST_INSTALL}/current/core/server/services/social-comments
 # メンション・推薦のメール（受信者の言葉。docs/mail-user-locale.md）
 COPY --chown=node:node ghost/core/core/server/services/mentions-email-report/service.js ${GHOST_INSTALL}/current/core/server/services/mentions-email-report/
+# ニュースレターの記事・サイトのリンクを front に（docs/mail-front-links.md §4.6）
+COPY --chown=node:node ghost/core/core/server/services/email-service/EmailServiceWrapper.js ${GHOST_INSTALL}/current/core/server/services/email-service/
+COPY --chown=node:node ghost/email-service/lib/EmailRenderer.js ${GHOST_INSTALL}/current/node_modules/@tryghost/email-service/lib/
 COPY --chown=node:node ghost/core/core/server/services/recommendations/RecommendationServiceWrapper.js ${GHOST_INSTALL}/current/core/server/services/recommendations/
 COPY --chown=node:node ghost/core/core/server/services/post-search-index ${GHOST_INSTALL}/current/core/server/services/post-search-index
 COPY --chown=node:node ghost/core/core/server/services/post-media-index ${GHOST_INSTALL}/current/core/server/services/post-media-index
