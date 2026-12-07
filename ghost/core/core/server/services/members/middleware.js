@@ -301,7 +301,17 @@ const updateMemberNewsletters = async function updateMemberNewsletters(req, res)
 
 const updateMemberData = async function updateMemberData(req, res) {
     try {
-        const data = _.pick(req.body, 'name', 'expertise', 'subscribed', 'newsletters', 'enable_comment_notifications');
+        // locale: 画面の言葉（メールの言葉に使う。docs/mail-user-locale.md）。
+        // ja・en・zh だけを保存する（ja-JP などは先頭の 2 文字。ほかの言葉は捨てる）
+        const data = _.pick(req.body, 'name', 'expertise', 'subscribed', 'newsletters', 'enable_comment_notifications', 'locale');
+        if (data.locale !== undefined) {
+            const lang = String(data.locale || '').trim().toLowerCase().split(/[-_]/)[0];
+            if (['ja', 'en', 'zh'].includes(lang)) {
+                data.locale = lang;
+            } else {
+                delete data.locale;
+            }
+        }
         const member = await membersService.ssr.getMemberDataFromSession(req, res);
         if (member) {
             const options = {

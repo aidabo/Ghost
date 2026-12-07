@@ -299,4 +299,59 @@ describe('Members Service Middleware', function () {
             res.end.firstCall.args[0].should.eql('Failed to update newsletters');
         });
     });
+
+    describe('updateMemberData', function () {
+        let oldSSR;
+        let req;
+        let res;
+
+        before(function () {
+            models.init();
+        });
+
+        beforeEach(function () {
+            oldSSR = membersService.ssr;
+            req = {body: {name: 'Alice', locale: 'ja'}};
+            res = {json: sinon.stub(), writeHead: sinon.stub(), end: sinon.stub()};
+        });
+
+        afterEach(function () {
+            membersService.ssr = oldSSR;
+            sinon.restore();
+        });
+
+        it('saves the screen language (locale) with the other member fields', async function () {
+            // 画面の言葉（docs/mail-user-locale.md）。メールの言葉に使う
+            const member = {id: 'member-1', uuid: 'u', email: 'a@example.com', name: 'Alice', status: 'free'};
+            membersService.ssr = {getMemberDataFromSession: sinon.stub().resolves(member)};
+            const update = sinon.stub().resolves(member);
+            sinon.stub(membersService, 'api').get(() => ({members: {update}}));
+
+            await membersMiddleware.updateMemberData(req, res);
+
+            update.calledOnce.should.be.true();
+            update.firstCall.args[0].should.eql({name: 'Alice', locale: 'ja'});
+            res.json.calledOnce.should.be.true();
+        });
+
+        const callWithLocale = async (locale) => {
+            const member = {id: 'member-1', uuid: 'u', email: 'a@example.com', name: 'Alice', status: 'free'};
+            membersService.ssr = {getMemberDataFromSession: sinon.stub().resolves(member)};
+            const update = sinon.stub().resolves(member);
+            sinon.stub(membersService, 'api').get(() => ({members: {update}}));
+            req.body = {name: 'Alice', locale};
+            await membersMiddleware.updateMemberData(req, res);
+            return update.firstCall.args[0];
+        };
+
+        it('normalizes ja-JP to ja', async function () {
+            const data = await callWithLocale('ja-JP');
+            data.should.eql({name: 'Alice', locale: 'ja'});
+        });
+
+        it('drops a language that is not ja, en or zh', async function () {
+            const data = await callWithLocale('fr');
+            data.should.eql({name: 'Alice'});
+        });
+    });
 });

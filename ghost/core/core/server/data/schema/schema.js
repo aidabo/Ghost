@@ -457,6 +457,8 @@ module.exports = {
         expertise: {type: 'string', maxlength: 191, nullable: true, validations: {isLength: {max: 50}}},
         note: {type: 'string', maxlength: 2000, nullable: true},
         geolocation: {type: 'string', maxlength: 2000, nullable: true},
+        // 画面の言葉（ja・en・zh）。メールの言葉に使う（docs/mail-user-locale.md）。公開の口には出さない
+        locale: {type: 'string', maxlength: 6, nullable: true},
         enable_comment_notifications: {type: 'boolean', nullable: false, defaultTo: true},
         email_count: {type: 'integer', unsigned: true, nullable: false, defaultTo: 0},
         email_opened_count: {type: 'integer', unsigned: true, nullable: false, defaultTo: 0},
