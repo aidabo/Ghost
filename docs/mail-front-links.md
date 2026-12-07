@@ -202,8 +202,10 @@ data = {
 URL の修正とは別の PR にする（§6 の PR 4）。仕組みは [mail-i18n.md](mail-i18n.md) のまま使う。
 
 - **言葉の選び方**: スタッフ通知・ログイン確認・取り込み・API 不一致・コメント通知は、
-  メールを送る時点で画面の `locale` が無い（サーバーの出来事から送る）。`mailT()`（引数なし）で
-  **サイトの言葉**（`settings.locale`）を使う。受信者ごとの言葉は未決 6。
+  メールを送る時点で画面の `locale` が無い（サーバーの出来事から送る）。**受信者の言葉**（スタッフは
+  `users.locale`、会員は `members.locale`）→ 無ければサイトの言葉（`settings.locale`）。
+  設計と段階は [mail-user-locale.md](mail-user-locale.md)（2026-12-07 の決定）。それまでの実装は
+  サイトの言葉（スタッフ通知は PR 4 で実装済み）。
 - **スタッフ通知・コメント通知（Handlebars）**: `renderHTML` で `helpers: {t}` を渡す。
   `const t = mailT(locale)` を描画ごとに作る（`@tryghost/i18n` の共有 `changeLanguage` は使わない。
   `mail-i18n.js` の `mailT` は言葉ごとに別の i18next を持つ）。テンプレートの英文を `{{t "…"}}` に置き換える。
@@ -268,6 +270,7 @@ front 側の変更は**原則なし**（`/settings` に通知設定を足す場�
 3. コメント通知（`comments`・`social-comments`）を本番で送っているか（送っていなければ PR 2 は見送り）
 4. Ghost のニュースレターを送っているか（送っていなければ PR 3 から外す）
 5. ニュースレターの記事リンクを front の `/article/<id>/` にするか、Ghost の slug URL のままか
-6. スタッフ通知・コメント通知の言葉: **サイトの言葉**（`settings.locale`）でよいか、受信者ごとの言葉
-   （スタッフ・会員の設定に持たせる）にするか
+6. ~~スタッフ通知・コメント通知の言葉~~ → **決め（2026-12-07）**: **受信者ごとの言葉**（サイト 1 つではない。
+   スタッフは `users.locale`、会員は `members.locale`。front がメニューの選択を保存する）。
+   設計と段階は [mail-user-locale.md](mail-user-locale.md)
 7. 3 言語の範囲: 件名・見出し・ボタン・フッターから始めて全文は後回しか。ニュースレターも訳すか
