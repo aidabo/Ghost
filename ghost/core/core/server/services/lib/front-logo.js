@@ -142,6 +142,27 @@ function frontArticleUrl(postId, env = process.env) {
     return `${base}/article/${encodeURIComponent(id)}/`;
 }
 
+/**
+ * front の /settings（メール設定の変更）。query・hash は落とす。front の URL が無い・壊れているときは null
+ * （呼ぶ側は今の値＝Ghost の管理画面のまま）。docs/mail-front-links.md 未決 1（2026-12-07 決定）
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {string|null}
+ */
+function frontSettingsUrl(env = process.env) {
+    const base = getFrontBaseUrl(env);
+    if (!base) {
+        return null;
+    }
+    try {
+        const url = new URL(base);
+        url.search = '';
+        url.hash = '';
+        return `${url.href.replace(/\/+$/, '')}/settings`;
+    } catch (e) {
+        return null;
+    }
+}
+
 function resolveFrontLogoUrl(env, myConfig) {
     const chosen = chosenLogoUrl(myConfig);
     if (chosen) {
@@ -183,6 +204,7 @@ function siteIconOrFrontLogo(siteIconUrl, ghostLogo = null) {
 
 module.exports = {
     getFrontLogoUrl,
+    frontSettingsUrl,
     getFrontBaseUrl,
     toFrontUrl,
     frontHost,

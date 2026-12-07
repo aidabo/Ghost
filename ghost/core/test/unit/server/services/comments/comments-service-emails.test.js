@@ -119,7 +119,9 @@ describe('CommentsServiceEmails: links to the front', function () {
                 assert.ok(!html.includes(`href="${GHOST_SITE}"`), 'the site footer link is the front');
                 assert.ok(html.includes(FRONT), 'html has the front URL');
                 assert.ok(html.includes('front.example.com'), 'display name is the front host');
-                // staffUrl（メール設定）は未決 1 なので Ghost の管理画面のまま（この PR では変えない）
+                // メール設定の変更は front の /settings（Ghost の管理画面はテナントの初期化だけ）
+                assert.ok(html.includes(`${FRONT}/settings`), 'the email preferences link is the front settings');
+                assert.ok(!html.includes('/ghost/#/settings/staff/'), 'no Ghost admin settings link');
             });
 
             it('keeps the Ghost URL when the front URL is not set', async function () {

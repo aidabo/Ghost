@@ -3,7 +3,7 @@ const path = require('path');
 const moment = require('moment');
 const glob = require('glob');
 const {EmailAddressParser} = require('@tryghost/email-addresses');
-const {siteIconOrFrontLogo, toFrontUrl, frontHost} = require('../lib/front-logo');
+const {siteIconOrFrontLogo, toFrontUrl, frontHost, frontSettingsUrl} = require('../lib/front-logo');
 const {mailT} = require('../lib/mail-i18n');
 
 /**
@@ -18,10 +18,13 @@ const {mailT} = require('../lib/mail-i18n');
 function withFrontStaffData(data, {siteUrl, urlJoin, env = process.env} = {}) {
     const ghostSiteUrl = String(siteUrl || data.siteUrl || '');
     const joined = relativePath => (typeof urlJoin === 'function' ? urlJoin(ghostSiteUrl, relativePath) : ghostSiteUrl);
+    const settingsUrl = frontSettingsUrl(env);
     return {
         ...data,
         siteUrl: toFrontUrl(ghostSiteUrl, env),
         siteDomain: frontHost(env) || data.siteDomain,
+        // メール設定の変更は front の /settings（Ghost の管理画面はテナントの初期化だけ。2026-12-07 の決定）
+        staffUrl: settingsUrl || data.staffUrl,
         mentionsUrl: joined('ghost/#/mentions'),
         recommendationsUrl: joined('ghost/#/settings/recommendations')
     };

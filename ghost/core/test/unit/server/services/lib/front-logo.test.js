@@ -6,7 +6,7 @@ const path = require('path');
 const sinon = require('sinon');
 const settingsCache = require('../../../../../core/shared/settings-cache');
 
-const {getFrontLogoUrl, siteIconOrFrontLogo, chosenLogoUrl, getFrontBaseUrl, toFrontUrl, frontHost, frontArticleUrl} = require('../../../../../core/server/services/lib/front-logo');
+const {getFrontLogoUrl, siteIconOrFrontLogo, chosenLogoUrl, getFrontBaseUrl, toFrontUrl, frontHost, frontArticleUrl, frontSettingsUrl} = require('../../../../../core/server/services/lib/front-logo');
 const EmailContentGenerator = require('../../../../../core/server/services/lib/EmailContentGenerator');
 const importerTemplate = require('../../../../../core/server/data/importer/email-template');
 const membersImporterTemplate = require('../../../../../core/server/services/members/importer/email-template');
@@ -69,6 +69,13 @@ describe('Mail: the front logo instead of the Ghost logo', function () {
             assert.equal(toFrontUrl('http://localhost:2368/blog/', env), 'https://g.example.com/blog/');
             // front の URL に $& などがあっても、そのまま使う（置換の記号として読まない）
             assert.equal(toFrontUrl('http://localhost:2368/x', {FRONT_END_URL: 'https://f.example.com/$&'}), 'https://f.example.com/$&/x');
+        });
+
+        it('frontSettingsUrl: the front /settings (query and hash dropped)', function () {
+            assert.equal(frontSettingsUrl({FRONT_END_URL: 'https://f.example.com'}), 'https://f.example.com/settings');
+            assert.equal(frontSettingsUrl({FRONT_END_URL: 'https://f.example.com/'}), 'https://f.example.com/settings');
+            assert.equal(frontSettingsUrl({FRONT_END_URL: 'https://f.example.com/app?tenant=x#top'}), 'https://f.example.com/app/settings');
+            assert.equal(frontSettingsUrl({}), null);
         });
 
         it('an admin link (…/ghost/…) becomes the front page of the same path', function () {
@@ -338,7 +345,7 @@ describe('Mail: the front logo instead of the Ghost logo', function () {
             return {service, sent};
         }
 
-        it('withFrontStaffData: siteUrl/siteDomain go to the front; the admin links stay on Ghost', function () {
+        it('withFrontStaffData: siteUrl/siteDomain/staffUrl go to the front; the mention links stay on Ghost', function () {
             const join = (a, b) => `${a.replace(/\/$/, '')}/${b}`;
             const data = StaffServiceEmails.withFrontStaffData(
                 {siteDomain: 'localhost', staffUrl: 'http://ghost.test/ghost/#/settings/staff/s'},
@@ -348,7 +355,8 @@ describe('Mail: the front logo instead of the Ghost logo', function () {
             assert.equal(data.siteDomain, 'front.example.com');
             assert.equal(data.mentionsUrl, 'http://ghost.test/ghost/#/mentions');
             assert.equal(data.recommendationsUrl, 'http://ghost.test/ghost/#/settings/recommendations');
-            assert.equal(data.staffUrl, 'http://ghost.test/ghost/#/settings/staff/s');
+            // メール設定の変更は front の /settings（Ghost の管理画面はテナントの初期化だけ。2026-12-07 の決定）
+            assert.equal(data.staffUrl, `${FRONT}/settings`);
         });
 
         it('withFrontStaffData keeps the Ghost values without the front URL', function () {
