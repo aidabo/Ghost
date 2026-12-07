@@ -3,6 +3,7 @@ const path = require('path');
 const moment = require('moment');
 const htmlToPlaintext = require('@tryghost/html-to-plaintext');
 const emailService = require('../email-service');
+const {toFrontUrl, frontHost, frontArticleUrl} = require('../lib/front-logo');
 
 class CommentsServiceEmails {
     constructor({config, logging, models, mailer, settingsCache, settingsHelpers, urlService, urlUtils}) {
@@ -37,6 +38,7 @@ class CommentsServiceEmails {
                 siteUrl: this.urlUtils.getSiteUrl(),
                 siteDomain: this.siteDomain,
                 postTitle: post.get('title'),
+                postId: post.get('id'),
                 postUrl: this.urlService.getUrlByResourceId(post.get('id'), {absolute: true}),
                 commentHtml: comment.get('html'),
                 commentDate: moment(comment.get('created_at')).tz(this.settingsCache.get('timezone')).format('D MMM YYYY'),
@@ -200,8 +202,17 @@ class CommentsServiceEmails {
         const htmlTemplate = this.Handlebars.compile(Buffer.from(htmlTemplateSource).toString());
         const textTemplate = require(`./email-templates/${templateName}.txt.js`);
 
-        const html = htmlTemplate(data);
-        const text = textTemplate(data);
+        // リンクを front にする（FRONT_END_URL などが未設定なら今の値のまま）。
+        // postId があるときは記事を front の `/article/<id>/` にする（テンプレートの `#ghost-comments` はそのまま付く）
+        const frontData = {
+            ...data,
+            siteUrl: toFrontUrl(data.siteUrl),
+            siteDomain: frontHost() || data.siteDomain,
+            postUrl: frontArticleUrl(data.postId) || data.postUrl
+        };
+
+        const html = htmlTemplate(frontData);
+        const text = textTemplate(frontData);
 
         return {html, text};
     }
