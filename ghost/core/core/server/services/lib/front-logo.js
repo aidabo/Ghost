@@ -111,6 +111,37 @@ function toFrontUrl(url, env = process.env) {
     return value.replace(/^https?:\/\/[^/]+/i, () => base);
 }
 
+/**
+ * front のホスト（メールの表示用 siteDomain）。front の URL が無い・壊れているときは null。
+ * 表示名を siteUrl と同じホストに揃えるためだけに使う（例外は投げない）。
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {string|null}
+ */
+function frontHost(env = process.env) {
+    const base = getFrontBaseUrl(env);
+    try {
+        return base ? new URL(base).host : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+/**
+ * front の記事 URL（`/article/<id>/`）。投稿 id か front の URL が無いときは null（呼ぶ側は今の URL を残す）。
+ * 例外を投げない。
+ * @param {string} postId
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {string|null}
+ */
+function frontArticleUrl(postId, env = process.env) {
+    const base = getFrontBaseUrl(env);
+    const id = String(postId || '').trim();
+    if (!base || !id) {
+        return null;
+    }
+    return `${base}/article/${encodeURIComponent(id)}/`;
+}
+
 function resolveFrontLogoUrl(env, myConfig) {
     const chosen = chosenLogoUrl(myConfig);
     if (chosen) {
@@ -154,6 +185,8 @@ module.exports = {
     getFrontLogoUrl,
     getFrontBaseUrl,
     toFrontUrl,
+    frontHost,
+    frontArticleUrl,
     siteIconOrFrontLogo,
     chosenLogoUrl,
     frontLogoPath,

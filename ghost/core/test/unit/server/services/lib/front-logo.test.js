@@ -6,7 +6,7 @@ const path = require('path');
 const sinon = require('sinon');
 const settingsCache = require('../../../../../core/shared/settings-cache');
 
-const {getFrontLogoUrl, siteIconOrFrontLogo, chosenLogoUrl, getFrontBaseUrl, toFrontUrl} = require('../../../../../core/server/services/lib/front-logo');
+const {getFrontLogoUrl, siteIconOrFrontLogo, chosenLogoUrl, getFrontBaseUrl, toFrontUrl, frontHost, frontArticleUrl} = require('../../../../../core/server/services/lib/front-logo');
 const EmailContentGenerator = require('../../../../../core/server/services/lib/EmailContentGenerator');
 const importerTemplate = require('../../../../../core/server/data/importer/email-template');
 const membersImporterTemplate = require('../../../../../core/server/services/members/importer/email-template');
@@ -84,6 +84,16 @@ describe('Mail: the front logo instead of the Ghost logo', function () {
         it('without a front URL the link stays as it was (never undefined)', function () {
             assert.equal(toFrontUrl('http://localhost:2368/ghost/signup/abc/', {}), 'http://localhost:2368/ghost/signup/abc/');
             assert.equal(toFrontUrl('', {FRONT_END_URL: 'https://f.example.com'}), '');
+        });
+
+        it('frontHost and frontArticleUrl: the front host and /article/<id>/; null without a base or id', function () {
+            const env = {FRONT_END_URL: 'https://front.example.com/'};
+            assert.equal(frontHost(env), 'front.example.com');
+            assert.equal(frontHost({}), null);
+            assert.equal(frontArticleUrl('abc', env), 'https://front.example.com/article/abc/');
+            assert.equal(frontArticleUrl('a b', env), 'https://front.example.com/article/a%20b/');
+            assert.equal(frontArticleUrl('', env), null);
+            assert.equal(frontArticleUrl('abc', {}), null);
         });
     });
 
@@ -228,6 +238,52 @@ describe('Mail: the front logo instead of the Ghost logo', function () {
         });
     }
 
+    describe('the API version mismatch footer', function () {
+        for (const template of ['generic-mismatch', 'zapier-mismatch']) {
+            it(`${template}: the footer points at the front`, async function () {
+                process.env.FRONT_END_URL = FRONT;
+                const {html} = await new EmailContentGenerator({
+                    getSiteTitle: () => 'Blog',
+                    getSiteUrl: () => 'http://ghost.test/',
+                    templatesDir: path.join(SERVER, 'services/api-version-compatibility/templates')
+                }).getContent({template, data: {acceptVersion: 'v5', contentVersion: 'v6', clientName: 'Zap', recipientEmail: 'b@example.com', requestURL: '/x'}});
+                assert.ok(html.includes(`href="${FRONT}/"`), 'footer at the front');
+                assert.ok(!html.includes('href="http://ghost.test/"'), 'no Ghost footer');
+            });
+        }
+    });
+
+    describe('import completion mails use the front URL when it is set', function () {
+        const importManager = require('../../../../../core/server/data/importer/import-manager');
+        const MembersCSVImporter = require('../../../../../core/server/services/members/importer/MembersCSVImporter');
+        const urlUtils = require('../../../../../core/shared/url-utils');
+
+        it('content import: footer at the front, the admin posts link stays on Ghost', function () {
+            process.env.FRONT_END_URL = FRONT;
+            sinon.stub(urlUtils, 'urlFor').returns('http://ghost.test/');
+            const html = importManager.generateCompletionEmail({problems: []}, {emailRecipient: 'b@example.com'});
+            assert.ok(html.includes(`href="${FRONT}/"`), 'footer at the front');
+            assert.match(html, /ghost\.test\/posts/, 'admin posts link stays on Ghost');
+        });
+
+        it('members import: footer at the front, the admin members link stays on Ghost', function () {
+            process.env.FRONT_END_URL = FRONT;
+            const html = MembersCSVImporter.prototype.generateCompletionEmail.call(
+                {_urlFor: () => 'http://ghost.test/'},
+                {imported: 1, errors: []},
+                {emailRecipient: 'b@example.com'}
+            );
+            assert.ok(html.includes(`href="${FRONT}/"`), 'footer at the front');
+            assert.match(html, /ghost\.test\/members/, 'admin members link stays on Ghost');
+        });
+
+        it('without the front URL the mails keep the Ghost URL', function () {
+            sinon.stub(urlUtils, 'urlFor').returns('http://ghost.test/');
+            const html = importManager.generateCompletionEmail({problems: []}, {emailRecipient: 'b@example.com'});
+            assert.ok(html.includes('href="http://ghost.test/"'));
+        });
+    });
+
     for (const [name, render] of [
         ['content import', () => importerTemplate({result: {problems: []}, siteUrl: 'http://ghost.test/', postsUrl: 'http://ghost.test/ghost/#/posts', emailRecipient: 'b@example.com'})],
         ['members import', () => membersImporterTemplate({result: {imported: 1, errors: []}, siteUrl: 'http://ghost.test/', membersUrl: 'http://ghost.test/ghost/#/members', emailRecipient: 'b@example.com'})]
@@ -281,6 +337,50 @@ describe('Mail: the front logo instead of the Ghost logo', function () {
             });
             return {service, sent};
         }
+
+        it('withFrontStaffData: siteUrl/siteDomain go to the front; the admin links stay on Ghost', function () {
+            const join = (a, b) => `${a.replace(/\/$/, '')}/${b}`;
+            const data = StaffServiceEmails.withFrontStaffData(
+                {siteDomain: 'localhost', staffUrl: 'http://ghost.test/ghost/#/settings/staff/s'},
+                {siteUrl: 'http://ghost.test/', urlJoin: join, env: {FRONT_END_URL: FRONT}}
+            );
+            assert.equal(data.siteUrl, `${FRONT}/`);
+            assert.equal(data.siteDomain, 'front.example.com');
+            assert.equal(data.mentionsUrl, 'http://ghost.test/ghost/#/mentions');
+            assert.equal(data.recommendationsUrl, 'http://ghost.test/ghost/#/settings/recommendations');
+            assert.equal(data.staffUrl, 'http://ghost.test/ghost/#/settings/staff/s');
+        });
+
+        it('withFrontStaffData keeps the Ghost values without the front URL', function () {
+            const data = StaffServiceEmails.withFrontStaffData(
+                {siteUrl: 'http://ghost.test/', siteDomain: 'localhost'},
+                {urlJoin: (a, b) => `${a}${b}`, env: {}}
+            );
+            assert.equal(data.siteUrl, 'http://ghost.test/');
+            assert.equal(data.siteDomain, 'localhost');
+        });
+
+        it('the real mention/recommendation mails: site links at the front, admin links on Ghost (no broken front + /ghost/)', async function () {
+            process.env.FRONT_END_URL = FRONT;
+            const {service} = wired(null);
+            const recipient = {slug: 'staff', email: 'staff@example.com'};
+
+            const mention = await service.renderHTML('mention-report', {recipient, mentions: [], hasMoreMentions: false});
+            assert.ok(mention.includes(`href="${FRONT}/"`), 'footer/logo at the front');
+            assert.ok(!mention.includes(`${FRONT}/ghost/`), 'no front + /ghost/ (the old concatenation)');
+            assert.match(mention, /ghost\.test\/+ghost\/#\/mentions/);
+
+            const recommendation = await service.renderHTML('recommendation-received', {recipient, recommendation: {title: 'T', url: 'https://t.example.com'}, recommendingBack: true});
+            assert.ok(!recommendation.includes(`${FRONT}/ghost/`));
+            assert.match(recommendation, /ghost\.test\/+ghost\/#\/settings\/recommendations/);
+        });
+
+        it('the real mention mail keeps the Ghost links without the front URL', async function () {
+            const {service} = wired(null);
+            const html = await service.renderHTML('mention-report', {recipient: {slug: 'staff', email: 'staff@example.com'}, mentions: [], hasMoreMentions: false});
+            assert.ok(!html.includes(FRONT));
+            assert.match(html, /ghost\.test\/+ghost\/#\/mentions/);
+        });
 
         it('the real free signup mail shows the front logo when the site has no icon', async function () {
             process.env.FRONT_END_URL = FRONT;
