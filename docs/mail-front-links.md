@@ -22,8 +22,8 @@ front の URL は今の仕組みと同じ `FRONT_END_URL`（無ければ `GHOST_
 | 会員のマジックリンク | `services/members/MembersConfigProvider.js` | `getMembersFrontendUrl()` | **front**（済み） |
 | スタッフ通知（無料会員登録・有料開始/解約・マイルストーン・投げ銭・メンション・推薦） | `services/staff/email-templates/*.hbs` | `{{siteUrl}}`・`{{staffUrl}}`・`{{siteUrl}}ghost/#/mentions` など | **Ghost** |
 | コメント通知（新規コメント・返信・通報） | `services/comments/email-templates/*.hbs`・`services/social-comments/...` | `{{postUrl}}`・`{{postUrl}}#ghost-comments`・`{{staffUrl}}`・`{{siteUrl}}` | **Ghost**（`postUrl` は `urlService.getUrlByResourceId`） |
-| ログイン確認（2FA） | `services/auth/session/emails/signin.js`（`session-service.js` が `urlFor('home')` を渡す） | フッターの `siteUrl` | **Ghost** |
-| 取り込み完了（投稿・会員） | `data/importer/import-manager.js`・`services/members/importer/MembersCSVImporter.js` | `siteUrl`・`postsUrl`/`membersUrl`（管理画面） | **Ghost** |
+| ログイン確認（2FA） | `services/auth/session/emails/signin.js`（`session-service.js` の `sendAuthCodeToUser` が `urlFor('home')` を渡す） | フッターの `siteUrl` | **Ghost** |
+| 取り込み完了（投稿・会員） | `data/importer/import-manager.js`（`generateCompletionEmail`）・`services/members/importer/MembersCSVImporter.js`（`generateCompletionEmail`） | `siteUrl`・`postsUrl`/`membersUrl`（管理画面） | **Ghost** |
 | API バージョン不一致 | `services/api-version-compatibility/templates/*.html` | フッターの `{{siteUrl}}`（ロゴは `frontLogoUrl`） | **Ghost** |
 | ニュースレター | `services/mail/templates/newsletter.html` | `{{blog.url}}`・`{{blog.post[i].url}}` | **Ghost** |
 
@@ -51,12 +51,15 @@ front の URL は今の仕組みと同じ `FRONT_END_URL`（無ければ `GHOST_
 | API バージョン不一致のフッター | front のトップ | 内部宛て。優先度低 |
 | ニュースレターの記事 URL | 未決 4（Ghost のニュースレターを送っているか） | 送っていないなら対象外 |
 
-`FRONT_END_URL=https://jichitai.example.com` のときの例:
+`FRONT_END_URL=https://jichitai.example.com` のときの例（ダミーの URL。実在しない）:
 
 ```
 スタッフ通知のロゴ・フッター:
   <a href="http://localhost:2368/">http://localhost:2368/</a>
   → <a href="https://jichitai.example.com/">https://jichitai.example.com/</a>
+
+フッターの表示名（siteDomain）:
+  localhost → jichitai.example.com
 
 コメント通知の記事:
   <a href="http://localhost:2368/summer-festival/">夏祭り</a>
@@ -94,6 +97,7 @@ function frontArticleUrl(postId, env = process.env) {
 
 `getFrontBaseUrl`・`toFrontUrl` は既存。`frontHost`・`frontArticleUrl` を `module.exports` に足し、
 `test/unit/server/services/lib/front-logo.test.js` に「base 無し → null」「id 無し → null」「`/` の重複なし」を足す。
+**`null` を返したら、呼ぶ側は今の値（Ghost の URL）をそのまま残す**（これが env 未設定時のフォールバック）。
 
 ### 4.1 スタッフ通知（`services/staff/StaffServiceEmails.js`）
 
@@ -117,9 +121,15 @@ function withFrontStaffData(data, {siteUrl, env = process.env}) {
 }
 ```
 
-- テンプレートの変更（2 か所だけ）: `mention-report.hbs` の `{{siteUrl}}ghost/#/mentions` を
-  `{{mentionsUrl}}`、`recommendation-received.hbs` の `{{siteUrl}}ghost/#/settings/recommendations` を
-  `{{recommendationsUrl}}` に。ほかの `{{siteUrl}}`（ロゴ・フッター）はそのままで、data が front になる。
+- 呼び出し: `renderHTML`・`renderText` の入口で
+  `data = withFrontStaffData(data, {siteUrl: this.urlUtils.getSiteUrl(), urlJoin: this.urlUtils.urlJoin.bind(this.urlUtils)})`。
+  `urlJoin` はこのファイルにまだ import が無いので、**引数で渡す**（このままだと `urlUtils is not defined` になる）。
+- テンプレートの変更（`{{siteUrl}}ghost/#/…` の**すべての出現**。2 ファイルで計 5 か所）:
+  - `mention-report.hbs` の 2 か所（94 行の href・104 行の表示テキスト）を `{{mentionsUrl}}` に
+  - `recommendation-received.hbs` の 3 か所（100 行・102 行の `…/recommendations/add?url=…`・118 行の表示テキスト）
+    を `{{recommendationsUrl}}` に（`add?url=` の変種も置換対象。`encodeURIComponent recommendation.url` は
+    URL の後ろに残す）
+  - ほかの `{{siteUrl}}`（ロゴ・フッター）はそのままで、data が front になる
 - `staffUrl` は PR 1b（未決 1）。PR 1a では触らない。
 - 新しい試験: `test/unit/server/services/staff/staff-service-emails.test.js`（`withFrontStaffData` の単体＋
   `new-free-signup` を描画して front のホストが入る・`FRONT_END_URL` を外すと Ghost のまま）。
@@ -148,18 +158,28 @@ data = {
 
 - 262 行目付近:
   ```js
-  const siteUrl = toFrontUrl(urlUtils.urlFor('home', true));
-  const siteDomain = new URL(siteUrl).host;
+  const ghostSiteUrl = urlUtils.urlFor('home', true);
+  const siteUrl = toFrontUrl(ghostSiteUrl);
+  // new URL(siteUrl).host はポートを含む（localhost:2368）。今の表示名はポートを外した localhost なので、
+  // env 未設定のときに表示名だけ変わらないよう、既存の regex の結果にフォールバックする
+  const siteDomain = frontHost() || String(
+      ghostSiteUrl.match(/^https?:\/\/([^/:?#]+)(?:[/:?#]|$)/i)?.[1] || ''
+  );
   ```
-  （今は `urlFor('home')` から別々に作っている。`siteUrl` が空なら今の値に戻すガードを入れる）
+  （今は `siteUrl` と `siteDomain` を `urlFor('home')` から別々に作っている）
 - 既存の `test/unit/server/services/auth/session/signin-email.test.js` に、`FRONT_END_URL` を設定すると
   フッターが front のホストになること・未設定なら Ghost のままを足す。
 
 ### 4.4 取り込み完了（`data/importer/import-manager.js`・`services/members/importer/MembersCSVImporter.js`）
 
-- どちらも `siteUrl` を `urlFor('home')` から作っている。`toFrontUrl` に通す:
-  `const siteUrl = new URL(toFrontUrl(urlUtils.urlFor('home', null, true)));`
-  （`toFrontUrl` が空を返すときは今の URL のまま）
+- 投稿側（`import-manager.js`）:
+  ```js
+  const ghostSiteUrl = urlUtils.urlFor('home', null, true);
+  const siteUrl = new URL(toFrontUrl(ghostSiteUrl) || ghostSiteUrl);
+  ```
+  （`toFrontUrl` が空を返すことがあるので `|| ghostSiteUrl` で `new URL` の例外を防ぐ）
+- 会員側（`MembersCSVImporter.js`）: 同じだが、**`urlUtils` は無く `this._urlFor('home', null, true)`** を使う（299 行目）。
+  `const ghostSiteUrl = this._urlFor('home', null, true);`
 - `postsUrl`/`membersUrl`（管理画面）は未決 2 が決まるまで Ghost のまま。
 - 既存の `test/unit/server/data/importer/import-manager.test.js`・
   `test/unit/server/services/members/importer/MembersCSVImporter.test.js` に、フッターが front になることを足す。
@@ -213,6 +233,9 @@ URL の修正とは別の PR にする（§6 の PR 4）。仕組みは [mail-i1
 どの試験も、`FRONT_END_URL` を設定したとき **front のホストが入り Ghost のホストが入らない**こと、
 `env -u FRONT_END_URL -u GHOST_FRONT_END_URL -u MEMBERS_FRONTEND_URL -u FRONTEND_URL -u NEXT_PUBLIC_FRONT_URL`
 のとき**今までどおり Ghost の URL** になることを見る（`mail-front-logo.md` の並び）。
+
+加えて、**スタッフ通知の全テンプレート**を `FRONT_END_URL` 付きで描画し、Ghost のホストと `ghost/#/` が
+残らないことを 1 本で回す（`{{siteUrl}}ghost/#/…` の置換漏れを機械的に検出する）。
 
 実行: `cd ghost/core && NODE_ENV=testing yarn mocha <ファイル> --reporter dot`。
 
