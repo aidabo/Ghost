@@ -4,6 +4,7 @@ const moment = require('moment');
 const glob = require('glob');
 const {EmailAddressParser} = require('@tryghost/email-addresses');
 const {siteIconOrFrontLogo, toFrontUrl, frontHost} = require('../lib/front-logo');
+const {mailT} = require('../lib/mail-i18n');
 
 /**
  * メールの data の URL を front にする（siteUrl・siteDomain）。
@@ -51,7 +52,7 @@ class StaffServiceEmails {
             const to = user.email;
             const memberData = this.getMemberData(member);
 
-            const subject = `🥳 Free member signup: ${memberData.name}`;
+            const subject = this.mailTranslator()('🥳 Free member signup: {{name}}', {name: memberData.name});
 
             let attributionTitle = attribution?.title || '';
             // In case of a homepage attribution, we want to show the title as "Homepage" on email
@@ -94,7 +95,7 @@ class StaffServiceEmails {
             const to = user.email;
             const memberData = this.getMemberData(member);
 
-            const subject = `💸 Paid subscription started: ${memberData.name}`;
+            const subject = this.mailTranslator()('💸 Paid subscription started: {{name}}', {name: memberData.name});
 
             const amount = this.getAmount(subscription?.amount);
             const formattedAmount = this.getFormattedAmount({currency: subscription?.currency, amount});
@@ -153,7 +154,7 @@ class StaffServiceEmails {
         for (const user of users) {
             const to = user.email;
             const memberData = this.getMemberData(member);
-            const subject = `⚠️ Cancellation: ${memberData.name}`;
+            const subject = this.mailTranslator()('⚠️ Cancellation: {{name}}', {name: memberData.name});
 
             const amount = this.getAmount(subscription?.amount);
             const formattedAmount = this.getFormattedAmount({currency: subscription?.currency, amount});
@@ -305,7 +306,10 @@ class StaffServiceEmails {
         const users = await this.models.User.getEmailAlertUsers('donation');
         const formattedAmount = this.getFormattedAmount({currency: donationPaymentEvent.currency, amount: donationPaymentEvent.amount / 100});
 
-        const subject = `💰 One-time payment received: ${formattedAmount} from ${donationPaymentEvent.name ?? donationPaymentEvent.email}`;
+        const subject = this.mailTranslator()('💰 One-time payment received: {{amount}} from {{name}}', {
+            amount: formattedAmount,
+            name: donationPaymentEvent.name ?? donationPaymentEvent.email
+        });
         const memberData = donationPaymentEvent.memberId ? this.getMemberData({
             id: donationPaymentEvent.memberId,
             name: donationPaymentEvent.name ?? null,
@@ -533,7 +537,10 @@ class StaffServiceEmails {
             sharedData = await this.getSharedData(data.recipient);
         }
 
-        const html = htmlTemplate(this.frontData(data, sharedData));
+        // サイトの言葉（settings.locale。受信者ごとの言葉は未決 6 なので今はサイトの言葉）
+        const html = htmlTemplate(this.frontData(data, sharedData), {
+            helpers: {t: this.mailHelper()}
+        });
 
         const juice = require('juice');
 
@@ -548,7 +555,24 @@ class StaffServiceEmails {
             sharedData = await this.getSharedData(data.recipient);
         }
 
-        return textTemplate(this.frontData(data, sharedData));
+        return textTemplate({...this.frontData(data, sharedData), t: this.mailTextTranslator()});
+    }
+
+    /** サイトの言葉（settings.locale）の t */
+    mailTranslator() {
+        return mailT(undefined, this.settingsCache.get('locale'));
+    }
+
+    /** テキストのメール用の t（HTML のエスケープをしない。差し込む名前などに &quot; を出さない） */
+    mailTextTranslator() {
+        const t = this.mailTranslator();
+        return (key, vars = {}) => t(key, {...vars, interpolation: {escapeValue: false}});
+    }
+
+    /** Handlebars の `{{{t "..." var=...}}}` 用（値は i18next がエスケープする） */
+    mailHelper() {
+        const t = this.mailTranslator();
+        return (key, options) => t(key, options.hash);
     }
 
     async renderEmailTemplate(templateName, data) {
