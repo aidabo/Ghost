@@ -36,6 +36,9 @@ front の URL は今の仕組みと同じ `FRONT_END_URL`（無ければ `GHOST_
 `staffUrl` はコード側で `urlUtils.urlFor('admin', true)` から組み立てている。
 `siteDomain`（フッターの表示名）も Ghost のホストのまま。
 
+言葉については、招待・会員のマジックリンク・6 桁コードのメールだけが 3 言語（ja・en・zh、
+[mail-i18n.md](mail-i18n.md)）。この表で Ghost の URL が残るメールは**英語のみ**。§4.7 で対応する。
+
 ## 3. 直し先（案）
 
 | リンク | 直し先 | 備考 |
@@ -174,6 +177,27 @@ data = {
   投稿 id から `frontArticleUrl(post.id)` を作って `blog.post[].url` に入れ替える（`blog.url` は front のトップ）。
 - 送っていなければ対象外（テンプレートは触らない）。
 
+### 4.7 3 言語（ja・en・zh）対応
+
+URL の修正とは別の PR にする（§6 の PR 4）。仕組みは [mail-i18n.md](mail-i18n.md) のまま使う。
+
+- **言葉の選び方**: スタッフ通知・ログイン確認・取り込み・API 不一致・コメント通知は、
+  メールを送る時点で画面の `locale` が無い（サーバーの出来事から送る）。`mailT()`（引数なし）で
+  **サイトの言葉**（`settings.locale`）を使う。受信者ごとの言葉は未決 6。
+- **スタッフ通知・コメント通知（Handlebars）**: `renderHTML` で `helpers: {t}` を渡す。
+  `const t = mailT(locale)` を描画ごとに作る（`@tryghost/i18n` の共有 `changeLanguage` は使わない。
+  `mail-i18n.js` の `mailT` は言葉ごとに別の i18next を持つ）。テンプレートの英文を `{{t "…"}}` に置き換える。
+  `.txt.js` の text 版は `t('…')` を直接呼ぶ。
+- **ログイン確認・取り込み（JS の文字列テンプレート）**: `const t = mailT();` を作り、
+  `emailTemplate({..., t})` で渡して `emails/signin.js`・`email-templates/*.js` の中の英文を `t('…')` に。
+- **言葉の表**: キーは英語の文（`ghost/i18n/locales/<言語>/ghost.json`）。ja・zh の訳を入れる。
+  新しいキーを足したら `cd ghost/i18n && yarn translate`。本番イメージは `ghost.json` を丸ごと COPY 済み
+  （`mail-i18n.js` も COPY 済み）なので、Dockerfile の追加は要らない。
+- **対象の順**: スタッフ通知 → コメント通知 → ログイン確認・取り込み → API 不一致。
+  ニュースレターは Ghost の upstream の大きな雛形なので、§4.6 の判断（送っているか）と別に扱う（未決 7）。
+- **試験**: `mailT` の ja・zh の訳が返ること（`invite-mail-i18n.test.js` と同じ並び）、
+  `locale` が無い・サイトが ja のとき日本語で描画されること。サイトの言葉が未設定なら英語（キー）で落ちないこと。
+
 ## 5. テスト
 
 | 対象 | 試験ファイル |
@@ -201,6 +225,8 @@ data = {
    （コメント通知を送っていないなら見送り: 未決 3）
 4. **PR 3: 管理画面へのリンクとニュースレター** — mentions・推薦・取り込みの `postsUrl`/`membersUrl`、ニュースレター。
    未決 2・4 の結果次第。
+5. **PR 4: 3 言語** — §4.7。スタッフ通知 → コメント通知 → ログイン確認・取り込み → API 不一致。
+   URL の PR と独立して進められる（同じテンプレートを触るので、PR 1〜3 の後に rebase する）。
 
 front 側の変更は**原則なし**（`/settings` に通知設定を足す場合だけ front の PR が要る）。
 
@@ -219,3 +245,6 @@ front 側の変更は**原則なし**（`/settings` に通知設定を足す場�
 3. コメント通知（`comments`・`social-comments`）を本番で送っているか（送っていなければ PR 2 は見送り）
 4. Ghost のニュースレターを送っているか（送っていなければ PR 3 から外す）
 5. ニュースレターの記事リンクを front の `/article/<id>/` にするか、Ghost の slug URL のままか
+6. スタッフ通知・コメント通知の言葉: **サイトの言葉**（`settings.locale`）でよいか、受信者ごとの言葉
+   （スタッフ・会員の設定に持たせる）にするか
+7. 3 言語の範囲: 件名・見出し・ボタン・フッターから始めて全文は後回しか。ニュースレターも訳すか
