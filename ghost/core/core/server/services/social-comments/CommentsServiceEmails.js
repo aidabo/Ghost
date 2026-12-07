@@ -4,7 +4,7 @@ const moment = require('moment');
 const htmlToPlaintext = require('@tryghost/html-to-plaintext');
 const emailService = require('../email-service');
 const {mailT} = require('../lib/mail-i18n');
-const {toFrontUrl, frontHost, frontArticleUrl} = require('../lib/front-logo');
+const {toFrontUrl, frontHost, frontArticleUrl, getFrontBaseUrl} = require('../lib/front-logo');
 
 class CommentsServiceEmails {
     constructor({config, logging, models, mailer, settingsCache, settingsHelpers, urlService, urlUtils}) {
@@ -216,11 +216,14 @@ class CommentsServiceEmails {
 
         // リンクを front にする（FRONT_END_URL などが未設定なら今の値のまま）。
         // postId があるときは記事を front の `/article/<id>/` にする（テンプレートの `#ghost-comments` はそのまま付く）
+        const frontBase = getFrontBaseUrl();
         const frontData = {
             ...data,
             siteUrl: toFrontUrl(data.siteUrl),
             siteDomain: frontHost() || data.siteDomain,
-            postUrl: frontArticleUrl(data.postId) || data.postUrl
+            postUrl: frontArticleUrl(data.postId) || data.postUrl,
+            // メール設定の変更は front の /settings（Ghost の管理画面はテナントの初期化だけ）
+            staffUrl: frontBase ? `${frontBase}/settings` : data.staffUrl
         };
 
         const t = this.mailTranslator(data.recipientLocale);
