@@ -265,8 +265,9 @@ front 側の変更は**原則なし**（`/settings` に通知設定を足す場�
 ## 8. 未決（ユーザーに決めてもらう）
 
 1. `staffUrl`（メール設定の変更）の行き先: front の `/settings` にするか、Ghost の管理画面のままにするか
-2. 管理画面へのリンク（メンション・推薦・取り込みの `postsUrl`/`membersUrl`）: front に対応する画面が無い。
-   リンクを外すか、Ghost のままか、front に画面を作るか
+2. ~~管理画面へのリンク~~ → **決め（2026-12-07）**: **front にする**。ただし mentions・推薦・
+   取り込みの投稿/会員の画面は front にまだ無いので、**未解決タスク**として
+   [mail-open-tasks.md](mail-open-tasks.md) に置く（`staffUrl` は front の `/settings`。PR #175）
 3. コメント通知（`comments`・`social-comments`）を本番で送っているか（送っていなければ PR 2 は見送り）
 4. Ghost のニュースレターを送っているか（送っていなければ PR 3 から外す）
 5. ニュースレターの記事リンクを front の `/article/<id>/` にするか、Ghost の slug URL のままか
