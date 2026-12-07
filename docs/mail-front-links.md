@@ -60,30 +60,137 @@ front の URL は今の仕組みと同じ `FRONT_END_URL`（無ければ `GHOST_
   → <a href="https://jichitai.example.com/article/<post.id>/">夏祭り</a>
 ```
 
-## 4. 実装の形（案）
+## 4. 実装の詳細（案）
 
-- **データを描画前に変換する**（スタッフ通知は `StaffServiceEmails.renderHTML`、コメント通知は
-  `CommentsServiceEmails.renderEmailTemplate`、ログイン確認・取り込みは `emailTemplate` に渡す data を作るところで
-  `toFrontUrl` を通す）。テンプレートの書き換えを最小にし、URL の判断を 1 か所に集める。
-  - `siteUrl`: `toFrontUrl(this.urlUtils.getSiteUrl())`
-  - `staffUrl`: `toFrontUrl(urlJoin(adminUrl, '#', '/settings/staff/<slug>'))` の結果を、front の `/settings` に
-    置き換えるかは未決 1。少なくとも Ghost のホスト名は出さない
-  - `postUrl`: `getFrontBaseUrl()` があれば `${front}/article/${post.id}/`。無ければ今までどおり
-  - `{{siteUrl}}ghost/#/...` の文字列は、コード側で**完成した URL を作って** data に入れる
-    （テンプレート内の連結をなくす。`toFrontUrl` は `/ghost` を落とすので、連結したままだと二重に壊れる）
-- **ヘルパを足す案**（テンプレートに `{{toFront ...}}` を書く）もあるが、コメント通知とスタッフ通知は
-  テンプレートが多く、連結（`{{siteUrl}}ghost/...`）があるため、データ変換の方が変更が小さい。
-- `front-logo.js` に `getFrontBaseUrl()` はあるので、article URL を作る小さな関数
-  （例 `frontArticleUrl(postId)`）を足して単体テストする。
+パスは `ghost/core/core/server/` から。**env が未設定なら、どの関数も今の値（Ghost の URL）を返す**ので、
+設定を戻せば元に戻る。
+
+### 4.0 共通の関数（`services/lib/front-logo.js`）
+
+```js
+/** front のホスト（表示用 `siteDomain`）。base が無ければ null */
+function frontHost(env = process.env) {
+    const base = getFrontBaseUrl(env);
+    try {
+        return base ? new URL(base).host : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+/** front の記事 URL。postId か base が無ければ null（呼ぶ側は今の値を残す） */
+function frontArticleUrl(postId, env = process.env) {
+    const base = getFrontBaseUrl(env);
+    const id = String(postId || '').trim();
+    if (!base || !id) {
+        return null;
+    }
+    return `${base}/article/${encodeURIComponent(id)}/`;
+}
+```
+
+`getFrontBaseUrl`・`toFrontUrl` は既存。`frontHost`・`frontArticleUrl` を `module.exports` に足し、
+`test/unit/server/services/lib/front-logo.test.js` に「base 無し → null」「id 無し → null」「`/` の重複なし」を足す。
+
+### 4.1 スタッフ通知（`services/staff/StaffServiceEmails.js`）
+
+- 各 `notify*` が data を組み立てている。`renderHTML`・`renderText` の入口で **共通の変換**を通す。
+  テストしやすいよう、純粋関数に切り出して export する:
+
+```js
+// siteUrl は必ず front。siteDomain も front のホストに揃える。
+// 本文の CTA（mentions・recommendations）は Ghost の管理画面のまま（未決 2）なので、
+// テンプレートの `{{siteUrl}}ghost/#/...` の連結をやめ、完成した URL を data で渡す。
+function withFrontStaffData(data, {siteUrl, env = process.env}) {
+    const frontSite = toFrontUrl(siteUrl, env);
+    return {
+        ...data,
+        siteUrl: frontSite,
+        siteDomain: frontHost(env) || data.siteDomain,
+        // 未決 2 が決まるまでは Ghost の管理画面
+        mentionsUrl: urlJoin(siteUrl, 'ghost/#/mentions'),
+        recommendationsUrl: urlJoin(siteUrl, 'ghost/#/settings/recommendations')
+    };
+}
+```
+
+- テンプレートの変更（2 か所だけ）: `mention-report.hbs` の `{{siteUrl}}ghost/#/mentions` を
+  `{{mentionsUrl}}`、`recommendation-received.hbs` の `{{siteUrl}}ghost/#/settings/recommendations` を
+  `{{recommendationsUrl}}` に。ほかの `{{siteUrl}}`（ロゴ・フッター）はそのままで、data が front になる。
+- `staffUrl` は PR 1b（未決 1）。PR 1a では触らない。
+- 新しい試験: `test/unit/server/services/staff/staff-service-emails.test.js`（`withFrontStaffData` の単体＋
+  `new-free-signup` を描画して front のホストが入る・`FRONT_END_URL` を外すと Ghost のまま）。
+
+### 4.2 コメント通知（`services/comments/CommentsServiceEmails.js`・`services/social-comments/...`）
+
+- 各 `notify*` の data に `postId: post.get('id')` を足す（今は `postUrl` だけ）。
+- `renderEmailTemplate` の入口で変換する:
+
+```js
+data = {
+    ...data,
+    siteUrl: toFrontUrl(data.siteUrl),
+    siteDomain: frontHost() || data.siteDomain,
+    postUrl: frontArticleUrl(data.postId) || data.postUrl
+};
+```
+
+- テンプレートは `{{postUrl}}` と `{{postUrl}}#ghost-comments` のまま。`postUrl` が
+  `${front}/article/<id>/` になれば、アンカーは今までどおり付く。
+- `staffUrl` は PR 1b（未決 1）。
+- 新しい試験: `test/unit/server/services/comments/comments-service-emails.test.js`
+  （`postId` あり → `${front}/article/<id>/`、env 無し → 今の `postUrl` のまま、`#ghost-comments` が残る）。
+
+### 4.3 ログイン確認（2FA）（`services/auth/session/session-service.js`）
+
+- 262 行目付近:
+  ```js
+  const siteUrl = toFrontUrl(urlUtils.urlFor('home', true));
+  const siteDomain = new URL(siteUrl).host;
+  ```
+  （今は `urlFor('home')` から別々に作っている。`siteUrl` が空なら今の値に戻すガードを入れる）
+- 既存の `test/unit/server/services/auth/session/signin-email.test.js` に、`FRONT_END_URL` を設定すると
+  フッターが front のホストになること・未設定なら Ghost のままを足す。
+
+### 4.4 取り込み完了（`data/importer/import-manager.js`・`services/members/importer/MembersCSVImporter.js`）
+
+- どちらも `siteUrl` を `urlFor('home')` から作っている。`toFrontUrl` に通す:
+  `const siteUrl = new URL(toFrontUrl(urlUtils.urlFor('home', null, true)));`
+  （`toFrontUrl` が空を返すときは今の URL のまま）
+- `postsUrl`/`membersUrl`（管理画面）は未決 2 が決まるまで Ghost のまま。
+- 既存の `test/unit/server/data/importer/import-manager.test.js`・
+  `test/unit/server/services/members/importer/MembersCSVImporter.test.js` に、フッターが front になることを足す。
+
+### 4.5 API バージョン不一致（`services/api-version-compatibility/templates/*.html`）
+
+- 描画は `EmailContentGenerator`（`toFront` を渡している）。**テンプレートだけ**直す:
+  `generic-mismatch.html`・`zapier-mismatch.html` のフッター `{{siteUrl}}` を `{{toFront(siteUrl)}}` に。
+- `test/unit/server/services/api-version-compatibility/api-version-compatibility-service.test.js` に、
+  生成した HTML が front のホストになることを足す。
+
+### 4.6 ニュースレター（`services/mail/templates/newsletter.html`・未決 4）
+
+- Ghost のニュースレターを送っている場合だけ。`blog.post[].url` は Ghost の slug URL なので、
+  投稿 id から `frontArticleUrl(post.id)` を作って `blog.post[].url` に入れ替える（`blog.url` は front のトップ）。
+- 送っていなければ対象外（テンプレートは触らない）。
 
 ## 5. テスト
 
-- スタッフ通知: 描画した HTML に front のホストが入り、Ghost のホストが入らないこと。env 未設定なら今までどおり。
-- コメント通知: `postUrl` が `${front}/article/<id>/` になり、`#ghost-comments` が残ること。
-- ログイン確認・取り込み完了: フッターの `siteUrl` が front になること（`siteDomain` も揃うこと）。
-- `front-logo.js`: `frontArticleUrl` の単体テスト（id が無い・base が無い・`/` の重複）。
-- API バージョン不一致: フッターが front になること。
-- 既存の `front-logo.test.js` の並び（`env -u FRONT_END_URL …`）を踏襲する。
+| 対象 | 試験ファイル |
+|---|---|
+| `frontHost`・`frontArticleUrl` | `test/unit/server/services/lib/front-logo.test.js`（既存に追加） |
+| スタッフ通知 | `test/unit/server/services/staff/staff-service-emails.test.js`（新規） |
+| コメント通知 | `test/unit/server/services/comments/comments-service-emails.test.js`（新規） |
+| ログイン確認 | `test/unit/server/services/auth/session/signin-email.test.js`（既存に追加） |
+| 取り込み（投稿） | `test/unit/server/data/importer/import-manager.test.js`（既存に追加） |
+| 取り込み（会員） | `test/unit/server/services/members/importer/MembersCSVImporter.test.js`（既存に追加） |
+| API バージョン不一致 | `test/unit/server/services/api-version-compatibility/api-version-compatibility-service.test.js`（既存に追加） |
+
+どの試験も、`FRONT_END_URL` を設定したとき **front のホストが入り Ghost のホストが入らない**こと、
+`env -u FRONT_END_URL -u GHOST_FRONT_END_URL -u MEMBERS_FRONTEND_URL -u FRONTEND_URL -u NEXT_PUBLIC_FRONT_URL`
+のとき**今までどおり Ghost の URL** になることを見る（`mail-front-logo.md` の並び）。
+
+実行: `cd ghost/core && NODE_ENV=testing yarn mocha <ファイル> --reporter dot`。
 
 ## 6. 段階
 
