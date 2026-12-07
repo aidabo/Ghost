@@ -301,7 +301,8 @@ const updateMemberNewsletters = async function updateMemberNewsletters(req, res)
 
 const updateMemberData = async function updateMemberData(req, res) {
     try {
-        const data = _.pick(req.body, 'name', 'expertise', 'subscribed', 'newsletters', 'enable_comment_notifications');
+        // locale: 画面の言葉（メールの言葉に使う。docs/mail-user-locale.md）
+        const data = _.pick(req.body, 'name', 'expertise', 'subscribed', 'newsletters', 'enable_comment_notifications', 'locale');
         const member = await membersService.ssr.getMemberDataFromSession(req, res);
         if (member) {
             const options = {
