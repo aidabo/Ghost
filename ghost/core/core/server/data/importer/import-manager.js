@@ -27,6 +27,7 @@ const fileStorage = require('../../adapters/storage').getStorage('files');
 
 const emailTemplate = require('./email-template');
 const {toFrontUrl} = require('../../services/lib/front-logo');
+const {mailT} = require('../../services/lib/mail-i18n');
 const ghostMailer = new GhostMailer();
 
 const messages = {
@@ -484,7 +485,9 @@ class ImportManager {
             result,
             siteUrl,
             postsUrl,
-            emailRecipient
+            emailRecipient,
+            // 画面の言葉（受信者がいないのでサイトの言葉。docs/mail-user-locale.md）
+            t: mailT()
         });
     }
 

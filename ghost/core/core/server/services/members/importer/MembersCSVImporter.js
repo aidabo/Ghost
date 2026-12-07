@@ -7,6 +7,7 @@ const errors = require('@tryghost/errors');
 const tpl = require('@tryghost/tpl');
 const emailTemplate = require('./email-template');
 const {toFrontUrl} = require('../../lib/front-logo');
+const {mailT} = require('../../lib/mail-i18n');
 const logging = require('@tryghost/logging');
 
 const messages = {
@@ -303,7 +304,8 @@ module.exports = class MembersCSVImporter {
         if (data.importLabel) {
             membersUrl.searchParams.set('label', data.importLabel.slug);
         }
-        return emailTemplate({result, siteUrl, membersUrl, ...data});
+        // 画面の言葉（受信者がいないのでサイトの言葉。docs/mail-user-locale.md）
+        return emailTemplate({result, siteUrl, membersUrl, ...data, t: mailT()});
     }
 
     generateErrorCSV(result) {

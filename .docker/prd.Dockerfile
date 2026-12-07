@@ -68,8 +68,14 @@ COPY --chown=node:node ghost/core/core/server/services/lib/mail-i18n.js ${GHOST_
 # api-version-compatibility の雛形（元のイメージには templates が無い）
 COPY --chown=node:node ghost/core/core/server/services/api-version-compatibility/templates ${GHOST_INSTALL}/current/core/server/services/api-version-compatibility/templates
 COPY --chown=node:node ghost/core/core/server/data/importer/email-template.js ${GHOST_INSTALL}/current/core/server/data/importer/
+# 取り込み完了のメールの呼ぶ側（t: mailT() を渡す。docs/mail-user-locale.md）
+COPY --chown=node:node ghost/core/core/server/data/importer/import-manager.js ${GHOST_INSTALL}/current/core/server/data/importer/
+# スタッフ通知のメール（件名・本文・3 言語）。雛形は全て（文言・t を変えた）
 COPY --chown=node:node ghost/core/core/server/services/staff/StaffServiceEmails.js ${GHOST_INSTALL}/current/core/server/services/staff/
-COPY --chown=node:node ghost/core/core/server/services/staff/email-templates/new-milestone-received.hbs ${GHOST_INSTALL}/current/core/server/services/staff/email-templates/
+COPY --chown=node:node ghost/core/core/server/services/staff/email-templates ${GHOST_INSTALL}/current/core/server/services/staff/email-templates
+# コメント通知のメール（3 言語・受信者の言葉）。雛形は全て
+COPY --chown=node:node ghost/core/core/server/services/comments/CommentsServiceEmails.js ${GHOST_INSTALL}/current/core/server/services/comments/
+COPY --chown=node:node ghost/core/core/server/services/comments/email-templates ${GHOST_INSTALL}/current/core/server/services/comments/email-templates
 # どちらも回数の制限は brute.js と spam-prevention.js（codeAttempts）
 COPY --chown=node:node ghost/core/core/server/web/shared/middleware/brute.js ${GHOST_INSTALL}/current/core/server/web/shared/middleware
 # 家族・グループの招待（招待の group_id・登録したらそのグループへ・token で 1 件読む。jibunsee-react docs/planning/invite-links.md）
@@ -132,6 +138,9 @@ COPY --chown=node:node ghost/core/core/server/web/members/app.js ${GHOST_INSTALL
 COPY --chown=node:node ghost/core/core/shared/config/overrides.json ${GHOST_INSTALL}/current/core/shared/config/overrides.json
 COPY --chown=node:node ghost/core/core/boot.js ${GHOST_INSTALL}/current/core
 COPY --chown=node:node ghost/core/core/server/services/social-comments ${GHOST_INSTALL}/current/core/server/services/social-comments
+# メンション・推薦のメール（受信者の言葉。docs/mail-user-locale.md）
+COPY --chown=node:node ghost/core/core/server/services/mentions-email-report/service.js ${GHOST_INSTALL}/current/core/server/services/mentions-email-report/
+COPY --chown=node:node ghost/core/core/server/services/recommendations/RecommendationServiceWrapper.js ${GHOST_INSTALL}/current/core/server/services/recommendations/
 COPY --chown=node:node ghost/core/core/server/services/post-search-index ${GHOST_INSTALL}/current/core/server/services/post-search-index
 COPY --chown=node:node ghost/core/core/server/services/post-media-index ${GHOST_INSTALL}/current/core/server/services/post-media-index
 COPY --chown=node:node ghost/core/core/server/adapters/scheduling/post-scheduling/PostScheduler.js ${GHOST_INSTALL}/current/core/server/adapters/scheduling/post-scheduling
