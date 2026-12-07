@@ -142,7 +142,6 @@ COPY --chown=node:node ghost/core/core/server/services/social-comments ${GHOST_I
 COPY --chown=node:node ghost/core/core/server/services/mentions-email-report/service.js ${GHOST_INSTALL}/current/core/server/services/mentions-email-report/
 # ニュースレターの記事・サイトのリンクを front に（docs/mail-front-links.md §4.6）
 COPY --chown=node:node ghost/core/core/server/services/email-service/EmailServiceWrapper.js ${GHOST_INSTALL}/current/core/server/services/email-service/
-COPY --chown=node:node ghost/email-service/lib/EmailRenderer.js ${GHOST_INSTALL}/current/node_modules/@tryghost/email-service/lib/
 COPY --chown=node:node ghost/core/core/server/services/recommendations/RecommendationServiceWrapper.js ${GHOST_INSTALL}/current/core/server/services/recommendations/
 COPY --chown=node:node ghost/core/core/server/services/post-search-index ${GHOST_INSTALL}/current/core/server/services/post-search-index
 COPY --chown=node:node ghost/core/core/server/services/post-media-index ${GHOST_INSTALL}/current/core/server/services/post-media-index
@@ -177,6 +176,8 @@ COPY --chown=node:node ghost/members-api/lib/members-api.js ${GHOST_INSTALL}/cur
 COPY --chown=node:node ghost/magic-link/lib/MagicLink.js ${GHOST_INSTALL}/current/node_modules/@tryghost/magic-link/lib/
 # 会員のメールを画面の言葉で: front が送る locale を読む小さな関数（RouterController・MemberController が使う）
 COPY --chown=node:node ghost/members-api/lib/screen-locale.js ${GHOST_INSTALL}/current/node_modules/@tryghost/members-api/lib/
+# ニュースレターの記事・サイトのリンクを front に（node_modules は上の再インストールで作り直されるので、その後に重ねる）
+COPY --chown=node:node ghost/email-service/lib/EmailRenderer.js ${GHOST_INSTALL}/current/node_modules/@tryghost/email-service/lib/
 COPY --chown=node:node ghost/i18n/locales ${GHOST_INSTALL}/current/node_modules/@tryghost/i18n/locales
 # 6 桁のコード（スタッフ・会員）のファイルがイメージに入っているか、ビルドの時に確かめる
 # （COPY は書いたものだけを上書きするので、書き忘れると配布先で起動しない。#62・#63 で 2 回起きかけた）
@@ -198,6 +199,7 @@ RUN set -eux; \
     grep -q VIDEO_JOB_T2V_ENABLED core/server/api/endpoints/utils/video-job-payload.js; \
     test -f core/server/api/endpoints/utils/video-job-budget.js; \
     grep -q VIDEO_JOB_MONTHLY_MAX_COST_USD core/server/api/endpoints/utils/video-job-budget.js; \
+    grep -q getSiteUrl node_modules/@tryghost/email-service/lib/EmailRenderer.js; \
     test -f core/server/api/endpoints/utils/video-asset-access.js; \
     test -f core/server/api/endpoints/utils/video-limits.js; \
     test -f core/server/api/endpoints/social-ai-video-jobs.js; \
