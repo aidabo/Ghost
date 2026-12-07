@@ -12,6 +12,7 @@ const jichitaiDeposits = require('../../../../api/endpoints/jichitai-deposits');
 const jichitaiDonations = require('../../../../api/endpoints/jichitai-donations');
 const jichitaiSchedule = require('../../../../api/endpoints/jichitai-schedule');
 const jichitaiEventShifts = require('../../../../api/endpoints/jichitai-event-shifts');
+const jichitaiBudgets = require('../../../../api/endpoints/jichitai-budgets');
 const {requireDeskRole} = require('../../../../api/endpoints/utils/jichitai-desk-role');
 
 /**
@@ -83,6 +84,14 @@ module.exports = function customApiRoutes(router) {
     router.post('/jichitai/events/:post_id/shifts', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiEventShifts.add);
     router.put('/jichitai/events/:post_id/shifts/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiEventShifts.edit);
     router.del('/jichitai/events/:post_id/shifts/:id', mw.authAdminApi, requireDeskRole, jichitaiEventShifts.destroy);
+
+    // 予算（行事別）。机だけ（年度 × 科目 × 行事）。実績は出納帳から数える
+    router.get('/jichitai/budgets', mw.authAdminApi, requireDeskRole, jichitaiBudgets.list);
+    router.post('/jichitai/budgets', bodyParser.json({limit: '16kb'}), mw.authAdminApi, requireDeskRole, jichitaiBudgets.add);
+    router.post('/jichitai/budgets/copy', bodyParser.json({limit: '8kb'}), mw.authAdminApi, requireDeskRole, jichitaiBudgets.copy);
+    router.get('/jichitai/budgets/report', mw.authAdminApi, requireDeskRole, jichitaiBudgets.report);
+    router.put('/jichitai/budgets/:id', bodyParser.json({limit: '16kb'}), mw.authAdminApi, requireDeskRole, jichitaiBudgets.edit);
+    router.del('/jichitai/budgets/:id', mw.authAdminApi, requireDeskRole, jichitaiBudgets.destroy);
 
     // 花代（寄付）。公開の口は is_public の行だけ・名前は publish_donor_name の行だけ
     router.get('/jichitai/donations', mw.authAdminApi, requireDeskRole, jichitaiDonations.list);
