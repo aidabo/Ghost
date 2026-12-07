@@ -45,11 +45,11 @@ front の URL は今の仕組みと同じ `FRONT_END_URL`（無ければ `GHOST_
 |---|---|---|
 | `siteUrl`（ロゴ・フッター・「This message was sent from」） | front のトップ（`toFrontUrl`） | 安全。全テンプレ共通 |
 | `siteDomain`（フッターの表示名） | front のホストに揃える | リンク先と表示名を一致させる |
-| `staffUrl`（「Manage your preferences」） | front の `/settings`（front に設定画面がある） | `/settings/staff/<slug>` は front に無い（未決 1） |
-| `{{siteUrl}}ghost/#/mentions`・`ghost/#/settings/recommendations`・取り込みの `postsUrl`/`membersUrl` | front に対応する画面が無い | 未決 2。リンクを外す／Ghost のまま／front の管理画面ができるまで待つ |
+| `staffUrl`（「Manage your preferences」） | front の `/settings`（**決め 2026-12-07**。PR #175） | `/settings/staff/<slug>` は front に無い（front の `/settings` に） |
+| `{{siteUrl}}ghost/#/mentions`・`ghost/#/settings/recommendations`・取り込みの `postsUrl`/`membersUrl` | front に対応する画面が無い | **決め 2026-12-07: front にする**。画面が無いものは未解決タスク（[mail-open-tasks.md](mail-open-tasks.md)）。今は Ghost の管理画面 |
 | `postUrl`（コメント通知） | front の `/article/<post.id>/`（`#ghost-comments` はそのまま） | front の記事は Ghost の post id で引く（01-ghost-front の `apps/host/src/app/article/[articleId]/page.tsx`） |
 | API バージョン不一致のフッター | front のトップ | 内部宛て。優先度低 |
-| ニュースレターの記事 URL | 未決 4（Ghost のニュースレターを送っているか） | 送っていないなら対象外 |
+| ニュースレターの記事 URL | **決め 2026-12-07: 送っている** → front の `/article/<id>/`（#174） | 記事の中の手書きリンク（slug）は未対応 |
 
 `FRONT_END_URL=https://jichitai.example.com` のときの例（ダミーの URL。実在しない）:
 
@@ -106,7 +106,7 @@ function frontArticleUrl(postId, env = process.env) {
 
 ```js
 // siteUrl は必ず front。siteDomain も front のホストに揃える。
-// 本文の CTA（mentions・recommendations）は Ghost の管理画面のまま（未決 2）なので、
+// 本文の CTA（mentions・recommendations）は front に画面がまだ無い（未解決。mail-open-tasks.md）ので、
 // テンプレートの `{{siteUrl}}ghost/#/...` の連結をやめ、完成した URL を data で渡す。
 function withFrontStaffData(data, {siteUrl, env = process.env}) {
     const frontSite = toFrontUrl(siteUrl, env);
@@ -114,7 +114,7 @@ function withFrontStaffData(data, {siteUrl, env = process.env}) {
         ...data,
         siteUrl: frontSite,
         siteDomain: frontHost(env) || data.siteDomain,
-        // 未決 2 が決まるまでは Ghost の管理画面
+        // front に画面ができるまでは Ghost の管理画面（未解決。mail-open-tasks.md）
         mentionsUrl: urlJoin(siteUrl, 'ghost/#/mentions'),
         recommendationsUrl: urlJoin(siteUrl, 'ghost/#/settings/recommendations')
     };
@@ -130,7 +130,7 @@ function withFrontStaffData(data, {siteUrl, env = process.env}) {
     を `{{recommendationsUrl}}` に（`add?url=` の変種も置換対象。`encodeURIComponent recommendation.url` は
     URL の後ろに残す）
   - ほかの `{{siteUrl}}`（ロゴ・フッター）はそのままで、data が front になる
-- `staffUrl` は PR 1b（未決 1）。PR 1a では触らない。
+- `staffUrl` は PR 1b（**決め 2026-12-07: front の `/settings`**。PR #175）。PR 1a では触らない。
 - 新しい試験: `test/unit/server/services/staff/staff-service-emails.test.js`（`withFrontStaffData` の単体＋
   `new-free-signup` を描画して front のホストが入る・`FRONT_END_URL` を外すと Ghost のまま）。
 
@@ -150,7 +150,7 @@ data = {
 
 - テンプレートは `{{postUrl}}` と `{{postUrl}}#ghost-comments` のまま。`postUrl` が
   `${front}/article/<id>/` になれば、アンカーは今までどおり付く。
-- `staffUrl` は PR 1b（未決 1）。
+- `staffUrl` は PR 1b（**決め 2026-12-07: front の `/settings`**。PR #175）。
 - 新しい試験: `test/unit/server/services/comments/comments-service-emails.test.js`
   （`postId` あり → `${front}/article/<id>/`、env 無し → 今の `postUrl` のまま、`#ghost-comments` が残る）。
 
@@ -180,7 +180,7 @@ data = {
   （`toFrontUrl` が空を返すことがあるので `|| ghostSiteUrl` で `new URL` の例外を防ぐ）
 - 会員側（`MembersCSVImporter.js`）: 同じだが、**`urlUtils` は無く `this._urlFor('home', null, true)`** を使う（299 行目）。
   `const ghostSiteUrl = this._urlFor('home', null, true);`
-- `postsUrl`/`membersUrl`（管理画面）は未決 2 が決まるまで Ghost のまま。
+- `postsUrl`/`membersUrl`（管理画面）は front に行き先を作るまで Ghost のまま（未解決。mail-open-tasks.md）。
 - 既存の `test/unit/server/data/importer/import-manager.test.js`・
   `test/unit/server/services/members/importer/MembersCSVImporter.test.js` に、フッターが front になることを足す。
 
@@ -191,11 +191,14 @@ data = {
 - `test/unit/server/services/api-version-compatibility/api-version-compatibility-service.test.js` に、
   生成した HTML が front のホストになることを足す。
 
-### 4.6 ニュースレター（`services/mail/templates/newsletter.html`・未決 4）
+### 4.6 ニュースレター（`email-service`。決め 2026-12-07: 送っている）
 
-- Ghost のニュースレターを送っている場合だけ。`blog.post[].url` は Ghost の slug URL なので、
-  投稿 id から `frontArticleUrl(post.id)` を作って `blog.post[].url` に入れ替える（`blog.url` は front のトップ）。
-- 送っていなければ対象外（テンプレートは触らない）。
+- 実際のニュースレターは `ghost/email-service/lib/EmailRenderer.js`（`email-templates/template.hbs`）が
+  `site.url`・`post.url`・最新記事の URL を組み立てる（`services/mail/templates/newsletter.html` ではない）。
+- 記事の URL は `ghost/core/core/server/services/email-service/EmailServiceWrapper.js` の `getPostUrl` で
+  `frontArticleUrl(post.id)` に。サイトのトップは `EmailRenderer` の `getSiteUrl` で `toFrontUrl` に（PR #174）。
+- 記事の中の手書きリンク（Ghost の slug）は slug→id の対応が要るので未対応。
+- 言葉は 1 通を全員に送るのでサイトの言葉のまま。
 
 ### 4.7 3 言語（ja・en・zh）対応
 
@@ -245,11 +248,11 @@ URL の修正とは別の PR にする（§6 の PR 4）。仕組みは [mail-i1
 
 1. **PR 1a: フッターとロゴ** — `siteUrl`・`siteDomain` を front に（スタッフ通知・ログイン確認・取り込み完了・API 不一致）。
    判断がいらない分を先に出す。テスト。
-2. **PR 1b: スタッフ通知の `staffUrl`** — 未決 1 が決まってから。投げ銭もここ。
+2. **PR 1b: スタッフ通知の `staffUrl`** — **決め 2026-12-07: front の `/settings`**（PR #175）。投げ銭もここ。
 3. **PR 2: コメント通知** — `postUrl` を `/article/<id>/` に。`staffUrl`・`siteUrl`。テスト。
-   （コメント通知を送っていないなら見送り: 未決 3）
+   （コメント通知は送っている（2026-12-07）。PR 2 は実装済み #169）
 4. **PR 3: 管理画面へのリンクとニュースレター** — mentions・推薦・取り込みの `postsUrl`/`membersUrl`、ニュースレター。
-   未決 2・4 の結果次第。
+   2 は決めた（front 方針。画面が無いものは未解決タスク）。4 は送っている（2026-12-07）ので、ニュースレターも実装済み（#174）。
 5. **PR 4: 3 言語** — §4.7。スタッフ通知 → コメント通知 → ログイン確認・取り込み → API 不一致。
    URL の PR と独立して進められる（同じテンプレートを触るので、PR 1〜3 の後に rebase する）。
 
@@ -260,18 +263,20 @@ front 側の変更は**原則なし**（`/settings` に通知設定を足す場�
 - 変わるのはメールのリンクだけ。DB・API・画面の動作は変わらない。
 - env が未設定なら今までどおり Ghost の URL（`toFrontUrl` がそのまま返す）。設定を戻せば元に戻る。
 - リンク先が front に無いもの（`/settings/staff/<slug>`・mentions・recommendations）は、**404 にしない**よう
-  未決 1・2 を先に決める。
+  未決 1・2 は決めた（`staffUrl` は #175、管理画面のリンクは front 方針で、画面が無いものは未解決タスク）。
 
 ## 8. 未決（ユーザーに決めてもらう）
 
-1. `staffUrl`（メール設定の変更）の行き先: front の `/settings` にするか、Ghost の管理画面のままにするか
+1. ~~`staffUrl`（メール設定の変更）の行き先~~ → **決め（2026-12-07）**: front の `/settings`（PR #175）
 2. ~~管理画面へのリンク~~ → **決め（2026-12-07）**: **front にする**。ただし mentions・推薦・
    取り込みの投稿/会員の画面は front にまだ無いので、**未解決タスク**として
    [mail-open-tasks.md](mail-open-tasks.md) に置く（`staffUrl` は front の `/settings`。PR #175）
-3. コメント通知（`comments`・`social-comments`）を本番で送っているか（送っていなければ PR 2 は見送り）
-4. Ghost のニュースレターを送っているか（送っていなければ PR 3 から外す）
-5. ニュースレターの記事リンクを front の `/article/<id>/` にするか、Ghost の slug URL のままか
+3. ~~コメント通知を本番で送っているか~~ → **決め（2026-12-07）**: 送っている（PR 2 実装済み #169）
+4. ~~Ghost のニュースレターを送っているか~~ → **決め（2026-12-07）**: 送っている（リンクを front に #174）
+5. ~~ニュースレターの記事リンク~~ → **決め（2026-12-07）**: front の `/article/<id>/`（#174）。
+   記事の中の手書きリンク（Ghost の slug）は slug→id が要るので未対応
 6. ~~スタッフ通知・コメント通知の言葉~~ → **決め（2026-12-07）**: **受信者ごとの言葉**（サイト 1 つではない。
    スタッフは `users.locale`、会員は `members.locale`。front がメニューの選択を保存する）。
    設計と段階は [mail-user-locale.md](mail-user-locale.md)
-7. 3 言語の範囲: 件名・見出し・ボタン・フッターから始めて全文は後回しか。ニュースレターも訳すか
+7. 3 言語の範囲: スタッフ通知・コメント通知・取り込み完了は**全文**（#170・#173）。
+   マイルストーン本文・ニュースレター本文は英語のまま（未解決。mail-open-tasks.md）
