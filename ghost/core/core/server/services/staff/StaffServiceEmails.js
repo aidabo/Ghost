@@ -3,7 +3,28 @@ const path = require('path');
 const moment = require('moment');
 const glob = require('glob');
 const {EmailAddressParser} = require('@tryghost/email-addresses');
-const {siteIconOrFrontLogo} = require('../lib/front-logo');
+const {siteIconOrFrontLogo, toFrontUrl, frontHost} = require('../lib/front-logo');
+
+/**
+ * メールの data の URL を front にする（siteUrl・siteDomain）。
+ * mentions・recommendations は front に対応する画面が無いので Ghost の管理画面のまま。テンプレートの
+ * `{{siteUrl}}ghost/#/…` の連結をやめ、完成した URL（mentionsUrl・recommendationsUrl）を渡す。
+ * front の URL が無ければ今の値のまま（`frontHost` は null を返す）。
+ * @param {object} data
+ * @param {{siteUrl?: string, urlJoin?: Function, env?: NodeJS.ProcessEnv}} [options]
+ * @returns {object}
+ */
+function withFrontStaffData(data, {siteUrl, urlJoin, env = process.env} = {}) {
+    const ghostSiteUrl = String(siteUrl || data.siteUrl || '');
+    const joined = relativePath => (typeof urlJoin === 'function' ? urlJoin(ghostSiteUrl, relativePath) : ghostSiteUrl);
+    return {
+        ...data,
+        siteUrl: toFrontUrl(ghostSiteUrl, env),
+        siteDomain: frontHost(env) || data.siteDomain,
+        mentionsUrl: joined('ghost/#/mentions'),
+        recommendationsUrl: joined('ghost/#/settings/recommendations')
+    };
+}
 
 class StaffServiceEmails {
     constructor({logging, models, mailer, settingsHelpers, settingsCache, blogIcon, urlUtils, labs}) {
@@ -495,6 +516,14 @@ class StaffServiceEmails {
         });
     }
 
+    frontData(data, sharedData) {
+        const merged = {...data, ...sharedData};
+        return withFrontStaffData(merged, {
+            siteUrl: merged.siteUrl || this.urlUtils.getSiteUrl(),
+            urlJoin: this.urlUtils.urlJoin.bind(this.urlUtils)
+        });
+    }
+
     async renderHTML(templateName, data) {
         const htmlTemplateSource = await fs.readFile(path.join(__dirname, './email-templates/', `${templateName}.hbs`), 'utf8');
         const htmlTemplate = this.Handlebars.compile(Buffer.from(htmlTemplateSource).toString());
@@ -504,10 +533,7 @@ class StaffServiceEmails {
             sharedData = await this.getSharedData(data.recipient);
         }
 
-        const html = htmlTemplate({
-            ...data,
-            ...sharedData
-        });
+        const html = htmlTemplate(this.frontData(data, sharedData));
 
         const juice = require('juice');
 
@@ -522,10 +548,7 @@ class StaffServiceEmails {
             sharedData = await this.getSharedData(data.recipient);
         }
 
-        return textTemplate({
-            ...data,
-            ...sharedData
-        });
+        return textTemplate(this.frontData(data, sharedData));
     }
 
     async renderEmailTemplate(templateName, data) {
@@ -537,3 +560,4 @@ class StaffServiceEmails {
 }
 
 module.exports = StaffServiceEmails;
+module.exports.withFrontStaffData = withFrontStaffData;

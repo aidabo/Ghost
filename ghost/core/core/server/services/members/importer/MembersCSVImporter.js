@@ -6,6 +6,7 @@ const membersCSV = require('@tryghost/members-csv');
 const errors = require('@tryghost/errors');
 const tpl = require('@tryghost/tpl');
 const emailTemplate = require('./email-template');
+const {toFrontUrl} = require('../../lib/front-logo');
 const logging = require('@tryghost/logging');
 
 const messages = {
@@ -296,7 +297,8 @@ module.exports = class MembersCSVImporter {
     }
 
     generateCompletionEmail(result, data) {
-        const siteUrl = new URL(this._urlFor('home', null, true));
+        const ghostSiteUrl = this._urlFor('home', null, true);
+        const siteUrl = new URL(toFrontUrl(ghostSiteUrl) || ghostSiteUrl);
         const membersUrl = new URL('members', this._urlFor('admin', null, true));
         if (data.importLabel) {
             membersUrl.searchParams.set('label', data.importLabel.slug);
