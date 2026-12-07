@@ -134,4 +134,25 @@ describe('StaffServiceEmails: the site language (ja/en/zh)', function () {
             assert.ok(html.includes('This message was sent from'), `English footer (${locale})`);
         }
     });
+
+    // 受信者ごとの言葉（docs/mail-user-locale.md）。サイトが en でも、受信者が ja なら日本語
+    it('uses the recipient language before the site language', async function () {
+        const {html, text} = await serviceFor('en').renderEmailTemplate('donation', {...donation, recipientLocale: 'ja'});
+        assert.ok(html.includes('チャリン！投げ銭が届きました。'), 'the recipient language wins (html)');
+        assert.ok(text.includes('チャリン！'), 'the recipient language wins (text)');
+    });
+
+    it('uses the recipient.locale for the mention/recommendation mails', async function () {
+        const {html} = await serviceFor('en').renderEmailTemplate('recommendation-received', {
+            recommendation: {title: 'Other site', url: 'https://other.example.com', recommendingBack: true},
+            recipient: {email: 'staff@example.com', slug: 'staff', locale: 'ja'}
+        });
+        assert.ok(html.includes('サイトがあなたを推薦し返しました'), 'the recipient language wins');
+    });
+
+    it('uses the site language when the recipient has none', async function () {
+        const {html} = await serviceFor('ja').renderEmailTemplate('donation', donation);
+        assert.ok(html.includes('チャリン！投げ銭が届きました。'));
+        assert.ok(!html.includes('recipientLocale'), 'no template leak');
+    });
 });

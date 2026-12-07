@@ -133,7 +133,9 @@ class RecommendationServiceWrapper {
                 return users.map((model) => {
                     return {
                         email: model.email,
-                        slug: model.slug
+                        slug: model.slug,
+                        // メールの言葉（受信者の users.locale。docs/mail-user-locale.md）
+                        locale: model.locale
                     };
                 });
             },

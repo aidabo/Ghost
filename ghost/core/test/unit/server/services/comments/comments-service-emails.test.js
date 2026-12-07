@@ -24,10 +24,10 @@ function fakeModel(attrs, related = {}) {
     };
 }
 
-function serviceWithFakes(Service) {
+function serviceWithFakes(Service, {locale, site} = {}) {
     const sent = [];
-    const person = fakeModel({id: 'person-1', name: 'Member One', email: 'person@example.com', uuid: 'uuid-1', enable_comment_notifications: true, slug: 'owner'});
-    const replier = fakeModel({id: 'person-2', name: 'Member Two', email: 'replier@example.com', uuid: 'uuid-2'});
+    const person = fakeModel({id: 'person-1', name: 'Member One', email: 'person@example.com', uuid: 'uuid-1', enable_comment_notifications: true, slug: 'owner', locale});
+    const replier = fakeModel({id: 'person-2', name: 'Member Two', email: 'replier@example.com', uuid: 'uuid-2', locale});
     const parent = fakeModel({id: 'parent-1', status: 'published'}, {member: person, user: person});
     const post = fakeModel({id: POST_ID, title: 'My post'});
     const findPerson = async ({id}) => (id === 'person-2' ? replier : person);
@@ -35,7 +35,7 @@ function serviceWithFakes(Service) {
     const service = new Service({
         logging: {warn() {}},
         mailer: {send: async msg => sent.push(msg)},
-        settingsCache: {get: key => ({title: 'Example Site', timezone: 'Etc/UTC', accent_color: '#15171A'})[key]},
+        settingsCache: {get: key => ({title: 'Example Site', timezone: 'Etc/UTC', accent_color: '#15171A', locale: site}[key])},
         settingsHelpers: {getMembersSupportAddress: () => 'noreply@example.com'},
         urlService: {getUrlByResourceId: () => POST_URL},
         urlUtils: {
@@ -169,6 +169,37 @@ describe('CommentsServiceEmails: links to the front', function () {
                 assert.ok(text.includes(`${FRONT}/article/${POST_ID}/#ghost-comments`), 'text has the front article link');
                 assert.ok(!html.includes(POST_URL), 'html has no Ghost article link');
                 assert.ok(!text.includes(POST_URL), 'text has no Ghost article link');
+            });
+
+            // 受信者ごとの言葉（docs/mail-user-locale.md）。サイトが en でも、受信者が ja なら日本語
+            it('uses the recipient language for a reply (site en, member ja)', async function () {
+                const {service, sent, reply} = serviceWithFakes(Service, {locale: 'ja', site: 'en'});
+
+                await service.notifyParentCommentAuthor(reply);
+
+                assert.equal(sent.length, 1, 'one reply mail is sent');
+                assert.ok(sent[0].subject.includes('返信がありました'), 'the subject is Japanese');
+                assert.ok(sent[0].html.includes('あなたのコメントに返信がありました'), 'the heading is Japanese');
+                assert.ok(sent[0].html.includes('コメントを見る'), 'the button is Japanese');
+            });
+
+            it('uses the owner language for a report (site en, owner ja)', async function () {
+                const {service, sent, comment} = serviceWithFakes(Service, {locale: 'ja', site: 'en'});
+
+                await service.notifiyReport(comment, {name: 'Reporter', email: 'reporter@example.com'});
+
+                assert.equal(sent.length, 1, 'one report mail is sent');
+                assert.ok(sent[0].subject.includes('通報されました'), 'the subject is Japanese');
+                assert.ok(sent[0].html.includes('コメントを見る'), 'the button is Japanese');
+            });
+
+            it('uses the site language when the recipient has none', async function () {
+                process.env.FRONT_END_URL = FRONT;
+                const service = new Service({settingsCache: {get: key => ({locale: 'ja'}[key])}});
+
+                const {html} = await service.renderEmailTemplate('new-comment', data());
+
+                assert.ok(html.includes('あなたの記事に新しいコメントがありました'), 'the site language is used');
             });
         });
     }

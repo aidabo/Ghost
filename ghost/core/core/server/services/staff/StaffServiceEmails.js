@@ -52,7 +52,7 @@ class StaffServiceEmails {
             const to = user.email;
             const memberData = this.getMemberData(member);
 
-            const subject = this.mailTranslator()('🥳 Free member signup: {{name}}', {name: memberData.name});
+            const subject = this.mailTranslator(user.locale)('🥳 Free member signup: {{name}}', {name: memberData.name});
 
             let attributionTitle = attribution?.title || '';
             // In case of a homepage attribution, we want to show the title as "Homepage" on email
@@ -73,6 +73,7 @@ class StaffServiceEmails {
                 siteDomain: this.siteDomain,
                 accentColor: this.settingsCache.get('accent_color'),
                 fromEmail: this.fromEmailAddress,
+                recipientLocale: user.locale,
                 toEmail: to,
                 staffUrl: staffUrl
             };
@@ -95,7 +96,7 @@ class StaffServiceEmails {
             const to = user.email;
             const memberData = this.getMemberData(member);
 
-            const subject = this.mailTranslator()('💸 Paid subscription started: {{name}}', {name: memberData.name});
+            const subject = this.mailTranslator(user.locale)('💸 Paid subscription started: {{name}}', {name: memberData.name});
 
             const amount = this.getAmount(subscription?.amount);
             const formattedAmount = this.getFormattedAmount({currency: subscription?.currency, amount});
@@ -133,6 +134,7 @@ class StaffServiceEmails {
                 siteDomain: this.siteDomain,
                 accentColor: this.settingsCache.get('accent_color'),
                 fromEmail: this.fromEmailAddress,
+                recipientLocale: user.locale,
                 toEmail: to,
                 staffUrl: staffUrl
             };
@@ -154,7 +156,7 @@ class StaffServiceEmails {
         for (const user of users) {
             const to = user.email;
             const memberData = this.getMemberData(member);
-            const subject = this.mailTranslator()('⚠️ Cancellation: {{name}}', {name: memberData.name});
+            const subject = this.mailTranslator(user.locale)('⚠️ Cancellation: {{name}}', {name: memberData.name});
 
             const amount = this.getAmount(subscription?.amount);
             const formattedAmount = this.getFormattedAmount({currency: subscription?.currency, amount});
@@ -184,6 +186,7 @@ class StaffServiceEmails {
                 siteDomain: this.siteDomain,
                 accentColor: this.settingsCache.get('accent_color'),
                 fromEmail: this.fromEmailAddress,
+                recipientLocale: user.locale,
                 toEmail: to,
                 staffUrl: staffUrl
             };
@@ -268,6 +271,7 @@ class StaffServiceEmails {
                 fromEmail: this.fromEmailAddress,
                 ...emailData,
                 partial: `milestones/${milestone.value}`,
+                recipientLocale: user.locale,
                 toEmail: to,
                 adminUrl: this.urlUtils.urlFor('admin', true),
                 staffUrl: staffUrl,
@@ -306,10 +310,6 @@ class StaffServiceEmails {
         const users = await this.models.User.getEmailAlertUsers('donation');
         const formattedAmount = this.getFormattedAmount({currency: donationPaymentEvent.currency, amount: donationPaymentEvent.amount / 100});
 
-        const subject = this.mailTranslator()('💰 One-time payment received: {{amount}} from {{name}}', {
-            amount: formattedAmount,
-            name: donationPaymentEvent.name ?? donationPaymentEvent.email
-        });
         const memberData = donationPaymentEvent.memberId ? this.getMemberData({
             id: donationPaymentEvent.memberId,
             name: donationPaymentEvent.name ?? null,
@@ -319,6 +319,11 @@ class StaffServiceEmails {
         for (const user of users) {
             const to = user.email;
 
+            const subject = this.mailTranslator(user.locale)('💰 One-time payment received: {{amount}} from {{name}}', {
+                amount: formattedAmount,
+                name: donationPaymentEvent.name ?? donationPaymentEvent.email
+            });
+
             let staffUrl = this.urlUtils.urlJoin(this.urlUtils.urlFor('admin', true), '#', `/settings/staff/${user.slug}`);
 
             const templateData = {
@@ -327,6 +332,7 @@ class StaffServiceEmails {
                 siteIconUrl: this.getSiteIconUrl(),
                 siteDomain: this.siteDomain,
                 fromEmail: this.fromEmailAddress,
+                recipientLocale: user.locale,
                 toEmail: to,
                 adminUrl: this.urlUtils.urlFor('admin', true),
                 staffUrl: staffUrl,
@@ -537,9 +543,9 @@ class StaffServiceEmails {
             sharedData = await this.getSharedData(data.recipient);
         }
 
-        // サイトの言葉（settings.locale。受信者ごとの言葉は未決 6 なので今はサイトの言葉）
+        // 受信者の言葉（無ければサイトの言葉。mailT が決める）
         const html = htmlTemplate(this.frontData(data, sharedData), {
-            helpers: {t: this.mailHelper()}
+            helpers: {t: this.mailHelper(this.recipientLocaleOf(data))}
         });
 
         const juice = require('juice');
@@ -555,23 +561,28 @@ class StaffServiceEmails {
             sharedData = await this.getSharedData(data.recipient);
         }
 
-        return textTemplate({...this.frontData(data, sharedData), t: this.mailTextTranslator()});
+        return textTemplate({...this.frontData(data, sharedData), t: this.mailTextTranslator(this.recipientLocaleOf(data))});
     }
 
-    /** サイトの言葉（settings.locale）の t */
-    mailTranslator() {
-        return mailT(undefined, this.settingsCache.get('locale'));
+    /** 受信者の言葉（メールの templateData の recipientLocale・recipient.locale）。無ければサイトの言葉 */
+    recipientLocaleOf(data) {
+        return data?.recipientLocale || data?.recipient?.locale;
+    }
+
+    /** 受信者の言葉（無ければサイトの言葉）の t。docs/mail-user-locale.md */
+    mailTranslator(locale) {
+        return mailT(locale, this.settingsCache.get('locale'));
     }
 
     /** テキストのメール用の t（HTML のエスケープをしない。差し込む名前などに &quot; を出さない） */
-    mailTextTranslator() {
-        const t = this.mailTranslator();
+    mailTextTranslator(locale) {
+        const t = this.mailTranslator(locale);
         return (key, vars = {}) => t(key, {...vars, interpolation: {escapeValue: false}});
     }
 
     /** Handlebars の `{{{t "..." var=...}}}` 用（値は i18next がエスケープする） */
-    mailHelper() {
-        const t = this.mailTranslator();
+    mailHelper(locale) {
+        const t = this.mailTranslator(locale);
         return (key, options) => t(key, options.hash);
     }
 

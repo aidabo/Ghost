@@ -3,6 +3,7 @@ const path = require('path');
 const moment = require('moment');
 const htmlToPlaintext = require('@tryghost/html-to-plaintext');
 const emailService = require('../email-service');
+const {mailT} = require('../lib/mail-i18n');
 const {toFrontUrl, frontHost, frontArticleUrl} = require('../lib/front-logo');
 
 class CommentsServiceEmails {
@@ -29,7 +30,7 @@ class CommentsServiceEmails {
             }
 
             const to = author.get('email');
-            const subject = '💬 New comment on your post: ' + post.get('title');
+            const subject = this.mailTranslator(author.get('locale'))('💬 New comment on your post: {{title}}', {title: post.get('title')});
 
             const memberName = member.get('name') || 'Anonymous';
 
@@ -47,6 +48,7 @@ class CommentsServiceEmails {
                 memberInitials: this.extractInitials(memberName),
                 accentColor: this.settingsCache.get('accent_color'),
                 fromEmail: this.notificationFromAddress,
+                recipientLocale: author.get('locale'),
                 toEmail: to,
                 staffUrl: this.urlUtils.urlJoin(this.urlUtils.urlFor('admin', true), '#', `/settings/staff/${author.get('slug')}`)
             };
@@ -81,7 +83,7 @@ class CommentsServiceEmails {
         }
 
         const to = parentMember.get('email');
-        const subject = '↪️ New reply to your comment on ' + this.settingsCache.get('title');
+        const subject = this.mailTranslator(parentMember.get('locale'))('↪️ New reply to your comment on {{siteTitle}}', {siteTitle: this.settingsCache.get('title')});
 
         const post = await this.models.Post.findOne({id: reply.get('post_id')});
         const member = await this.models.Member.findOne({id: reply.get('member_id')});
@@ -102,6 +104,7 @@ class CommentsServiceEmails {
             memberInitials: this.extractInitials(memberName),
             accentColor: this.settingsCache.get('accent_color'),
             fromEmail: this.notificationFromAddress,
+            recipientLocale: parentMember.get('locale'),
             toEmail: to,
             profileUrl: emailService.renderer.createUnsubscribeUrl(member.get('uuid'), {comments: true})
         };
@@ -128,7 +131,7 @@ class CommentsServiceEmails {
 
         // For now we only send the report to the owner
         const to = owner.get('email');
-        const subject = '🚩 A comment has been reported on your post';
+        const subject = this.mailTranslator(owner.get('locale'))('🚩 A comment has been reported on your post');
 
         const memberName = member.get('name') || 'Anonymous';
 
@@ -153,6 +156,7 @@ class CommentsServiceEmails {
             memberInitials: this.extractInitials(memberName),
             accentColor: this.settingsCache.get('accent_color'),
             fromEmail: this.notificationFromAddress,
+            recipientLocale: owner.get('locale'),
             toEmail: to,
             staffUrl: this.urlUtils.urlJoin(this.urlUtils.urlFor('admin', true), '#', `/settings/staff/${owner.get('slug')}`)
         };
@@ -199,6 +203,11 @@ class CommentsServiceEmails {
         return this.mailer.send(msg);
     }
 
+    /** 受信者の言葉（無ければサイトの言葉）の t。docs/mail-user-locale.md */
+    mailTranslator(locale) {
+        return mailT(locale, this.settingsCache?.get ? this.settingsCache.get('locale') : undefined);
+    }
+
     async renderEmailTemplate(templateName, data) {
         const htmlTemplateSource = await fs.readFile(path.join(__dirname, './email-templates/', `${templateName}.hbs`), 'utf8');
         const htmlTemplate = this.Handlebars.compile(Buffer.from(htmlTemplateSource).toString());
@@ -213,8 +222,9 @@ class CommentsServiceEmails {
             postUrl: frontArticleUrl(data.postId) || data.postUrl
         };
 
-        const html = htmlTemplate(frontData);
-        const text = textTemplate(frontData);
+        const t = this.mailTranslator(data.recipientLocale);
+        const html = htmlTemplate(frontData, {helpers: {t: (key, options) => t(key, options.hash)}});
+        const text = textTemplate({...frontData, t: (key, vars = {}) => t(key, {...vars, interpolation: {escapeValue: false}})});
 
         return {html, text};
     }
