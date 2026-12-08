@@ -39,6 +39,14 @@ function sendError(res, error, message) {
 const invalid = (res, details) => res.status(400).json({errors: [{message: '入力を確かめてください。', details}]});
 const notFound = (res, message) => res.status(404).json({errors: [{message}]});
 
+// 一意（UNIQUE）に当たったか。findByKey で確かめてから保存するまでの間に
+// 同時に書き込まれると db の UNIQUE に当たるので、500 ではなく 409 にする。
+const isDuplicateKey = (error) => {
+    const code = String(error?.code || error?.original?.code || '');
+    return code === 'ER_DUP_ENTRY' || code.startsWith('SQLITE_CONSTRAINT');
+};
+const duplicated = res => res.status(409).json({errors: [{message: '同じ日・同じ班の当番があります。'}]});
+
 function readYear(value) {
     const year = Number(value);
     return validYear(year) ? year : null;
@@ -105,6 +113,9 @@ async function add(req, res) {
         );
         res.status(201).json({duty: duty.toJSON ? duty.toJSON() : duty});
     } catch (error) {
+        if (isDuplicateKey(error)) {
+            return duplicated(res);
+        }
         sendError(res, error, 'Failed to add a jichitai cleaning duty.');
     }
 }
@@ -130,6 +141,9 @@ async function edit(req, res) {
         );
         res.json({duty: duty.toJSON ? duty.toJSON() : duty});
     } catch (error) {
+        if (isDuplicateKey(error)) {
+            return duplicated(res);
+        }
         if (error?.statusCode === 404 || error?.errorType === 'NotFoundError') {
             return notFound(res, 'Cleaning duty not found.');
         }

@@ -215,5 +215,28 @@ describe('Unit: jichitai-cleaning', function () {
             should.equal(shiftDutyDateYear('abc', 1), null);
             should.equal(shiftDutyDateYear('2025-05-10', 100), null);
         });
+
+        it('うるう日をうるう年でない年に写すときは 2/28 に寄せる（実在しない日を保存しない）', function () {
+            should.equal(shiftDutyDateYear('2024-02-29', 1), '2025-02-28');
+            should.equal(shiftDutyDateYear('2024-02-29', 4), '2028-02-29');
+        });
+    });
+
+    describe('重複（同時に書き込まれたとき）', function () {
+        it('db の UNIQUE に当たったら 500 ではなく 409', async function () {
+            const duplicate = new Error('duplicate');
+            duplicate.code = 'ER_DUP_ENTRY';
+            models.JichitaiCleaningDuty.add.rejects(duplicate);
+            const res = fakeRes();
+            await cleaning.add({body: {year: 2026, date: '2026-05-10', band_name: '8班'}, user: {id: 'u1'}}, res);
+            should.equal(res.statusCode, 409);
+
+            const duplicate2 = new Error('duplicate');
+            duplicate2.code = 'SQLITE_CONSTRAINT';
+            models.JichitaiCleaningDuty.edit.rejects(duplicate2);
+            const res2 = fakeRes();
+            await cleaning.edit({params: {id: ID}, body: {year: 2026, date: '2026-05-10', band_name: '9班'}}, res2);
+            should.equal(res2.statusCode, 409);
+        });
     });
 });
