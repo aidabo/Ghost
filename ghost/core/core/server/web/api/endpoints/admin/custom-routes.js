@@ -13,6 +13,7 @@ const jichitaiDonations = require('../../../../api/endpoints/jichitai-donations'
 const jichitaiSchedule = require('../../../../api/endpoints/jichitai-schedule');
 const jichitaiEventShifts = require('../../../../api/endpoints/jichitai-event-shifts');
 const jichitaiBudgets = require('../../../../api/endpoints/jichitai-budgets');
+const jichitaiCleaning = require('../../../../api/endpoints/jichitai-cleaning');
 const {requireDeskRole} = require('../../../../api/endpoints/utils/jichitai-desk-role');
 
 /**
@@ -92,6 +93,14 @@ module.exports = function customApiRoutes(router) {
     router.get('/jichitai/budgets/report', mw.authAdminApi, requireDeskRole, jichitaiBudgets.report);
     router.put('/jichitai/budgets/:id', bodyParser.json({limit: '16kb'}), mw.authAdminApi, requireDeskRole, jichitaiBudgets.edit);
     router.del('/jichitai/budgets/:id', mw.authAdminApi, requireDeskRole, jichitaiBudgets.destroy);
+
+    // 清掃の当番（自治会館清掃。計画 jichitai-budget-cleaning-plan §2）。
+    // 日付 × 班 で 1 行。公開しない（役員だけ）
+    router.get('/jichitai/cleaning', mw.authAdminApi, requireDeskRole, jichitaiCleaning.list);
+    router.post('/jichitai/cleaning', bodyParser.json({limit: '16kb'}), mw.authAdminApi, requireDeskRole, jichitaiCleaning.add);
+    router.post('/jichitai/cleaning/copy', bodyParser.json({limit: '8kb'}), mw.authAdminApi, requireDeskRole, jichitaiCleaning.copy);
+    router.put('/jichitai/cleaning/:id', bodyParser.json({limit: '16kb'}), mw.authAdminApi, requireDeskRole, jichitaiCleaning.edit);
+    router.del('/jichitai/cleaning/:id', mw.authAdminApi, requireDeskRole, jichitaiCleaning.destroy);
 
     // 花代（寄付）。公開の口は is_public の行だけ・名前は publish_donor_name の行だけ
     router.get('/jichitai/donations', mw.authAdminApi, requireDeskRole, jichitaiDonations.list);
