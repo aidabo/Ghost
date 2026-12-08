@@ -2680,6 +2680,28 @@ module.exports = {
         ]
     },
 
+    // 自治会の予算（行事別）。科目 × 行事の予算を年度ごとに持つ（docs/planning/jichitai-budget-cleaning-plan.md）。
+    // 実績は持たない（social_ledger_entries から数える）。event の '' は通年
+    // （NULL にしない: 一意（年度・科目・行事）を DB で守るため）
+    jichitai_budgets: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        fiscal_year: {type: 'integer', nullable: false, index: true},
+        category: {type: 'string', maxlength: 191, nullable: false},
+        event: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
+        amount: {type: 'integer', unsigned: true, nullable: false, defaultTo: 0},
+        note: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            ['fiscal_year', 'category'],
+            ['fiscal_year', 'event']
+        ],
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['fiscal_year', 'category', 'event']
+        ]
+    },
+
     // 自治会の ToDo
     jichitai_todos: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
