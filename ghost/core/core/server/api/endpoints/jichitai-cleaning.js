@@ -4,8 +4,16 @@
 //   `PUT/DELETE /jichitai/cleaning/:id`、`POST /jichitai/cleaning/copy`（前年度から写す）
 // - 日付 × 班 で 1 行（重複は 409）。氏名・連絡先は持たない（班の名前だけ）
 // - **公開しない**（役員だけ。読者面の口は無い）
+//
+// 本文と応答の例:
+// - 追加 `POST /jichitai/cleaning` body `{year: 2026, date: '2026-05-10', band_name: '8班', note: '9時集合'}`
+//   （db の列名は fiscal_year。本文は画面に合わせて year）
+//   → 201 `{duty: {id, fiscal_year, date, band_name, note, ...}}`
+// - 写す `POST /jichitai/cleaning/copy` body `{from_year: 2025, to_year: 2026}`
+//   → 200 `{copied: 4, skipped: 0}`（skipped は同じ日・同じ班になって写さなかった行）
 const logging = require('@tryghost/logging');
 const models = require('../../models');
+const {isDuplicateKey} = require('../../models/jichitai-cleaning-duty');
 
 const OBJECT_ID_RE = /^[0-9a-f]{24}$/i;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -39,12 +47,7 @@ function sendError(res, error, message) {
 const invalid = (res, details) => res.status(400).json({errors: [{message: '入力を確かめてください。', details}]});
 const notFound = (res, message) => res.status(404).json({errors: [{message}]});
 
-// 一意（UNIQUE）に当たったか。findByKey で確かめてから保存するまでの間に
-// 同時に書き込まれると db の UNIQUE に当たるので、500 ではなく 409 にする。
-const isDuplicateKey = (error) => {
-    const code = String(error?.code || error?.original?.code || '');
-    return code === 'ER_DUP_ENTRY' || code.startsWith('SQLITE_CONSTRAINT');
-};
+// 一意（UNIQUE）に当たったかの判定はモデルと同じものを使う（1 か所に保つ）
 const duplicated = res => res.status(409).json({errors: [{message: '同じ日・同じ班の当番があります。'}]});
 
 function readYear(value) {
@@ -179,8 +182,7 @@ async function copy(req, res) {
         return invalid(res, {year: '写す先は前の年度より後にしてください。'});
     }
     try {
-        const count = await models.JichitaiCleaningDuty.copyFromYear(fromYear, toYear);
-        res.json({copied: count});
+        res.json(await models.JichitaiCleaningDuty.copyFromYear(fromYear, toYear));
     } catch (error) {
         if (error?.statusCode === 409 || error?.errorType === 'ConflictError') {
             return res.status(409).json({errors: [{message: error.message}]});
