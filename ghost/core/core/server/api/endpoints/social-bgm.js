@@ -131,6 +131,7 @@ module.exports = {
                 license: text(input.license, 2000, 'license'),
                 checked_at: text(input.checked_at, 10, 'checked_at')
             };
+            // 出典の URL は任意（空は null）。入れたときは http(s) だけ。
             if (patch.source_url && !/^https?:\/\//i.test(patch.source_url)) {
                 throw new errors.ValidationError({message: 'source_url must be an http(s) URL.'});
             }

@@ -5,8 +5,9 @@
 
 const TABLE = 'social_bgm_tracks';
 const OWNER_SCOPE = 'bgm';
-// 必須の欄（seconds・lufs は任意）
-const REQUIRED = ['title', 'author', 'source_url', 'license', 'checked_at'];
+// 必須の欄（source_url・seconds・lufs は任意）。出典の URL は民謡・自分の録音・AI で作った曲には無い
+// （2026-12-08 のユーザーの決め）。入れるときは http(s) だけ（social-bgm.js の edit）。
+const REQUIRED = ['title', 'author', 'license', 'checked_at'];
 const CONTENT_TYPES = new Set(['audio/mpeg', 'audio/mp3', 'audio/mp4', 'audio/x-m4a', 'audio/m4a']);
 const EXTENSIONS = /\.(mp3|m4a)$/i;
 
