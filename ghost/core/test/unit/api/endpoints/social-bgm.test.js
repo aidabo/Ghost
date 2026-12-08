@@ -8,6 +8,7 @@ const serializer = require('../../../../core/server/api/endpoints/utils/serializ
 
 const bgmPath = require.resolve('../../../../core/server/api/endpoints/social-bgm');
 const staffScopePath = require.resolve('../../../../core/server/api/endpoints/utils/staff-scope');
+const bgm = require('../../../../core/server/api/endpoints/utils/bgm-tracks');
 
 const ME = '00000000000000000000aa01';
 const A = '00000000000000000000ab01';
@@ -92,6 +93,31 @@ describe('Social BGM: the API shape is {socialbgm: [track, ...]}', function () {
         assert.equal(response.socialbgm[0].asset_id, B);
         assert.equal(response.socialbgm[0].title, '深く暗い井戸');
         assert.equal(response.socialbgm[0].complete, true);
+    });
+
+    // 出典（URL）は任意（2026-12-08 のユーザーの決め）。民謡・自分の録音・AI で作った曲には URL が無い。
+    it('a track without source_url is complete, listed for everyone and usable by a job', async function () {
+        const result = await endpoint.edit.query({
+            options: {id: B, context: {user: ME}},
+            data: {socialbgm: [{title: 'ソーラン節', author: '作者不詳（北海道民謡）／演奏: 山田', source_url: '', license: '自分で録音', credit_required: false, checked_at: '2026-12-08'}]}
+        });
+        const saved = serialize(result, 'edit').socialbgm[0];
+        assert.equal(saved.source_url, null);
+        assert.equal(saved.complete, true);
+        const list = serialize(await endpoint.browse.query({options: {context: {user: ME}}}), 'browse');
+        assert.deepEqual(list.socialbgm.map(row => row.asset_id).sort(), [A, B]);
+        const usable = await bgm.loadUsableBgm(db, B);
+        assert.equal(usable.id, B);
+        assert.equal(usable.source_url, null);
+    });
+
+    it('a source_url that is given must still be http(s)', async function () {
+        for (const source_url of ['example.com', 'ftp://example.com/a.mp3', 'javascript:alert(1)']) {
+            await assert.rejects(endpoint.edit.query({
+                options: {id: B, context: {user: ME}},
+                data: {socialbgm: [{title: 't', author: 'a', source_url, license: 'ok', credit_required: false, checked_at: '2026-12-08'}]}
+            }), {errorType: 'ValidationError'}, source_url);
+        }
     });
 
     it('a body that is not {socialbgm: [{...}]} or has nothing to save is refused (422)', async function () {
