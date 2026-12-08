@@ -235,12 +235,12 @@ describe('Unit: jichitai-cleaning', function () {
             ]);
         });
 
-        it('うるう年の 2/28 と 2/29 が同じ班なら、先の 1 行だけ写す（UNIQUE で止まらない）', function () {
+        it('うるう年の 2/28 と 2/29 が同じ班なら、先（2/28）の 1 行だけ写す（UNIQUE で止まらない）', function () {
             const {rows, skipped} = planCopyRows([
-                {date: '2024-02-28', band_name: '8班', note: ''},
-                {date: '2024-02-29', band_name: '8班', note: ''}
+                {date: '2024-02-28', band_name: '8班', note: '2/28 のメモ'},
+                {date: '2024-02-29', band_name: '8班', note: '2/29 のメモ'}
             ], 1);
-            should.deepEqual(rows, [{date: '2025-02-28', band_name: '8班', note: ''}]);
+            should.deepEqual(rows, [{date: '2025-02-28', band_name: '8班', note: '2/28 のメモ'}]);
             should.equal(skipped, 1);
         });
 

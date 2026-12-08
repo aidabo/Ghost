@@ -109,9 +109,12 @@ const JichitaiCleaningDuty = ghostBookshelf.Model.extend({
         if (existing) {
             throw new errors.ConflictError({message: `${toYear}年度にはもう当番があります（写す前に消してください）。`});
         }
+        // 並びは日付・班の順に固定する（planCopyRows は「先の 1 行」を残すので、db の返す順に任せない）。
+        // うるう年の 2/28 と 2/29 が同じ班でも、必ず 2/28 側のメモが残る
         const rows = await ghostBookshelf.knex('jichitai_cleaning_duties')
             .select('date', 'band_name', 'note')
-            .where('fiscal_year', fromYear);
+            .where('fiscal_year', fromYear)
+            .orderBy([{column: 'date', order: 'asc'}, {column: 'band_name', order: 'asc'}]);
         const {rows: copied} = planCopyRows(rows, toYear - fromYear);
         if (copied.length === 0) {
             return 0;
