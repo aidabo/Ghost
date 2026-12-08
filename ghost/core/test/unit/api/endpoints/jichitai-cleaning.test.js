@@ -3,7 +3,7 @@ const sinon = require('sinon');
 const models = require('../../../../core/server/models');
 const logging = require('@tryghost/logging');
 const cleaning = require('../../../../core/server/api/endpoints/jichitai-cleaning');
-const {shiftDutyDateYear} = require('../../../../core/server/models/jichitai-cleaning-duty');
+const {shiftDutyDateYear, planCopyRows} = require('../../../../core/server/models/jichitai-cleaning-duty');
 
 // 自治会の清掃の当番。日付 × 班 で 1 行
 // （docs/planning/jichitai-budget-cleaning-plan.md §2）。
@@ -219,6 +219,39 @@ describe('Unit: jichitai-cleaning', function () {
         it('うるう日をうるう年でない年に写すときは 2/28 に寄せる（実在しない日を保存しない）', function () {
             should.equal(shiftDutyDateYear('2024-02-29', 1), '2025-02-28');
             should.equal(shiftDutyDateYear('2024-02-29', 4), '2028-02-29');
+        });
+    });
+
+    describe('planCopyRows', function () {
+        it('月日はそのまま・年だけ足す。並びは元のまま', function () {
+            const {rows, skipped} = planCopyRows([
+                {date: '2025-05-10', band_name: '8班', note: 'a'},
+                {date: '2026-01-15', band_name: '9班', note: 'b'}
+            ], 1);
+            should.equal(skipped, 0);
+            should.deepEqual(rows, [
+                {date: '2026-05-10', band_name: '8班', note: 'a'},
+                {date: '2027-01-15', band_name: '9班', note: 'b'}
+            ]);
+        });
+
+        it('うるう年の 2/28 と 2/29 が同じ班なら、先の 1 行だけ写す（UNIQUE で止まらない）', function () {
+            const {rows, skipped} = planCopyRows([
+                {date: '2024-02-28', band_name: '8班', note: ''},
+                {date: '2024-02-29', band_name: '8班', note: ''}
+            ], 1);
+            should.deepEqual(rows, [{date: '2025-02-28', band_name: '8班', note: ''}]);
+            should.equal(skipped, 1);
+        });
+
+        it('班が違えば同じ日でも写す。実在しない日は写さない', function () {
+            const {rows, skipped} = planCopyRows([
+                {date: '2024-02-28', band_name: '8班', note: ''},
+                {date: '2024-02-29', band_name: '9班', note: ''},
+                {date: 'bad', band_name: '8班', note: ''}
+            ], 1);
+            should.equal(rows.length, 2);
+            should.equal(skipped, 1);
         });
     });
 
