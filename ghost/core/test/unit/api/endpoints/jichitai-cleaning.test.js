@@ -40,7 +40,7 @@ describe('Unit: jichitai-cleaning', function () {
         sinon.stub(models.JichitaiCleaningDuty, 'edit').resolves(fakeModel({id: ID}));
         sinon.stub(models.JichitaiCleaningDuty, 'findOne').resolves({id: ID});
         sinon.stub(models.JichitaiCleaningDuty, 'destroy').resolves();
-        sinon.stub(models.JichitaiCleaningDuty, 'copyFromYear').resolves(4);
+        sinon.stub(models.JichitaiCleaningDuty, 'copyFromYear').resolves({copied: 4, skipped: 1});
         sinon.stub(logging, 'error');
     });
 
@@ -189,11 +189,12 @@ describe('Unit: jichitai-cleaning', function () {
             should.equal(res.statusCode, 400);
         });
 
-        it('前年度から写すと写した数を返す。写す先に行があれば 409', async function () {
+        it('前年度から写すと写した数と写さなかった数を返す。写す先に行があれば 409', async function () {
             const res = fakeRes();
             await cleaning.copy({body: {from_year: 2025, to_year: 2026}}, res);
             should.equal(res.statusCode, 200);
             should.equal(res.body.copied, 4);
+            should.equal(res.body.skipped, 1);
             should.equal(models.JichitaiCleaningDuty.copyFromYear.firstCall.args[0], 2025);
             should.equal(models.JichitaiCleaningDuty.copyFromYear.firstCall.args[1], 2026);
 

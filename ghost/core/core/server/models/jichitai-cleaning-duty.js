@@ -4,6 +4,7 @@
 // - 年間予定（jichitai_schedule_entries）とは別に持つ（予定は住民向け、当番は役員の割り当て）
 // - 氏名・連絡先は持たない（班の名前だけ）。公開しない
 // - 前年度から写す: 月日はそのまま・年だけ足す（写す先に 1 行でもあれば 409。2 回押して倍になるのを防ぐ）
+//   うるう日（2/29）は、写す先がうるう年でなければ 2/28 に寄せる（同じ班の 2/28 がすでにあれば 2/29 は写さない）
 const errors = require('@tryghost/errors');
 const ObjectId = require('bson-objectid').default;
 const ghostBookshelf = require('./base');
@@ -36,7 +37,7 @@ function shiftDutyDateYear(date, offset) {
     return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-/** 一意（db の UNIQUE）に当たったかを、ドライバの違いを吸収して見る。 */
+/** 一意（db の UNIQUE）に当たったかを、ドライバの違いを吸収して見る（口とモデルで同じ判定を使う）。 */
 const isDuplicateKey = (error) => {
     const code = String(error?.code || error?.original?.code || '');
     return code === 'ER_DUP_ENTRY' || code.startsWith('SQLITE_CONSTRAINT');
@@ -100,9 +101,10 @@ const JichitaiCleaningDuty = ghostBookshelf.Model.extend({
     },
 
     /**
-     * 前年度から写す（月日はそのまま・年だけ足す。メモも写す）。写した行の数を返す。
+     * 前年度から写す（月日はそのまま・年だけ足す。メモも写す）。
      * **写す先の年度に 1 行でもあれば 409**（budgets の copyFromYear と同じ）。
      * うるう日の寄せなどで同じ (日付, 班) が 2 行になるときは先の 1 行だけを写す（planCopyRows）。
+     * @returns {Promise<{copied: number, skipped: number}>} copied=写した行、skipped=写さなかった行
      */
     async copyFromYear(fromYear, toYear) {
         const existing = await ghostBookshelf.knex('jichitai_cleaning_duties').where('fiscal_year', toYear).first();
@@ -110,14 +112,15 @@ const JichitaiCleaningDuty = ghostBookshelf.Model.extend({
             throw new errors.ConflictError({message: `${toYear}年度にはもう当番があります（写す前に消してください）。`});
         }
         // 並びは日付・班の順に固定する（planCopyRows は「先の 1 行」を残すので、db の返す順に任せない）。
+        // date は 'YYYY-MM-DD' の文字なので、文字列の昇順がそのまま日付の昇順になる。
         // うるう年の 2/28 と 2/29 が同じ班でも、必ず 2/28 側のメモが残る
         const rows = await ghostBookshelf.knex('jichitai_cleaning_duties')
             .select('date', 'band_name', 'note')
             .where('fiscal_year', fromYear)
             .orderBy([{column: 'date', order: 'asc'}, {column: 'band_name', order: 'asc'}]);
-        const {rows: copied} = planCopyRows(rows, toYear - fromYear);
+        const {rows: copied, skipped} = planCopyRows(rows, toYear - fromYear);
         if (copied.length === 0) {
-            return 0;
+            return {copied: 0, skipped};
         }
         const now = new Date();
         try {
@@ -138,12 +141,13 @@ const JichitaiCleaningDuty = ghostBookshelf.Model.extend({
             }
             throw error;
         }
-        return copied.length;
+        return {copied: copied.length, skipped};
     }
 });
 
 module.exports = {
     JichitaiCleaningDuty: ghostBookshelf.model('JichitaiCleaningDuty', JichitaiCleaningDuty),
     shiftDutyDateYear,
-    planCopyRows
+    planCopyRows,
+    isDuplicateKey
 };
