@@ -10,7 +10,8 @@
 //   （db の列名は fiscal_year。本文は画面に合わせて year）
 //   → 201 `{duty: {id, fiscal_year, date, band_name, note, ...}}`
 // - 写す `POST /jichitai/cleaning/copy` body `{from_year: 2025, to_year: 2026}`
-//   → 200 `{copied: 4, skipped: 0}`（skipped は同じ日・同じ班になって写さなかった行）
+//   → 200 `{copied: 4, skipped: 0}`（skipped は「同じ日・同じ班になって写さなかった行」と
+//   「日付が作れない行（形が違う・年が範囲外）」の数）
 const logging = require('@tryghost/logging');
 const models = require('../../models');
 const {isDuplicateKey} = require('../../models/jichitai-cleaning-duty');
@@ -182,7 +183,9 @@ async function copy(req, res) {
         return invalid(res, {year: '写す先は前の年度より後にしてください。'});
     }
     try {
-        res.json(await models.JichitaiCleaningDuty.copyFromYear(fromYear, toYear));
+        // 応答は名前を挙げて返す（モデルに項目が増えても、そのまま外に出さない）
+        const result = await models.JichitaiCleaningDuty.copyFromYear(fromYear, toYear);
+        res.json({copied: Number(result?.copied) || 0, skipped: Number(result?.skipped) || 0});
     } catch (error) {
         if (error?.statusCode === 409 || error?.errorType === 'ConflictError') {
             return res.status(409).json({errors: [{message: error.message}]});
