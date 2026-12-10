@@ -12,7 +12,6 @@ Object {
   "enable_comment_notifications": true,
   "expertise": null,
   "firstname": null,
-  "locale": null,
   "name": null,
   "newsletters": Array [
     Object {
@@ -62,7 +61,6 @@ Object {
   "enable_comment_notifications": true,
   "expertise": "test",
   "firstname": "Test",
-  "locale": null,
   "name": "Test User",
   "newsletters": Array [],
   "paid": false,
@@ -96,7 +94,6 @@ Object {
   "enable_comment_notifications": true,
   "expertise": "test",
   "firstname": "Test",
-  "locale": null,
   "name": "Test User",
   "newsletters": Array [
     Object {
@@ -143,7 +140,6 @@ Object {
   "enable_comment_notifications": false,
   "expertise": "test",
   "firstname": "Test",
-  "locale": null,
   "name": "Test User",
   "newsletters": Array [
     Object {
@@ -231,7 +227,6 @@ Object {
   "enable_comment_notifications": true,
   "expertise": "Head of Testing",
   "firstname": null,
-  "locale": null,
   "name": null,
   "newsletters": Array [
     Object {
@@ -281,7 +276,6 @@ Object {
   "enable_comment_notifications": true,
   "expertise": "test",
   "firstname": "Test",
-  "locale": null,
   "name": "Test User",
   "newsletters": Array [
     Object {
@@ -331,7 +325,6 @@ Object {
   "enable_comment_notifications": true,
   "expertise": "test",
   "firstname": null,
-  "locale": null,
   "name": null,
   "newsletters": Array [
     Object {
@@ -381,7 +374,6 @@ Object {
   "enable_comment_notifications": true,
   "expertise": null,
   "firstname": null,
-  "locale": null,
   "name": null,
   "newsletters": Array [
     Object {
@@ -434,7 +426,6 @@ Object {
   "enable_comment_notifications": true,
   "expertise": null,
   "firstname": null,
-  "locale": null,
   "name": null,
   "newsletters": Array [
     Object {
@@ -488,7 +479,6 @@ Object {
   "enable_comment_notifications": true,
   "expertise": null,
   "firstname": null,
-  "locale": null,
   "name": null,
   "newsletters": Array [
     Object {

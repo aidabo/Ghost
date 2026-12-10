@@ -71,6 +71,24 @@ describe('User API', function () {
         jsonResponse.users[3].url.should.eql(`${config.get('url')}/author/joe-bloggs/`);
     });
 
+    it('Returns locale only for the requesting user (users/me)', async function () {
+        const owner = await models.User.getOwnerUser({require: true});
+        await models.User.edit({locale: 'zh'}, {id: owner.id});
+
+        const me = await request.get(localUtils.API.getApiQuery('users/me/'))
+            .set('Origin', config.get('url'))
+            .expect(200);
+        me.body.users[0].should.have.property('locale', 'zh');
+
+        const other = await request.get(localUtils.API.getApiQuery(`users/${admin.id}/`))
+            .set('Origin', config.get('url'))
+            .expect(200);
+        other.body.users[0].should.not.have.property('locale');
+
+        // ほかの試験に残さない（未選択に戻す）
+        await models.User.edit({locale: null}, {id: owner.id});
+    });
+
     it('Can include user roles', async function () {
         const res = await request.get(localUtils.API.getApiQuery('users/?include=roles'))
             .set('Origin', config.get('url'))

@@ -43,7 +43,6 @@ describe('Members Service - utils', function () {
                 subscriptions: [],
                 paid: false,
                 enable_comment_notifications: true,
-                locale: null,
                 email_suppression: {
                     suppressed: false,
                     info: null
@@ -93,7 +92,6 @@ describe('Members Service - utils', function () {
                     sort_order: 0
                 }],
                 enable_comment_notifications: false,
-                locale: null,
                 unsubscribe_url: undefined,
                 created_at: '2020-01-01T00:00:00.000Z'
             });

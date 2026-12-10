@@ -103,3 +103,18 @@
 2. 保存は**起動時と変更時だけ**（要求のたびに送らない）。
 3. 会員の `locale` は**公開の API に出さない**。
 4. 受信者ごとにできないメール（2FA・取り込み・API 不一致・マイルストーン）はサイトの言葉のまま。
+
+### 3.6 読み戻しの応答（例）
+
+本人のセッションでだけ `locale` が載る。まだ選んでいない（null）ときはキー自体を出さない。
+
+```
+GET /ghost/api/admin/users/me            （スタッフのセッション）
+{ "users": [ { "id": "…", "slug": "…", "name": "…", "locale": "zh", … } ] }
+
+GET /members/api/member                  （会員のセッション）
+{ "uuid": "…", "email": "…", "name": "…", "locale": "zh", … }
+```
+
+- ほかの人の `GET /users/:id`、integration の鍵、Content API、投稿の `authors[]` には出ない。
+- front はこの 2 つを起動時に読み、`localStorage` に選択が無いときだけ使う（front の decisions「画面の言葉は…」）。
