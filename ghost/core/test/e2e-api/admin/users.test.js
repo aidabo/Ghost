@@ -73,20 +73,22 @@ describe('User API', function () {
 
     it('Returns locale only for the requesting user (users/me)', async function () {
         const owner = await models.User.getOwnerUser({require: true});
-        await models.User.edit({locale: 'zh'}, {id: owner.id});
+        try {
+            await models.User.edit({locale: 'zh'}, {id: owner.id});
 
-        const me = await request.get(localUtils.API.getApiQuery('users/me/'))
-            .set('Origin', config.get('url'))
-            .expect(200);
-        me.body.users[0].should.have.property('locale', 'zh');
+            const me = await request.get(localUtils.API.getApiQuery('users/me/'))
+                .set('Origin', config.get('url'))
+                .expect(200);
+            me.body.users[0].should.have.property('locale', 'zh');
 
-        const other = await request.get(localUtils.API.getApiQuery(`users/${admin.id}/`))
-            .set('Origin', config.get('url'))
-            .expect(200);
-        other.body.users[0].should.not.have.property('locale');
-
-        // ほかの試験に残さない（未選択に戻す）
-        await models.User.edit({locale: null}, {id: owner.id});
+            const other = await request.get(localUtils.API.getApiQuery(`users/${admin.id}/`))
+                .set('Origin', config.get('url'))
+                .expect(200);
+            other.body.users[0].should.not.have.property('locale');
+        } finally {
+            // 途中で落ちても、ほかの試験に言葉を残さない（未選択に戻す）
+            await models.User.edit({locale: null}, {id: owner.id});
+        }
     });
 
     it('Can include user roles', async function () {
@@ -149,7 +151,8 @@ describe('User API', function () {
         should.not.exist(jsonResponse.meta);
 
         jsonResponse.users.should.have.length(1);
-        localUtils.API.checkResponse(jsonResponse.users[0], 'user');
+        // 本人の読みは locale を持つ（前回選んだ言葉の読み戻し。docs/mail-user-locale.md）
+        localUtils.API.checkResponse(jsonResponse.users[0], 'user', ['locale']);
     });
 
     it('Can retrieve a user by email', async function () {
@@ -165,7 +168,8 @@ describe('User API', function () {
         should.not.exist(jsonResponse.meta);
 
         jsonResponse.users.should.have.length(1);
-        localUtils.API.checkResponse(jsonResponse.users[0], 'user');
+        // 本人の読みは locale を持つ（前回選んだ言葉の読み戻し。docs/mail-user-locale.md）
+        localUtils.API.checkResponse(jsonResponse.users[0], 'user', ['locale']);
     });
 
     it('can edit a user', async function () {
@@ -186,7 +190,8 @@ describe('User API', function () {
         should.exist(putBody.users[0]);
         putBody.users[0].website.should.eql('http://joe-bloggs.ghost.org');
         putBody.users[0].email.should.eql('jbloggs@example.com');
-        localUtils.API.checkResponse(putBody.users[0], 'user');
+        // 本人の応答は locale を持つ（前回選んだ言葉の読み戻し。docs/mail-user-locale.md）
+        localUtils.API.checkResponse(putBody.users[0], 'user', ['locale']);
 
         should.not.exist(putBody.users[0].password);
 

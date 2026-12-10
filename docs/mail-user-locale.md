@@ -106,14 +106,17 @@
 
 ### 3.6 読み戻しの応答（例）
 
-本人のセッションでだけ `locale` が載る。まだ選んでいない（null）ときはキー自体を出さない。
+本人のセッションでだけ `locale` が載る。スタッフ（users API）は未選択でも `null` でキーを返す。
+会員（members API）は未選択のときキー自体を出さない（今までの応答の形を変えないため）。
 
 ```
 GET /ghost/api/admin/users/me            （スタッフのセッション）
 { "users": [ { "id": "…", "slug": "…", "name": "…", "locale": "zh", … } ] }
+未選択なら "locale": null
 
 GET /members/api/member                  （会員のセッション）
 { "uuid": "…", "email": "…", "name": "…", "locale": "zh", … }
+未選択なら locale のキーは無い
 ```
 
 - ほかの人の `GET /users/:id`、integration の鍵、Content API、投稿の `authors[]` には出ない。

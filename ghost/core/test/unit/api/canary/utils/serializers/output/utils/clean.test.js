@@ -51,13 +51,14 @@ describe('Unit: endpoints/utils/serializers/output/utils/clean', function () {
             should(attrs).not.have.property('locale');
         });
 
-        it('does not add the key when the user has not chosen a language yet', function () {
+        it('keeps the key (null) when the user has not chosen a language yet', function () {
             const attrs = {id: 'id1', name: 'Ghosty', locale: null};
             const frame = {docName: 'users', options: {context: {user: 'id1'}}};
 
             clean.author(attrs, frame);
 
-            should(attrs).not.have.property('locale');
+            // 本人の応答の形を値で変えない（未選択は null）
+            should(attrs).have.property('locale', null);
         });
     });
 });
