@@ -43,6 +43,7 @@ describe('Members Service - utils', function () {
                 subscriptions: [],
                 paid: false,
                 enable_comment_notifications: true,
+                locale: null,
                 email_suppression: {
                     suppressed: false,
                     info: null
@@ -92,9 +93,27 @@ describe('Members Service - utils', function () {
                     sort_order: 0
                 }],
                 enable_comment_notifications: false,
+                locale: null,
                 unsubscribe_url: undefined,
                 created_at: '2020-01-01T00:00:00.000Z'
             });
+        });
+
+        it('returns the member\'s own locale', async function () {
+            const member1 = formattedMemberResponse({
+                uuid: 'uuid-1',
+                email: 'jamie+1@example.com',
+                name: 'Jamie Larson',
+                expertise: null,
+                avatar_image: null,
+                subscribed: true,
+                status: 'free',
+                enable_comment_notifications: true,
+                locale: 'zh',
+                unsubscribe_url: undefined,
+                created_at: '2020-01-01T00:00:00.000Z'
+            });
+            should(member1).have.property('locale', 'zh');
         });
     });
 });

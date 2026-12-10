@@ -35,8 +35,8 @@
 
 | 表 | 列 | 今 |
 |---|---|---|
-| `users` | `locale`（maxlength 6・nullable） | **ある**（schema.js に「unused at the moment and reserved for future features」。まだ誰も書かない） |
-| `members` | — | **無い**（足す） |
+| `users` | `locale`（maxlength 6・nullable） | **ある**。本人の `users/me` だけ返す（2026-12-10） |
+| `members` | `locale`（maxlength 6・nullable） | **ある**。本人の `GET /members/api/member` だけ返す（2026-12-10） |
 
 ## 3. 作るもの
 
@@ -47,6 +47,11 @@
   スキーマのハッシュ（integrity の試験）も直す。
 - `users.locale` は既存。model の `permittedAttributes` と API の入力で**自分の分だけ**更新できるようにする。
 - 公開の口（Content API・会員の公開の口）には `locale` を出さない。本人とスタッフの設定だけ。
+- **読み戻し（2026-12-10）**: 別のブラウザ・端末でも前回の言葉で始められるよう、本人が自分の分を読む口だけ返す。
+  - スタッフ: `GET /ghost/api/admin/users/me` の `users[0].locale`（`output/utils/clean.js` の `author` は、
+    要求した本人と `id` が一致するときだけ残す。ほかの人・鍵・Content API では今までどおり消す）。
+  - 会員: `GET /members/api/member` の `locale`（`services/members/utils.js` の `formattedMemberResponse`）。
+  - 本人のセッションが要る口なので、公開の口には出ない。
 
 ### 3.2 front の保存
 
