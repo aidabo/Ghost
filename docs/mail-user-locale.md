@@ -35,8 +35,8 @@
 
 | 表 | 列 | 今 |
 |---|---|---|
-| `users` | `locale`（maxlength 6・nullable） | **ある**（schema.js に「unused at the moment and reserved for future features」。まだ誰も書かない） |
-| `members` | — | **無い**（足す） |
+| `users` | `locale`（maxlength 6・nullable） | **ある**。本人の `users/me` だけ返す（2026-12-10） |
+| `members` | `locale`（maxlength 6・nullable） | **ある**。本人の `GET /members/api/member` だけ返す（2026-12-10） |
 
 ## 3. 作るもの
 
@@ -47,6 +47,11 @@
   スキーマのハッシュ（integrity の試験）も直す。
 - `users.locale` は既存。model の `permittedAttributes` と API の入力で**自分の分だけ**更新できるようにする。
 - 公開の口（Content API・会員の公開の口）には `locale` を出さない。本人とスタッフの設定だけ。
+- **読み戻し（2026-12-10）**: 別のブラウザ・端末でも前回の言葉で始められるよう、本人が自分の分を読む口だけ返す。
+  - スタッフ: `GET /ghost/api/admin/users/me` の `users[0].locale`（`output/utils/clean.js` の `author` は、
+    要求した本人と `id` が一致するときだけ残す。ほかの人・鍵・Content API では今までどおり消す）。
+  - 会員: `GET /members/api/member` の `locale`（`services/members/utils.js` の `formattedMemberResponse`）。
+  - 本人のセッションが要る口なので、公開の口には出ない。
 
 ### 3.2 front の保存
 
@@ -98,3 +103,21 @@
 2. 保存は**起動時と変更時だけ**（要求のたびに送らない）。
 3. 会員の `locale` は**公開の API に出さない**。
 4. 受信者ごとにできないメール（2FA・取り込み・API 不一致・マイルストーン）はサイトの言葉のまま。
+
+### 3.6 読み戻しの応答（例）
+
+本人のセッションでだけ `locale` が載る。スタッフ（users API）は未選択でも `null` でキーを返す。
+会員（members API）は未選択のときキー自体を出さない（今までの応答の形を変えないため）。
+
+```
+GET /ghost/api/admin/users/me            （スタッフのセッション）
+{ "users": [ { "id": "…", "slug": "…", "name": "…", "locale": "zh", … } ] }
+未選択なら "locale": null
+
+GET /members/api/member                  （会員のセッション）
+{ "uuid": "…", "email": "…", "name": "…", "locale": "zh", … }
+未選択なら locale のキーは無い
+```
+
+- ほかの人の `GET /users/:id`、integration の鍵、Content API、投稿の `authors[]` には出ない。
+- front はこの 2 つを起動時に読み、`localStorage` に選択が無いときだけ使う（front の decisions「画面の言葉は…」）。

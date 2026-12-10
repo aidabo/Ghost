@@ -72,7 +72,18 @@ const author = (attrs, frame) => {
 
     // @NOTE: unused fields
     delete attrs.visibility;
-    delete attrs.locale;
+    // 画面の言葉（locale）は、本人が自分のセッションで users API を読むときだけ返す
+    // （前回選んだ言葉の読み戻し。docs/mail-user-locale.md）。ほかの人・鍵（integration）・
+    // Content API・投稿の authors には出さない。本人には未選択（null）でもキーを返す
+    // （本人の応答の形を値で変えない。e2e の checkResponse も本人の読みだけ locale を許す）。
+    // context.user はユーザーの id の文字列（api-framework の http.js が req.user.id を入れる）
+    const requestingUserId = (frame && frame.options && frame.options.context && frame.options.context.user) || null;
+    const isOwnUsersRead = frame && frame.docName === 'users'
+        && !localUtils.isContentAPI(frame)
+        && requestingUserId && requestingUserId === attrs.id;
+    if (!isOwnUsersRead) {
+        delete attrs.locale;
+    }
 
     return attrs;
 };

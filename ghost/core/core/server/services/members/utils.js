@@ -27,7 +27,11 @@ module.exports.formattedMemberResponse = function formattedMemberResponse(member
         subscriptions: member.subscriptions || [],
         paid: member.status !== 'free',
         created_at: member.created_at,
-        enable_comment_notifications: member.enable_comment_notifications
+        enable_comment_notifications: member.enable_comment_notifications,
+        // 画面の言葉。本人が自分のセッションで GET /members/api/member を読むときだけ返す
+        // （前回選んだ言葉の読み戻し。docs/mail-user-locale.md）。
+        // まだ選んでいない（null）ときはキー自体を出さない（今までの会員の応答の形を変えない）
+        ...(member.locale ? {locale: member.locale} : {})
     };
     if (member.newsletters) {
         data.newsletters = formatNewsletterResponse(member.newsletters);
