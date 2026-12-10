@@ -5,7 +5,7 @@ describe('Unit: endpoints/utils/serializers/output/utils/clean', function () {
     describe('author', function () {
         it('keeps locale when the requesting user reads their own record', function () {
             const attrs = {id: 'id1', name: 'Ghosty', locale: 'zh', visibility: 'public'};
-            const frame = {options: {context: {user: {id: 'id1'}}}};
+            const frame = {options: {context: {user: 'id1'}}};
 
             clean.author(attrs, frame);
 
@@ -15,7 +15,7 @@ describe('Unit: endpoints/utils/serializers/output/utils/clean', function () {
 
         it('removes locale when a staff user reads somebody else', function () {
             const attrs = {id: 'id1', name: 'Ghosty', locale: 'zh', visibility: 'public'};
-            const frame = {options: {context: {user: {id: 'id2'}}}};
+            const frame = {options: {context: {user: 'id2'}}};
 
             clean.author(attrs, frame);
 
@@ -33,7 +33,7 @@ describe('Unit: endpoints/utils/serializers/output/utils/clean', function () {
 
         it('removes locale in the Content API', function () {
             const attrs = {id: 'id1', name: 'Ghosty', locale: 'zh'};
-            const frame = {apiType: 'content', options: {context: {user: {id: 'id1'}}}};
+            const frame = {apiType: 'content', options: {context: {user: 'id1'}}};
 
             clean.author(attrs, frame);
 

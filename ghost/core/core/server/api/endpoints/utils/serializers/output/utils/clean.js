@@ -74,9 +74,8 @@ const author = (attrs, frame) => {
     delete attrs.visibility;
     // 画面の言葉（locale）は、本人が自分のセッションで users/me を読むときだけ返す
     // （前回選んだ言葉の読み戻し。docs/mail-user-locale.md）。ほかの人・鍵（integration）には出さない。
-    const requestingUserId = (frame && frame.options && frame.options.context && frame.options.context.user)
-        ? frame.options.context.user.id
-        : null;
+    // context.user はユーザーの id の文字列（api-framework の http.js が req.user.id を入れる）
+    const requestingUserId = (frame && frame.options && frame.options.context && frame.options.context.user) || null;
     if (localUtils.isContentAPI(frame) || !requestingUserId || requestingUserId !== attrs.id) {
         delete attrs.locale;
     }
