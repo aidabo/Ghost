@@ -104,7 +104,8 @@ describe('User API', function () {
         localUtils.API.checkResponse(jsonResponse, 'users');
 
         jsonResponse.users.should.have.length(4);
-        localUtils.API.checkResponse(jsonResponse.users[0], 'user', ['roles']);
+        // 既定の並び（last_seen DESC）で先頭は本人（owner）。本人の読みは locale を持つ
+        localUtils.API.checkResponse(jsonResponse.users[0], 'user', ['roles', 'locale']);
     });
 
     it('Can paginate users', async function () {
@@ -131,7 +132,8 @@ describe('User API', function () {
         should.not.exist(jsonResponse.meta);
 
         jsonResponse.users.should.have.length(1);
-        localUtils.API.checkResponse(jsonResponse.users[0], 'user', ['roles', 'count']);
+        // users[0] は本人（owner）。本人の読みは locale を持つ
+        localUtils.API.checkResponse(jsonResponse.users[0], 'user', ['roles', 'count', 'locale']);
         localUtils.API.checkResponse(jsonResponse.users[0].roles[0], 'role', ['permissions']);
 
         should.exist(jsonResponse.users[0].count.posts);
