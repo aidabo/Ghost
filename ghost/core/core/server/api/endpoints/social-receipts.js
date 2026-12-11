@@ -242,7 +242,9 @@ const controller = {
                     query.whereIn('status', values);
                 }
             }
-            // from/to は Bookshelf の CRUD で「表の差し替え」に使う予約名なので使わない（API で 500 になる）。
+            // from/to は使わない。(1) api-framework の全体検証（GLOBAL_VALIDATORS）が from/to を
+            // 日付として見ており、validator に isDate が無いため 500 になっていた（同日に matches へ修正）。
+            // (2) from は Bookshelf の CRUD で「表の差し替え」に使う名前でもある。期間は date_from/date_to で受ける。
             const from = String(frame.options?.date_from || '').trim();
             if (isDay(from)) {
                 query.where('doc_date', '>=', from);
