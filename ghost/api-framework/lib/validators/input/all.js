@@ -14,8 +14,12 @@ const GLOBAL_VALIDATORS = {
     id: {matches: /^[a-f\d]{24}$|^1$|me/i},
     page: {matches: /^\d+$/},
     limit: {matches: /^\d+|all$/},
-    from: {isDate: true},
-    to: {isDate: true},
+    // validator には isDate / isISO8601 が無く、undefined.apply で 500 になっていた（2026-12-11）。
+    // 使える matches で日付（YYYY-MM-DD）の形だけを見る（形が違うときは 400 にする）。
+    from: {matches: /^\d{4}-\d{2}-\d{2}$/},
+    to: {matches: /^\d{4}-\d{2}-\d{2}$/},
+    date_from: {matches: /^\d{4}-\d{2}-\d{2}$/},
+    date_to: {matches: /^\d{4}-\d{2}-\d{2}$/},
     columns: {matches: /^[\w, ]+$/},
     order: {matches: /^[a-z0-9_,. ]+$/i},
     uuid: {isUUID: true},

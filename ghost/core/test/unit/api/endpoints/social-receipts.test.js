@@ -163,6 +163,38 @@ describe('Social receipts endpoint', function () {
         assert.equal(newest.data[0].doc_date, '2026-12-02');
     });
 
+    it('browse: date_from / date_to で期間を絞る（from / to は予約名なので使わない）', async function () {
+        assert.ok(api.browse.options.includes('date_from'));
+        assert.ok(api.browse.options.includes('date_to'));
+        // 旧名も移行の間は受ける（全件を返して黙って誤表示しない）
+        assert.ok(api.browse.options.includes('from'));
+        assert.ok(api.browse.options.includes('to'));
+
+        const second = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP}]}));
+        await database('social_receipts').where({id: receiptId}).update({doc_date: '2026-12-02'});
+        await database('social_receipts').where({id: second.id}).update({doc_date: '2026-12-01'});
+
+        const fromDec2 = await api.browse.query(staff(USER, {}, {date_from: '2026-12-02'}));
+        assert.equal(fromDec2.data.length, 1);
+        assert.equal(fromDec2.data[0].doc_date, '2026-12-02');
+
+        const toDec1 = await api.browse.query(staff(USER, {}, {date_to: '2026-12-01'}));
+        assert.equal(toDec1.data.length, 1);
+        assert.equal(toDec1.data[0].doc_date, '2026-12-01');
+
+        const range = await api.browse.query(staff(USER, {}, {date_from: '2026-12-01', date_to: '2026-12-31'}));
+        assert.equal(range.data.length, 2);
+
+        // 旧名（from/to）でも同じように絞る
+        const legacy = await api.browse.query(staff(USER, {}, {from: '2026-12-02', to: '2026-12-02'}));
+        assert.equal(legacy.data.length, 1);
+        assert.equal(legacy.data[0].doc_date, '2026-12-02');
+
+        // 形が違う値は使わない（絞らない）
+        const invalid = await api.browse.query(staff(USER, {}, {date_from: 'bad'}));
+        assert.equal(invalid.data.length, 2);
+    });
+
     it('捨てる（discarded）は直せる・捨てた後は直せない', async function () {
         const discarded = await api.edit.query(staff(USER, {socialreceipts: [{status: 'discarded'}]}, {id: receiptId}));
         assert.equal(discarded.status, 'discarded');
