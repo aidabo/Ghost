@@ -228,7 +228,7 @@ const controller = {
 
     browse: {
         headers: {cacheInvalidate: false},
-        options: ['status', 'q', 'from', 'to', 'category', 'asset_id', 'project_id', 'limit', 'order'],
+        options: ['status', 'q', 'date_from', 'date_to', 'category', 'asset_id', 'project_id', 'limit', 'order'],
         permissions: false,
         async query(frame) {
             await requireEditor(frame);
@@ -242,11 +242,12 @@ const controller = {
                     query.whereIn('status', values);
                 }
             }
-            const from = String(frame.options?.from || '').trim();
+            // from/to は Bookshelf の CRUD で「表の差し替え」に使う予約名なので使わない（API で 500 になる）。
+            const from = String(frame.options?.date_from || '').trim();
             if (isDay(from)) {
                 query.where('doc_date', '>=', from);
             }
-            const to = String(frame.options?.to || '').trim();
+            const to = String(frame.options?.date_to || '').trim();
             if (isDay(to)) {
                 query.where('doc_date', '<=', to);
             }
