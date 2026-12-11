@@ -8,7 +8,9 @@ const logging = require('@tryghost/logging');
 const models = require('../../models');
 
 const OBJECT_ID_RE = /^[0-9a-f]{24}$/i;
-const MAX_AMOUNT = 999999999999;
+// jichitai_budgets.amount は integer unsigned（MySQL の INT UNSIGNED、最大 4294967295）。
+// これを超える値は DB で落ちる（または切られる）ので、入口で 400 にする。
+const MAX_AMOUNT = 4294967295;
 
 const asText = value => (typeof value === 'string' ? value.trim() : '');
 const isId = value => OBJECT_ID_RE.test(String(value || '').trim());

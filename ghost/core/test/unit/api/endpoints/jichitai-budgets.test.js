@@ -68,6 +68,19 @@ describe('Unit: jichitai-budgets', function () {
             should.equal(result.ok, false);
         });
 
+        it('予算額の上限は表の欄（integer unsigned）の最大 4294967295 円まで', function () {
+            let result = budgets.validateBudget({year: 2026, category: '夏祭り費用', amount: 4294967295});
+            should.equal(result.ok, true);
+
+            result = budgets.validateBudget({year: 2026, category: '夏祭り費用', amount: 4294967296});
+            should.equal(result.ok, false);
+            should.equal(Boolean(result.details.amount), true);
+
+            result = budgets.validateBudget({year: 2026, category: '夏祭り費用', amount: 999999999999});
+            should.equal(result.ok, false);
+            should.equal(Boolean(result.details.amount), true);
+        });
+
         it('行事は空でよい（通年）。メモは 1000 文字まで', function () {
             const result = budgets.validateBudget({year: 2026, category: '防災費用', amount: 1000, event: '', note: 'x'});
             should.equal(result.ok, true);
