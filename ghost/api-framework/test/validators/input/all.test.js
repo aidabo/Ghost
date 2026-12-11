@@ -37,6 +37,18 @@ describe('validators/input/all', function () {
                 });
         });
 
+        it('from / to は日付の形だけを受け、形が違っても 500 にならない', async function () {
+            const apiConfig = {options: {}};
+            await shared.validators.input.all.all(apiConfig, {options: {context: {}, from: '2026-04-01', to: '2026-12-31'}});
+            // 形が違う値は ValidationError（500 ではない）
+            try {
+                await shared.validators.input.all.all(apiConfig, {options: {context: {}, from: 'bad'}});
+                should.fail('validation should fail');
+            } catch (error) {
+                should.equal(error.errorType, 'ValidationError');
+            }
+        });
+
         it('should run global validations on an type that has validation defined', function () {
             const frame = {
                 options: {
