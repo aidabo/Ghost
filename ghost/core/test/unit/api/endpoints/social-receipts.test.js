@@ -166,8 +166,9 @@ describe('Social receipts endpoint', function () {
     it('browse: date_from / date_to で期間を絞る（from / to は予約名なので使わない）', async function () {
         assert.ok(api.browse.options.includes('date_from'));
         assert.ok(api.browse.options.includes('date_to'));
-        assert.ok(!api.browse.options.includes('from'));
-        assert.ok(!api.browse.options.includes('to'));
+        // 旧名も移行の間は受ける（全件を返して黙って誤表示しない）
+        assert.ok(api.browse.options.includes('from'));
+        assert.ok(api.browse.options.includes('to'));
 
         const second = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP}]}));
         await database('social_receipts').where({id: receiptId}).update({doc_date: '2026-12-02'});
@@ -183,6 +184,11 @@ describe('Social receipts endpoint', function () {
 
         const range = await api.browse.query(staff(USER, {}, {date_from: '2026-12-01', date_to: '2026-12-31'}));
         assert.equal(range.data.length, 2);
+
+        // 旧名（from/to）でも同じように絞る
+        const legacy = await api.browse.query(staff(USER, {}, {from: '2026-12-02', to: '2026-12-02'}));
+        assert.equal(legacy.data.length, 1);
+        assert.equal(legacy.data[0].doc_date, '2026-12-02');
 
         // 形が違う値は使わない（絞らない）
         const invalid = await api.browse.query(staff(USER, {}, {date_from: 'bad'}));

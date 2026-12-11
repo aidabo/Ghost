@@ -41,11 +41,13 @@ describe('validators/input/all', function () {
             const apiConfig = {options: {}};
             await shared.validators.input.all.all(apiConfig, {options: {context: {}, from: '2026-04-01', to: '2026-12-31'}});
             // 形が違う値は ValidationError（500 ではない）
-            try {
-                await shared.validators.input.all.all(apiConfig, {options: {context: {}, from: 'bad'}});
-                should.fail('validation should fail');
-            } catch (error) {
-                should.equal(error.errorType, 'ValidationError');
+            for (const key of ['from', 'to', 'date_from', 'date_to']) {
+                try {
+                    await shared.validators.input.all.all(apiConfig, {options: {context: {}, [key]: 'bad'}});
+                    should.fail('validation should fail');
+                } catch (error) {
+                    should.equal(error.errorType, 'ValidationError');
+                }
             }
         });
 

@@ -228,7 +228,8 @@ const controller = {
 
     browse: {
         headers: {cacheInvalidate: false},
-        options: ['status', 'q', 'date_from', 'date_to', 'category', 'asset_id', 'project_id', 'limit', 'order'],
+        // 旧名（from/to）も移行の間は受ける（古い front が期間を黙って無視されないように）。
+        options: ['status', 'q', 'date_from', 'date_to', 'from', 'to', 'category', 'asset_id', 'project_id', 'limit', 'order'],
         permissions: false,
         async query(frame) {
             await requireEditor(frame);
@@ -242,14 +243,12 @@ const controller = {
                     query.whereIn('status', values);
                 }
             }
-            // from/to は使わない。(1) api-framework の全体検証（GLOBAL_VALIDATORS）が from/to を
-            // 日付として見ており、validator に isDate が無いため 500 になっていた（同日に matches へ修正）。
-            // (2) from は Bookshelf の CRUD で「表の差し替え」に使う名前でもある。期間は date_from/date_to で受ける。
-            const from = String(frame.options?.date_from || '').trim();
+            // 期間は date_from / date_to で受ける。旧名の from / to もしばらくは受ける（0 件にしない）。
+            const from = String(frame.options?.date_from || frame.options?.from || '').trim();
             if (isDay(from)) {
                 query.where('doc_date', '>=', from);
             }
-            const to = String(frame.options?.date_to || '').trim();
+            const to = String(frame.options?.date_to || frame.options?.to || '').trim();
             if (isDay(to)) {
                 query.where('doc_date', '<=', to);
             }
