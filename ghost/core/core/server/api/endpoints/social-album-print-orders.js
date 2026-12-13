@@ -157,9 +157,10 @@ const currentPdfKey = async (trx, album) => {
         return {key: null, reason: album.status === 'stale' ? 'stale' : 'not_ready'};
     }
     const made = await trx(albumJobs.JOBS_TABLE).where({album_id: album.id, pdf_key: album.pdf_key}).first();
-    const postIds = made ? albumJobs.parsePostIds(made.post_ids) : albumJobs.photosOfContent(album.content).postIds;
-    const viewable = await albumJobs.viewablePostIds(trx, album, postIds);
-    if (postIds.every(id => viewable.has(id))) {
+    // 写真の元（Post の id とプロジェクトのギャラリーの画像 gallery:<id>）
+    const sourceIds = made ? albumJobs.parseSourceIds(made.post_ids) : albumJobs.photosOfContent(album.content).sourceIds;
+    const viewable = await albumJobs.viewableSourceIds(trx, album, sourceIds);
+    if (sourceIds.every(id => viewable.has(id))) {
         return {key: album.pdf_key, reason: null};
     }
     await trx(albumJobs.ALBUMS_TABLE).where({id: album.id, status: 'ready'}).update({status: 'stale', updated_at: nowSql()});

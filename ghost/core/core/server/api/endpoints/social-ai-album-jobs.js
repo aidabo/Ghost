@@ -14,7 +14,8 @@ const albumJobs = require('./utils/photo-album-jobs');
 //   取り直すと新しい鍵になり、前の鍵は使えない。終わる・失敗すると消す。
 // - content: host（印刷用のページ）が integration の鍵＋ジョブの鍵で読む。返すのはそのアルバムと、
 //   ジョブが固めた Post のうち今も見られるものだけ（鍵を盗まれても、ほかのアルバム・ほかの Post は読めない）。
-// - プロジェクトのアルバムは、今は見られる Post が 0 件（utils/photo-album-jobs.js。PR 6c で決める）なので写真は入らない。
+// - プロジェクトのアルバム（PR 6c）: 写真の元はプロジェクトに入れた記事と、プロジェクトのギャラリーの画像
+//   （content の postId が `gallery:<asset id>`）。content の答えの gallery に、見られる画像の名前（表示名）と日付を返す。
 // - action=cleanup はアルバムを消した後の片付け（worker が S3 の albums/<album_id>/ を消す）。
 
 const TABLE = albumJobs.JOBS_TABLE;
@@ -362,9 +363,11 @@ const controller = {
             if (!album) {
                 throw new errors.NotFoundError({message: message.notFound});
             }
-            const frozen = albumJobs.parsePostIds(row.post_ids);
-            const viewable = await albumJobs.viewablePostIds(knex(), album, frozen);
-            const ids = frozen.filter(id => viewable.has(id));
+            const frozen = albumJobs.parseSourceIds(row.post_ids);
+            const viewable = await albumJobs.viewableSourceIds(knex(), album, frozen);
+            const sources = frozen.filter(id => viewable.has(id));
+            const ids = sources.filter(albumJobs.isId);
+            const galleryIds = sources.map(albumJobs.galleryIdOf).filter(Boolean);
             const posts = ids.length ? await knex()('posts')
                 .leftJoin('posts_meta', 'posts_meta.post_id', 'posts.id')
                 .whereIn('posts.id', ids)
@@ -382,6 +385,10 @@ const controller = {
                 }
                 authorsOf.get(author.post_id).push({name: author.name});
             }
+            // ギャラリーだけの画像（Post が無い）: 写真の説明に使う名前（表示名、無ければ元のファイル名）と日付だけ
+            const gallery = galleryIds.length ? await knex()('social_media_assets')
+                .whereIn('id', galleryIds)
+                .select('id', 'display_name', 'original_filename', 'created_at') : [];
             return {
                 album: {
                     id: album.id,
@@ -391,10 +398,15 @@ const controller = {
                     template: album.template,
                     paper: album.paper,
                     // 見られる写真だけに絞る（外した Post の id・写真の URL を鍵の持ち主に渡さない）
-                    content: albumJobs.filterContentForPosts(album.content, ids),
+                    content: albumJobs.filterContentForPosts(album.content, sources),
                     created_at: album.created_at
                 },
-                posts: posts.map(post => ({...post, authors: authorsOf.get(post.id) || []}))
+                posts: posts.map(post => ({...post, authors: authorsOf.get(post.id) || []})),
+                gallery: gallery.map(asset => ({
+                    id: asset.id,
+                    name: String(asset.display_name || asset.original_filename || ''),
+                    created_at: asset.created_at
+                }))
             };
         }
     }

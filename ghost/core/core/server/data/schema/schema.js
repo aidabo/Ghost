@@ -3057,7 +3057,8 @@ module.exports = {
         paper: {type: 'string', maxlength: 32, nullable: true},
         // 頼んだ人の画面の言葉（ja・en・zh）。印刷用のページを同じ言葉で開く（日付・「n ページ」など）
         locale: {type: 'string', maxlength: 8, nullable: true},
-        // 作るときに固めた、写真の元の Post の id（JSON の配列）。印刷用のページはこの中の、今も見られる Post だけを読む
+        // 作るときに固めた、写真の元（JSON の配列: Post の id と、プロジェクトのギャラリーの画像の `gallery:<asset id>`）。
+        // 印刷用のページはこの中の、今も見られるものだけを読む
         post_ids: {type: 'text', maxlength: 65535, nullable: true},
         progress: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
         pdf_key: {type: 'string', maxlength: 500, nullable: true},

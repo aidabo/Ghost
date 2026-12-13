@@ -1,5 +1,6 @@
 const ObjectId = require('bson-objectid').default;
 const {wherePubliclyReadablePost} = require('./public-post');
+const projectGallery = require('./project-gallery-scope');
 
 // 思い出アルバムの PDF のジョブで、アルバムの口（social-photo-albums.js）と worker の口
 // （social-ai-album-jobs.js）が両方使う決まり（front docs/planning/memory-album-plan.md §7・§8）。
@@ -16,6 +17,22 @@ const VIEWABLE_POST_STATUSES = ['published', 'sent'];
 const isId = value => /^[0-9a-f]{24}$/i.test(String(value || ''));
 const nowSql = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 
+/**
+ * 写真の出どころ（content の photos[].postId）。memory-album-plan §9「プロジェクトから」（PR 6c）。
+ * - Post の写真: Post の id（24 桁）。家族・イベント・プロジェクトの記事の写真。
+ * - プロジェクトのギャラリーだけの画像（Post が無い）: `gallery:<social_media_assets の id>`。写真の id も同じ値。
+ * front の apps/host/src/lib/album/projectAlbum.ts（GALLERY_SOURCE_PREFIX）と同じ決まり。
+ * 前からの content（Post の id だけ）はそのまま読める。
+ */
+const GALLERY_SOURCE_PREFIX = 'gallery:';
+const GALLERY_SOURCE_RE = /^gallery:([0-9a-f]{24})$/i;
+/** `gallery:<id>` なら asset の id、そうでなければ null */
+const galleryIdOf = (source) => {
+    const match = GALLERY_SOURCE_RE.exec(String(source || ''));
+    return match ? match[1] : null;
+};
+const isSourceId = value => isId(value) || Boolean(galleryIdOf(value));
+
 const parseContent = (text) => {
     try {
         const parsed = JSON.parse(String(text || ''));
@@ -25,18 +42,24 @@ const parseContent = (text) => {
     }
 };
 
-/** アルバムの content の写真の数と、写真の元の Post の id（重ねない）。 */
+/**
+ * アルバムの content の写真の数と、写真の出どころ（重ねない）。
+ * postIds は Post の id だけ、galleryIds はギャラリーの asset の id だけ、sourceIds は両方（`gallery:` 付き）。
+ */
 const photosOfContent = (text) => {
     const content = parseContent(text);
     const photos = Array.isArray(content?.photos) ? content.photos.filter(photo => photo && typeof photo === 'object') : [];
-    const postIds = [...new Set(photos.map(photo => String(photo.postId || '')).filter(isId))];
-    return {photoCount: photos.length, postIds};
+    const sourceIds = [...new Set(photos.map(photo => String(photo.postId || '')).filter(isSourceId))];
+    const postIds = sourceIds.filter(isId);
+    const galleryIds = sourceIds.map(galleryIdOf).filter(Boolean);
+    return {photoCount: photos.length, postIds, galleryIds, sourceIds};
 };
 
-const parsePostIds = (value) => {
+/** ジョブに固めた出どころ（JSON の配列。Post の id と `gallery:<id>`）。前のジョブは Post の id だけ */
+const parseSourceIds = (value) => {
     try {
         const ids = JSON.parse(String(value || '[]'));
-        return Array.isArray(ids) ? ids.map(String).filter(isId) : [];
+        return Array.isArray(ids) ? ids.map(String).filter(isSourceId) : [];
     } catch {
         return [];
     }
@@ -46,8 +69,10 @@ const parsePostIds = (value) => {
  * アルバムの範囲で、今も見られる Post の id（content に書かれた id を信じない。範囲の外は返さない）。
  * 家族: 同じ家族（posts.group_id）の公開済み。
  * イベント: そのイベントのタグ（posts_tags）が付いた、だれでも読める Post（utils/public-post.js と同じ欄）。
- * それ以外（プロジェクト・範囲の無い行）: 何も返さない（閉じて失敗する。プロジェクトの決まりは PR 6c）。
- *   つまり今は、プロジェクトのアルバムの PDF には写真が入らない（PR 6c まで。pdfJob は 0 件を固める）。
+ * プロジェクト: プロジェクトに入れた記事（social_ai_project_links の link_type=post）の公開済みで、
+ *   グループの無い Post・プロジェクトと同じグループの Post・だれでも読める Post のどれか
+ *   （ほかの家族・非公開グループの Post をリンクしても、プロジェクトの人には見せない）。
+ * それ以外（範囲の無い行）: 何も返さない（閉じて失敗する）。
  */
 const viewablePostIds = async (knex, album, postIds) => {
     const ids = [...new Set((postIds || []).map(String).filter(isId))];
@@ -64,17 +89,95 @@ const viewablePostIds = async (knex, album, postIds) => {
         query.whereIn('posts.id', function postsWithEventTag() {
             this.select('post_id').from('posts_tags').where('tag_id', album.event_tag_id);
         });
+    } else if (album.project_id && isId(album.project_id)) {
+        const project = await knex('social_ai_projects').where({id: album.project_id}).first('id', 'group_id');
+        if (!project) {
+            return new Set();
+        }
+        query.where('posts.type', 'post')
+            .whereIn('posts.id', function postsLinkedToProject() {
+                this.select('link_id').from('social_ai_project_links')
+                    .where({project_id: album.project_id, link_type: 'post'});
+            })
+            .where(function postsTheProjectMayShow() {
+                this.whereNull('posts.group_id');
+                if (project.group_id) {
+                    this.orWhere('posts.group_id', project.group_id);
+                }
+                this.orWhere(function publiclyReadable() {
+                    wherePubliclyReadablePost(this, 'posts', VIEWABLE_POST_STATUSES);
+                });
+            });
     } else {
         return new Set();
     }
     return new Set((await query.distinct().pluck('posts.id')).map(String));
 };
 
+/**
+ * プロジェクトの画像。ギャラリーの GET /social/gallery/project がアルバムを作った人（owner_id）に見せる行と同じ決まり
+ * （utils/project-gallery-scope.js を共に使う。写さない）:
+ * - owner_scope が chart_jobs かジョブの成果物の種類（content_bundles・media_jobs・deepzoom・news_jobs・video_jobs）
+ * - 作った人のもの（自分で上げた・自分のジョブ）か、そのプロジェクトのジョブの行（media・content bundle・deep zoom は
+ *   上げた人とジョブの人が同じもの）か、消したジョブの行でプロジェクトの印のあるもの
+ * - そのプロジェクトのもの（project_id の印か、そのプロジェクトのジョブ）
+ * - 画像（asset_type=image）だけ。物件の写真（estate_property_media）は入れない。
+ * 家族・イベントのアルバム・範囲の無い行には何も返さない。消した行は返らない（＝もう使えない → stale）。
+ * ほかの人が直に上げた画像は、その人の一覧にしか出ないので入れない（作った人が選べなかったもの）。
+ */
+const viewableGalleryIds = async (knex, album, galleryIds) => {
+    const ids = [...new Set((galleryIds || []).map(String).filter(isId))];
+    const projectId = album && album.project_id && isId(album.project_id) ? String(album.project_id) : null;
+    if (!ids.length || !projectId) {
+        return new Set();
+    }
+    const project = await knex('social_ai_projects').where({id: projectId}).first('id');
+    if (!project) {
+        return new Set();
+    }
+    const ownerId = isId(album.owner_id) ? String(album.owner_id) : null;
+    const rows = await knex('social_media_assets as sma')
+        .whereIn('sma.id', ids)
+        .where('sma.asset_type', 'image')
+        .where(function projectListingScopes() {
+            this.where('sma.owner_scope', 'chart_jobs');
+            projectGallery.orWhereJobOwnerScopes.call(this);
+        })
+        .where(function shownInTheProjectListing() {
+            if (ownerId) {
+                projectGallery.whereOwnedBy.call(this, ownerId);
+            } else {
+                this.whereRaw('1 = 0');
+            }
+            projectGallery.orWhereMadeForProject.call(this, projectId);
+        })
+        .whereNotExists(function notEstateMedia() {
+            this.select(1).from('estate_property_media as epm').whereRaw('epm.media_id = sma.id');
+        })
+        .where(function inProject() {
+            projectGallery.whereInProject.call(this, projectId);
+        })
+        .distinct()
+        .pluck('sma.id');
+    return new Set(rows.map(String));
+};
+
+/**
+ * アルバムの範囲で、今も見られる写真の出どころ（Post の id と `gallery:<id>`）。
+ * filterContentForPosts にそのまま渡せる（写真の postId と比べる）。
+ */
+const viewableSourceIds = async (knex, album, sourceIds) => {
+    const sources = [...new Set((sourceIds || []).map(String).filter(isSourceId))];
+    const posts = await viewablePostIds(knex, album, sources.filter(isId));
+    const gallery = await viewableGalleryIds(knex, album, sources.map(galleryIdOf).filter(Boolean));
+    return new Set([...posts, ...[...gallery].map(id => `${GALLERY_SOURCE_PREFIX}${id}`)]);
+};
+
 // 写真・Post 以外で、絞った content に残す欄（front の lib/album/content.ts の AlbumContent）
 const CONTENT_FIELDS = ['version', 'template', 'paper', 'look', 'seed', 'title', 'subtitle', 'backCoverText', 'captionAll', 'coverPhotoId'];
 
 /**
- * 印刷用のページに渡す content（JSON の文字）を、見られる Post の写真だけに絞る。
+ * 印刷用のページに渡す content（JSON の文字）を、見られる出どころ（Post の id・`gallery:<id>`）の写真だけに絞る。
  * 外した Post の id・写真の URL・直した文を返さない（写真の id も `<post id>:<n>` なので、表紙・ページの固定からも外す）。
  * 読めない content は空の写真にする。
  */
@@ -166,10 +269,14 @@ module.exports = {
     ACTIVE_STATUSES,
     isId,
     nowSql,
+    GALLERY_SOURCE_PREFIX,
+    galleryIdOf,
     parseContent,
     photosOfContent,
     filterContentForPosts,
-    parsePostIds,
+    parseSourceIds,
     viewablePostIds,
+    viewableGalleryIds,
+    viewableSourceIds,
     enqueueAlbumCleanup
 };
