@@ -18,7 +18,7 @@ const messages = {
     invalidJobId: '`id` is required.',
     invalidTransition: 'The requested job transition is not allowed.',
     heldByOther: 'This DZI job is not held by this worker.',
-    workerOnly: 'Only the deepzoom worker may update this DZI job.',
+    workerOnly: 'Only the deepzoom worker may claim or update DZI jobs.',
     albumSourceNotAllowed: 'album-pdf: sources are made by the album PDF job only.',
     albumJobBeingRemoved: 'This album zoom job is being removed.'
 };
@@ -37,6 +37,7 @@ const assertAlbumRowAccess = (frame, row) => {
         throw new errors.NotFoundError({message: tpl(messages.notFound)});
     }
 };
+// DZI の worker の約束: claim・progress・complete・fail は integration（deepzoom worker）だけ。人のセッションは 403。
 // DZI の worker の約束（progress・complete・fail と、アルバムの DZI の DELETE。ふつうの DZI もアルバムの DZI も同じ）:
 // 通るのは integration の鍵で、claim した worker（worker id が行の claim_worker_id と同じ・claim の応答だけで渡した鍵 claim_token が同じ）で、
 // lease（claim_expires_at）がまだ切れていないときだけ。worker id は推測できるので、鍵が本当の確かめ。行を読んだときに確かめ、UPDATE・DELETE の where にも同じ条件を入れる
@@ -64,7 +65,7 @@ const holds = (row, workerId, token) => Boolean(workerId && token && row.claim_w
 
 /**
  * progress・complete・fail の前の確かめ（上の約束）。
- * 返すのは update の where に足す関数（ふつうの DZI は何も足さない）。
+ * 返すのは、どの DZI の UPDATE にも足す where の関数（status=running と、claim した worker・鍵・切れていない lease の条件）。
  */
 const assertWorkerCanUpdate = (frame, row, payload = {}) => {
     assertAlbumRowAccess(frame, row);
@@ -806,13 +807,18 @@ const controller = {
     claim: {
         permissions: false,
         async query(frame) {
+            // claim は integration（deepzoom worker）だけ。進める・終える（progress・complete・fail）が integration だけなので、
+            // 人のセッションが取ると running のまま lease が切れるまで止まる
+            if (!getCurrentIntegrationId(frame)) {
+                throw new errors.NoPermissionError({message: tpl(messages.workerOnly)});
+            }
             const knex = models.Base.knex;
             const payloadInput = getActionPayload(frame);
             // @ts-ignore
             const workerId = payloadInput.worker_id || frame.options?.worker_id || 'runner';
             const claimTtlSeconds = Number(payloadInput.claim_ttl_seconds || 300);
             // アルバムの DZI（と removing）は、album: true と言った integration の worker にだけ渡す
-            const albumWorker = Boolean(getCurrentIntegrationId(frame)) && [true, 'true', 1, '1'].includes(payloadInput.album);
+            const albumWorker = [true, 'true', 1, '1'].includes(payloadInput.album);
             const nowDate = new Date();
             const expiresAt = new Date(nowDate.getTime() + claimTtlSeconds * 1000);
             const now = nowMySql();
@@ -1108,10 +1114,13 @@ const controller = {
                 .where('djp.project_id', projectId)
                 .select('j.*', 'djp.created_at as linked_at')
                 .orderBy('djp.created_at', 'desc');
-            // 鍵は claim の応答だけ（行を丸ごと返すので外す）
+            // 鍵は claim の応答だけ（行を丸ごと返すので外す）。アルバムの DZI は worker id も出さない（read と同じ）
             return {data: rows.map((row) => {
                 const copy = {...row};
                 delete copy.claim_token;
+                if (copy.album_id) {
+                    copy.claim_worker_id = null;
+                }
                 return copy;
             }), meta: {}};
         }

@@ -171,7 +171,7 @@ describe('Social AI DZI jobs endpoint: album zoom jobs', function () {
             const first = await api.claim.query(worker({worker_id: 'old'}));
             assert.equal(first.id, STAFF_JOB);
             assert.deepEqual(await api.claim.query(worker({worker_id: 'old'})), []);
-            assert.deepEqual(await api.claim.query(staff({worker_id: 'user', album: true})), []);
+            await rejects(api.claim.query(staff({worker_id: 'user', album: true})), 'NoPermissionError');
             assert.equal((await database('social_ai_dzi_jobs').where({id: ALBUM_JOB}).first()).status, 'queued');
         });
 
@@ -379,6 +379,24 @@ describe('Social AI DZI jobs endpoint: album zoom jobs', function () {
             const listed = await api.listByProject.query(worker({}, {id: 'ffffffffffffffffffffff22'}));
             assert.equal(listed.data.length, 1);
             assert.equal(listed.data[0].id, STAFF_JOB);
+            assert.equal(listed.data[0].claim_token, undefined);
+            await database('social_ai_dzi_job_projects').del();
+        });
+
+        it('claim は integration だけ。人（staff のセッション）は取れない（取っても進められず running のまま止まるので）', async function () {
+            await rejects(api.claim.query(staff({worker_id: 'user'})), 'NoPermissionError');
+            const stored = await database('social_ai_dzi_jobs').where({id: STAFF_JOB}).first();
+            assert.equal(stored.status, 'queued');
+            assert.equal(stored.claim_worker_id, null);
+            assert.equal(stored.claim_token, null);
+        });
+
+        it('listByProject はアルバムの DZI の worker id を出さない', async function () {
+            await database('social_ai_dzi_jobs').where({id: ALBUM_JOB}).update({claim_worker_id: 'album-worker', claim_token: 't'});
+            await database('social_ai_dzi_job_projects').insert({id: 'ffffffffffffffffffffff23', dzi_job_id: ALBUM_JOB, project_id: 'ffffffffffffffffffffff24', created_at: '2026-12-13 00:00:00'});
+            const listed = await api.listByProject.query(worker({}, {id: 'ffffffffffffffffffffff24'}));
+            assert.equal(listed.data[0].id, ALBUM_JOB);
+            assert.equal(listed.data[0].claim_worker_id, null);
             assert.equal(listed.data[0].claim_token, undefined);
             await database('social_ai_dzi_job_projects').del();
         });
