@@ -219,11 +219,10 @@ const SocialGroup = ghostBookshelf.Model.extend({
      * When deleting a group, we move all posts in this group to Trash group.
      * And Trash group can not be deleted.
      * @param {*} model 
-     * @param {*} attrs 
      * @param {*} options 
      * @returns 
      */
-    async onDestroying(model, attrs, options) {
+    async onDestroying(model, options) {
         logging.info(`SocialGroup.onDestroying: ${model.id}, ${JSON.stringify(model.toJSON())}`);
 
         if (model.get('group_name') === 'Trash') {
@@ -234,7 +233,8 @@ const SocialGroup = ghostBookshelf.Model.extend({
         // @ts-ignore
         // 呼んだ側のトランザクションの中で読む・書く（social-groups の destroy はアルバムの片付けと一緒に消す。
         // SQLite は接続が 1 つなので、外で読むとトランザクションを待って止まる）
-        const transacting = options && options.transacting ? {transacting: options.transacting} : {};
+        // Bookshelf の destroying は (model, options)（models/user.js と同じ）
+        const transacting = options?.transacting ? {transacting: options.transacting} : {};
         const trashGroup = await SocialGroup.findOne({ group_name: 'Trash' }, transacting);
         if (!trashGroup) {
             logging.warn(`Trash group not found. Don't move posts in deleted group to Trash`);

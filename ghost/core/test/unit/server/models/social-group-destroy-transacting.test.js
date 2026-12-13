@@ -39,7 +39,8 @@ describe('Unit: models/social-groups onDestroying の transacting', function () 
             return qb;
         });
 
-        await models.SocialGroup.prototype.onDestroying(group({id: 'g1', group_name: 'family'}), {}, {transacting: trx});
+        // Bookshelf の destroying は (model, options) で呼ぶ（models/user.js の onDestroying と同じ）
+        await models.SocialGroup.prototype.onDestroying(group({id: 'g1', group_name: 'family'}), {transacting: trx});
 
         assert.equal(findOne.firstCall.args[1].transacting, trx);
         assert.equal(calls.table, 'posts');
@@ -49,6 +50,6 @@ describe('Unit: models/social-groups onDestroying の transacting', function () 
     });
 
     it('Trash のグループは消せない', async function () {
-        await assert.rejects(models.SocialGroup.prototype.onDestroying(group({id: 'trash', group_name: 'Trash'}), {}, {}), /Trash/);
+        await assert.rejects(models.SocialGroup.prototype.onDestroying(group({id: 'trash', group_name: 'Trash'}), {}), /Trash/);
     });
 });

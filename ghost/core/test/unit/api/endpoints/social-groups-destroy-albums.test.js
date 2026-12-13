@@ -6,6 +6,7 @@ const commands = require('../../../../core/server/data/schema/commands');
 const schema = require('../../../../core/server/data/schema/schema');
 
 const endpointPath = require.resolve('../../../../core/server/api/endpoints/social-groups');
+const albumJobs = require('../../../../core/server/api/endpoints/utils/photo-album-jobs');
 
 // 家族のグループを消すと、social_photo_albums の行は外部キー（cascadeDelete）で消える。そのままでは
 // アルバムの口・プロジェクトの口のような片付け（enqueueAlbumCleanup）が走らず、S3 の PDF（albums/<id>/）と
@@ -58,7 +59,7 @@ describe('social-groups destroy: 家族のアルバムの PDF・DZI のタイル
 
     before(async function () {
         database = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
-        for (const table of ['social_photo_albums', 'social_ai_album_jobs', 'social_ai_dzi_jobs']) {
+        for (const table of ['social_groups', 'social_photo_albums', 'social_ai_album_jobs', 'social_ai_dzi_jobs']) {
             const columns = Object.fromEntries(Object.entries(schema[table])
                 .map(([key, value]) => [key, value && value.references ? {...value, references: undefined, cascadeDelete: undefined, setNullDelete: undefined} : value]));
             await commands.createTable(table, database, columns);
@@ -120,6 +121,26 @@ describe('social-groups destroy: 家族のアルバムの PDF・DZI のタイル
         const jobs = await database('social_ai_album_jobs').select('album_id', 'action', 'status');
         assert.deepEqual(jobs, [{album_id: A_RENDERING, action: 'render', status: 'running'}]);
         assert.deepEqual(await database('social_ai_dzi_jobs').orderBy('id').pluck('status'), ['completed', 'completed']);
+    });
+
+    it('アルバムを読む前にグループの行を握る（同時に作られたアルバムを cascade が片付けなしで消さない）', async function () {
+        const sqls = [];
+        const record = query => sqls.push(query.sql);
+        database.on('query', record);
+        try {
+            await database.transaction(trx => albumJobs.removeGroupAlbums(trx, GROUP));
+        } finally {
+            database.off('query', record);
+        }
+        const lock = sqls.findIndex(sql => /from [`"]social_groups[`"]/i.test(sql));
+        const read = sqls.findIndex(sql => /from [`"]social_photo_albums[`"]/i.test(sql));
+        assert.ok(lock >= 0 && lock < read, sqls.join('\n'));
+        // MySQL では FOR UPDATE（アルバムを作る insert は外部キーの確かめでこの行を待ち、グループが消えたら失敗する）。
+        // SQLite は書き込みが 1 つずつなので付けない（knex が警告を出すだけ）
+        const mysql = knex({client: 'mysql2'});
+        assert.match(albumJobs.groupLockQuery(mysql, GROUP).toSQL().sql, /for update$/i);
+        assert.doesNotMatch(albumJobs.groupLockQuery(database, GROUP).toSQL().sql, /for update/i);
+        await mysql.destroy();
     });
 
     it('アルバムの無いグループもこれまでどおり消せる', async function () {

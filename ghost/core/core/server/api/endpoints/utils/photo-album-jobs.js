@@ -245,6 +245,16 @@ const enqueueAlbumCleanup = async (knex, albums) => {
 };
 
 /**
+ * グループの行を握る問い合わせ（MySQL は FOR UPDATE。SQLite は書き込みが 1 つずつなので付けない＝knex の警告を出さない）。
+ * @param {import('knex').Knex} knex  トランザクション
+ * @param {string} groupId
+ */
+const groupLockQuery = (knex, groupId) => {
+    const query = knex('social_groups').where({id: groupId}).first('id');
+    return /sqlite/i.test(String(knex.client?.config?.client || '')) ? query : query.forUpdate();
+};
+
+/**
  * 家族のグループを消すとき: そのグループのアルバムに片付けを置いて（enqueueAlbumCleanup）、行を消す。
  * social_photo_albums.group_id は外部キー（cascadeDelete）なので、グループの行を消すと片付けなしで消えてしまう
  * （S3 の PDF と DZI のタイルが残る）。グループを消すのと同じトランザクションで、先に呼ぶ。
@@ -256,6 +266,9 @@ const removeGroupAlbums = async (knex, groupId) => {
     if (!isId(groupId)) {
         return 0;
     }
+    // 先にグループの行を握る。同じ時にアルバムを作る insert は、外部キーの確かめでこの行を待ち、
+    // グループが消えた後は失敗する（読んだ後に作られたアルバムを cascade が片付けなしで消さない）
+    await groupLockQuery(knex, groupId);
     const albums = await knex(ALBUMS_TABLE).where({group_id: groupId}).select('id', 'pdf_key');
     if (!albums.length) {
         return 0;
@@ -304,5 +317,6 @@ module.exports = {
     viewableGalleryIds,
     viewableSourceIds,
     enqueueAlbumCleanup,
-    removeGroupAlbums
+    removeGroupAlbums,
+    groupLockQuery
 };
