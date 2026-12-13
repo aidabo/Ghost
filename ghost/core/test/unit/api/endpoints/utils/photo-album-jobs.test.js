@@ -26,9 +26,9 @@ describe('photo-album-jobs: viewablePostIds', function () {
 
     before(async function () {
         db = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
-        for (const table of ['posts', 'posts_tags']) {
+        for (const table of ['posts', 'posts_tags', 'social_ai_projects', 'social_ai_project_links']) {
             const columns = Object.fromEntries(Object.entries(schema[table])
-                .map(([key, value]) => [key, value && value.references ? {...value, references: undefined, cascadeDelete: undefined} : value]));
+                .map(([key, value]) => [key, value && value.references ? {...value, references: undefined, cascadeDelete: undefined, setNullDelete: undefined} : value]));
             await commands.createTable(table, db, columns);
         }
         const now = '2026-12-13 00:00:00';
@@ -44,6 +44,7 @@ describe('photo-album-jobs: viewablePostIds', function () {
             post(P_EVENT_PAGE, {type: 'page'})
         ]);
         const tag = (n, postId, tagId) => ({id: `fffffffffffffffffffffff${n}`, post_id: postId, tag_id: tagId, sort_order: 0});
+        await db('social_ai_projects').insert({id: PROJECT, name: 'p', status: 'draft', created_at: now, created_by: 'u', updated_at: now, updated_by: 'u'});
         await db('posts_tags').insert([tag(1, P_EVENT_PUBLIC, EVENT_TAG), tag(2, P_EVENT_MEMBERS, EVENT_TAG), tag(3, P_PUBLIC_OTHER_TAG, OTHER_TAG), tag(4, P_EVENT_PRIVATE_GROUP, EVENT_TAG), tag(5, P_EVENT_PAGE, EVENT_TAG)]);
     });
 
@@ -62,9 +63,140 @@ describe('photo-album-jobs: viewablePostIds', function () {
         assert.deepEqual(await ids({event_tag_id: EVENT_TAG}), [P_EVENT_PUBLIC]);
     });
 
-    it('範囲の無いアルバム（プロジェクト・壊れた行）は何も読ませない（PR 6c で決める）', async function () {
-        assert.deepEqual(await ids({project_id: PROJECT}), []);
+    it('範囲の無いアルバム（壊れた行）・無いプロジェクトは何も読ませない', async function () {
         assert.deepEqual(await ids({}), []);
+        assert.deepEqual(await ids({project_id: 'ccccccccccccccccccccccc9'}), []);
+    });
+
+    it('プロジェクト: リンクが無ければ何も読ませない', async function () {
+        assert.deepEqual(await ids({project_id: PROJECT}), []);
+    });
+});
+
+// プロジェクトのアルバム（memory-album-plan §9「プロジェクトから」・PR 6c）の写真の元:
+// プロジェクトに入れた記事（link_type=post）と、プロジェクトのギャラリーの画像（`gallery:<asset id>`）。
+describe('photo-album-jobs: プロジェクトのアルバムの写真の元', function () {
+    let db;
+    const PROJ = 'ccccccccccccccccccccccc1';
+    const PROJ_FAMILY = 'ccccccccccccccccccccccc2'; // FAMILY のグループのプロジェクト
+    const OTHER_PROJ = 'ccccccccccccccccccccccc3';
+    const P_NO_GROUP = 'dddddddddddddddddddddd11'; // グループの無い Post（リンクあり）
+    const P_DRAFT = 'dddddddddddddddddddddd12'; // 下書き（リンクあり）
+    const P_FAMILY_LINKED = 'dddddddddddddddddddddd13'; // FAMILY の Post（リンクあり）
+    const P_NOT_LINKED = 'dddddddddddddddddddddd14'; // リンクなし
+    const P_PUBLIC_GROUP = 'dddddddddddddddddddddd15'; // ほかのグループのだれでも読める Post（リンクあり）
+    const P_PAGE = 'dddddddddddddddddddddd16'; // ページ（リンクあり）
+    const G_DIRECT = 'aaaaaaaaaaaaaaaaaaaaab01'; // project_id の付いた画像
+    const G_JOB = 'aaaaaaaaaaaaaaaaaaaaab02'; // プロジェクトの chart ジョブの画像
+    const G_VIDEO = 'aaaaaaaaaaaaaaaaaaaaab03'; // project_id の付いたビデオ
+    const G_OTHER = 'aaaaaaaaaaaaaaaaaaaaab04'; // ほかのプロジェクトの画像
+    const G_ESTATE = 'aaaaaaaaaaaaaaaaaaaaab05'; // 物件の写真
+    const G_DZI = 'aaaaaaaaaaaaaaaaaaaaab06'; // プロジェクトの deep zoom ジョブの画像
+    const CHART_JOB = 'aaaaaaaaaaaaaaaaaaaaac01';
+    const DZI_JOB = 'aaaaaaaaaaaaaaaaaaaaac02';
+    const POSTS = [P_NO_GROUP, P_DRAFT, P_FAMILY_LINKED, P_NOT_LINKED, P_PUBLIC_GROUP, P_PAGE, P_FAMILY];
+    const GALLERY = [G_DIRECT, G_JOB, G_VIDEO, G_OTHER, G_ESTATE, G_DZI];
+
+    before(async function () {
+        db = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
+        const tables = ['posts', 'posts_tags', 'social_ai_projects', 'social_ai_project_links', 'social_media_assets', 'estate_property_media',
+            'social_ai_chart_jobs', 'social_ai_content_bundle_jobs', 'social_ai_media_jobs', 'social_ai_news_jobs', 'social_ai_video_jobs', 'social_ai_dzi_job_projects'];
+        for (const table of tables) {
+            const columns = Object.fromEntries(Object.entries(schema[table])
+                .map(([key, value]) => [key, value && value.references ? {...value, references: undefined, cascadeDelete: undefined, setNullDelete: undefined} : value]));
+            await commands.createTable(table, db, columns);
+        }
+        const now = '2026-12-13 00:00:00';
+        const post = (id, extra) => ({id, uuid: `00000000-0000-4000-8000-0000000001${id.slice(-2)}`, title: id, slug: id, status: 'published', visibility: 'members', type: 'post', group_id: null, public_post: true, created_at: now, created_by: 'u', email_recipient_filter: 'all', show_title_and_feature_image: true, ...extra});
+        await db('posts').insert([
+            post(P_NO_GROUP),
+            post(P_DRAFT, {status: 'draft'}),
+            post(P_FAMILY_LINKED, {group_id: FAMILY, public_post: false}),
+            post(P_NOT_LINKED),
+            post(P_PUBLIC_GROUP, {group_id: OTHER_FAMILY, visibility: 'public', public_post: true}),
+            post(P_PAGE, {type: 'page'}),
+            post(P_FAMILY, {group_id: OTHER_FAMILY, public_post: false})
+        ]);
+        const proj = (id, groupId) => ({id, name: id, status: 'draft', user_id: 'u', group_id: groupId, created_at: now, created_by: 'u', updated_at: now, updated_by: 'u'});
+        await db('social_ai_projects').insert([proj(PROJ, null), proj(PROJ_FAMILY, FAMILY), proj(OTHER_PROJ, null)]);
+        let n = 0;
+        const link = (projectId, linkId, type = 'post') => ({id: `fffffffffffffffffffff${String(n += 1).padStart(3, '0')}`, project_id: projectId, link_type: type, link_id: linkId, created_at: now});
+        await db('social_ai_project_links').insert([
+            ...[P_NO_GROUP, P_DRAFT, P_FAMILY_LINKED, P_PUBLIC_GROUP, P_PAGE, P_FAMILY].map(id => link(PROJ, id)),
+            ...[P_NO_GROUP, P_FAMILY_LINKED, P_FAMILY].map(id => link(PROJ_FAMILY, id)),
+            link(PROJ, P_NOT_LINKED, 'stackpage')
+        ]);
+        const asset = (id, extra) => ({id, storage_key: `k/${id}`, storage_url: `https://cdn/${id}.jpg`, asset_type: 'image', owner_scope: 'chart_jobs', created_at: now, ...extra});
+        await db('social_media_assets').insert([
+            asset(G_DIRECT, {project_id: PROJ, display_name: '海の写真'}),
+            asset(G_JOB, {chart_job_id: CHART_JOB}),
+            asset(G_VIDEO, {project_id: PROJ, asset_type: 'video'}),
+            asset(G_OTHER, {project_id: OTHER_PROJ}),
+            asset(G_ESTATE, {project_id: PROJ}),
+            asset(G_DZI, {dzi_job_id: DZI_JOB})
+        ]);
+        await db('social_ai_chart_jobs').insert({id: CHART_JOB, project_id: PROJ, created_at: now, created_by: 'u', updated_at: now, updated_by: 'u'});
+        await db('social_ai_dzi_job_projects').insert({id: 'aaaaaaaaaaaaaaaaaaaaad01', dzi_job_id: DZI_JOB, project_id: PROJ, created_at: now});
+        await db('estate_property_media').insert({id: 'aaaaaaaaaaaaaaaaaaaaad02', property_id: 'p', media_id: G_ESTATE, created_at: now});
+    });
+
+    after(async function () {
+        await db.destroy();
+    });
+
+    it('記事: リンクした公開済みの Post で、グループの無い・同じグループ・だれでも読めるものだけ', async function () {
+        assert.deepEqual([...await albumJobs.viewablePostIds(db, {project_id: PROJ}, POSTS)].sort(), [P_NO_GROUP, P_PUBLIC_GROUP].sort());
+        assert.deepEqual([...await albumJobs.viewablePostIds(db, {project_id: PROJ_FAMILY}, POSTS)].sort(), [P_NO_GROUP, P_FAMILY_LINKED].sort());
+    });
+
+    it('ギャラリー: そのプロジェクトの画像だけ（ビデオ・ほかのプロジェクト・物件の写真は入れない）', async function () {
+        assert.deepEqual([...await albumJobs.viewableGalleryIds(db, {project_id: PROJ}, GALLERY)].sort(), [G_DIRECT, G_JOB, G_DZI].sort());
+        assert.deepEqual([...await albumJobs.viewableGalleryIds(db, {project_id: OTHER_PROJ}, GALLERY)], [G_OTHER]);
+    });
+
+    it('家族・イベントのアルバムではギャラリーの画像を読ませない', async function () {
+        assert.deepEqual([...await albumJobs.viewableGalleryIds(db, {group_id: FAMILY}, GALLERY)], []);
+        assert.deepEqual([...await albumJobs.viewableGalleryIds(db, {event_tag_id: EVENT_TAG}, GALLERY)], []);
+        const sources = [P_FAMILY_LINKED, `gallery:${G_DIRECT}`];
+        assert.deepEqual([...await albumJobs.viewableSourceIds(db, {group_id: FAMILY}, sources)], [P_FAMILY_LINKED]);
+    });
+
+    it('viewableSourceIds: Post の id と gallery:<id> をまとめて返す・知らない形は捨てる', async function () {
+        const sources = [P_NO_GROUP, P_DRAFT, `gallery:${G_DIRECT}`, `gallery:${G_VIDEO}`, 'gallery:../x', 'nope'];
+        assert.deepEqual([...await albumJobs.viewableSourceIds(db, {project_id: PROJ}, sources)].sort(), [P_NO_GROUP, `gallery:${G_DIRECT}`].sort());
+    });
+
+    it('画像の行を消すと見られなくなる（PDF を配らない → stale）', async function () {
+        await db('social_media_assets').where({id: G_JOB}).del();
+        assert.deepEqual([...await albumJobs.viewableGalleryIds(db, {project_id: PROJ}, [G_JOB])], []);
+    });
+});
+
+describe('photo-album-jobs: 写真の元の形', function () {
+    const A = 'dddddddddddddddddddddd01';
+    const G = 'aaaaaaaaaaaaaaaaaaaaab01';
+
+    it('photosOfContent: Post の id とギャラリーの画像を分ける（数は写真の数）', function () {
+        const text = JSON.stringify({photos: [
+            {id: `${A}:0`, url: 'u', postId: A},
+            {id: `${A}:1`, url: 'v', postId: A},
+            {id: `gallery:${G}`, url: 'w', postId: `gallery:${G}`},
+            {id: 'x', url: 'x', postId: 'gallery:bad'},
+            {id: 'y', url: 'y'}
+        ]});
+        assert.deepEqual(albumJobs.photosOfContent(text), {photoCount: 5, postIds: [A], galleryIds: [G], sourceIds: [A, `gallery:${G}`]});
+    });
+
+    it('parseSourceIds: 前のジョブ（Post の id だけ）も新しいジョブ（gallery: 付き）も読む', function () {
+        assert.deepEqual(albumJobs.parseSourceIds(JSON.stringify([A])), [A]);
+        assert.deepEqual(albumJobs.parseSourceIds(JSON.stringify([A, `gallery:${G}`, 'gallery:zz', 1])), [A, `gallery:${G}`]);
+        assert.deepEqual(albumJobs.parseSourceIds('oops'), []);
+    });
+
+    it('filterContentForPosts: 見られるギャラリーの画像は残し、見られないものは外す', function () {
+        const text = JSON.stringify({photos: [{id: `gallery:${G}`, url: 'w', postId: `gallery:${G}`}, {id: 'gallery:aaaaaaaaaaaaaaaaaaaaab09', url: 'z', postId: 'gallery:aaaaaaaaaaaaaaaaaaaaab09'}]});
+        const result = JSON.parse(albumJobs.filterContentForPosts(text, new Set([`gallery:${G}`])));
+        assert.deepEqual(result.photos.map(photo => photo.url), ['w']);
     });
 });
 

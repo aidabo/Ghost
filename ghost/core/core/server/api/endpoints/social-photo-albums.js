@@ -17,7 +17,9 @@ const albumJobs = require('./utils/photo-album-jobs');
 //   プロジェクト: プロジェクトを見られる人が読む・直せる人が作る・直す・消す（social-ai-projects と同じ判定）。
 // - pdf_key・video_key・状態 rendering / ready / stale は後のジョブが書く。ここからは変えられない。
 // - PDF のジョブ（§7 のやり方 B・PR 4）: 作る（pdfJob）は直せる人。PDF を開く前の確かめ（pdf）は見られる人。
-//   PDF の写真の元の Post が 1 つでも見られなくなっていたら PDF を渡さず、状態を stale にする。
+//   PDF の写真の元（Post・プロジェクトのギャラリーの画像）が 1 つでも見られなくなっていたら PDF を渡さず、状態を stale にする。
+//   写真の元の決まりは utils/photo-album-jobs.js（viewableSourceIds）。プロジェクトのアルバム（PR 6c）は、
+//   プロジェクトに入れた記事の写真と、プロジェクトのギャラリーの画像（content では postId が `gallery:<asset id>`）。
 //   ジョブの worker の口は social-ai-album-jobs.js。アルバムを消すと、片付けのジョブを置いて worker が PDF を消す。
 
 const TABLE = 'social_photo_albums';
@@ -48,8 +50,7 @@ const message = {
     statusNotEditable: 'status can only be set to draft here.',
     eventPublishedOnlyEvent: 'event_published is only for event albums.',
     tooManyPhotos: (kind, limit) => `A ${kind} album can have up to ${limit} photos.`,
-    contentInvalid: 'The album content could not be read.',
-    pdfNotYet: 'PDFs of project albums are not available yet.'
+    contentInvalid: 'The album content could not be read.'
 };
 
 const nowSql = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -203,6 +204,7 @@ const latestRenderJob = album => models.Base.knex(albumJobs.JOBS_TABLE)
  * 匿名の約束: 返すのは載せた（event_published）イベントのアルバムだけで、欄は下のものだけ。
  * pdf_key・video_key（S3 の公開しない key）・owner_id・group_id・project_id は返さない。
  * content は、だれでも読める Post（viewable）の写真だけに絞ったもの。PDF は /pdf の口が確かめてから渡す。
+ * （匿名で読めるのはイベントのアルバムだけなので、ギャラリーの画像（プロジェクト）はここに来ない）
  */
 const formatPublicAlbum = (row, viewable) => ({
     id: row.id,
@@ -220,15 +222,15 @@ const formatPublicAlbum = (row, viewable) => ({
 
 const formatAlbumFor = async (cache, row, userId) => {
     if (!userId) {
-        const {postIds} = albumJobs.photosOfContent(row.content);
-        return formatPublicAlbum(row, await albumJobs.viewablePostIds(models.Base.knex, row, postIds));
+        const {sourceIds} = albumJobs.photosOfContent(row.content);
+        return formatPublicAlbum(row, await albumJobs.viewableSourceIds(models.Base.knex, row, sourceIds));
     }
     const album = formatAlbum(row);
     if (await canWrite(cache, row, userId)) {
         return album;
     }
-    const {postIds} = albumJobs.photosOfContent(row.content);
-    const viewable = await albumJobs.viewablePostIds(models.Base.knex, row, postIds);
+    const {sourceIds} = albumJobs.photosOfContent(row.content);
+    const viewable = await albumJobs.viewableSourceIds(models.Base.knex, row, sourceIds);
     return {...album, content: albumJobs.filterContentForPosts(row.content, viewable)};
 };
 
@@ -572,21 +574,17 @@ const controller = {
             const {row, userId} = await loadForChange(frame);
             const knex = models.Base.knex;
             const payload = frame.data?.socialphotoalbums?.[0] || frame.data || {};
-            // プロジェクトのアルバムの写真の決まりは PR 6c。それまでは写真の入らない PDF を作らない
-            if (!row.group_id && !row.event_tag_id) {
-                throw new errors.ValidationError({message: message.pdfNotYet});
-            }
             if (!albumJobs.parseContent(row.content)) {
                 throw new errors.ValidationError({message: message.contentInvalid});
             }
-            const {photoCount, postIds} = albumJobs.photosOfContent(row.content);
+            const {photoCount, sourceIds} = albumJobs.photosOfContent(row.content);
             const limit = albumJobs.ALBUM_PHOTO_LIMITS[row.kind] || albumJobs.ALBUM_PHOTO_LIMITS.book;
             if (photoCount > limit) {
                 throw new errors.ValidationError({message: message.tooManyPhotos(row.kind, limit)});
             }
-            // 今も見られる Post だけを固める（印刷用のページはこの中だけを読む。見られない写真は外れる）
-            const viewable = await albumJobs.viewablePostIds(knex, row, postIds);
-            const frozen = postIds.filter(id => viewable.has(id));
+            // 今も見られる写真の元（Post・ギャラリーの画像）だけを固める（印刷用のページはこの中だけを読む。見られない写真は外れる）
+            const viewable = await albumJobs.viewableSourceIds(knex, row, sourceIds);
+            const frozen = sourceIds.filter(id => viewable.has(id));
             const job = await knex.transaction(async (trx) => {
                 // 同時に押されても 1 つだけ作る: アルバムの行を押さえてから、動いているジョブを確かめる
                 // （MySQL の既定の分離では、押さえないと 2 つの要求が両方「無い」と見て両方作る）
@@ -644,11 +642,11 @@ const controller = {
             let status = row.status;
             let pdfKey = null;
             if (status === 'ready' && row.pdf_key) {
-                // PDF を作ったジョブが固めた Post（無ければ今の content の Post）
+                // PDF を作ったジョブが固めた写真の元（無ければ今の content の写真の元）
                 const made = await knex(albumJobs.JOBS_TABLE).where({album_id: row.id, pdf_key: row.pdf_key}).first();
-                const postIds = made ? albumJobs.parsePostIds(made.post_ids) : albumJobs.photosOfContent(row.content).postIds;
-                const viewable = await albumJobs.viewablePostIds(knex, row, postIds);
-                if (postIds.every(id => viewable.has(id))) {
+                const sourceIds = made ? albumJobs.parseSourceIds(made.post_ids) : albumJobs.photosOfContent(row.content).sourceIds;
+                const viewable = await albumJobs.viewableSourceIds(knex, row, sourceIds);
+                if (sourceIds.every(id => viewable.has(id))) {
                     pdfKey = row.pdf_key;
                 } else {
                     status = 'stale';

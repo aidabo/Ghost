@@ -79,7 +79,9 @@ describe('Social photo albums endpoint', function () {
 
     before(async function () {
         database = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
-        for (const table of ['users', 'tags', 'posts', 'posts_tags', 'social_groups', 'social_group_members', 'social_ai_projects', 'social_photo_albums', 'social_ai_album_jobs']) {
+        for (const table of ['users', 'tags', 'posts', 'posts_tags', 'social_groups', 'social_group_members', 'social_ai_projects', 'social_photo_albums', 'social_ai_album_jobs',
+            'social_ai_project_links', 'social_media_assets', 'estate_property_media', 'social_ai_chart_jobs', 'social_ai_content_bundle_jobs',
+            'social_ai_media_jobs', 'social_ai_news_jobs', 'social_ai_video_jobs', 'social_ai_dzi_job_projects']) {
             await commands.createTable(table, database, schema[table]);
         }
         models = {
@@ -484,11 +486,84 @@ describe('Social photo albums endpoint', function () {
             }
         });
 
-        it('プロジェクトのアルバムは PR 6c までは PDF を作らない（写真の入らない PDF を ready にしない）', async function () {
-            const album = await api.add.query(staff(FAM_OWNER, body(project(PROJECT_OWN, {content: photos(POST_A)}))));
-            await rejects(pdfJob(FAM_OWNER, album.id), 'ValidationError');
-            assert.equal((await database('social_ai_album_jobs').where({album_id: album.id})).length, 0);
-            assert.equal((await database('social_photo_albums').where({id: album.id}).first()).status, 'draft');
+        describe('プロジェクトのアルバム（§9「プロジェクトから」・PR 6c）', function () {
+            const GALLERY_IMAGE = 'aaaaaaaaaaaaaaaaaaaaab01';
+            const GALLERY_VIDEO = 'aaaaaaaaaaaaaaaaaaaaab02';
+            const GALLERY_OTHER = 'aaaaaaaaaaaaaaaaaaaaab03';
+            const gallery = id => ({id: `gallery:${id}`, url: `https://cdn.example/${id}.jpg`, postId: `gallery:${id}`});
+            const content = () => ({photos: [
+                {id: `${POST_A}:0`, url: 'https://cdn.example/a.jpg', postId: POST_A},
+                {id: `${POST_OTHER_FAMILY}:0`, url: 'https://cdn.example/o.jpg', postId: POST_OTHER_FAMILY},
+                {id: `${POST_B}:0`, url: 'https://cdn.example/b.jpg', postId: POST_B},
+                gallery(GALLERY_IMAGE),
+                gallery(GALLERY_VIDEO),
+                gallery(GALLERY_OTHER)
+            ]});
+            const now = '2026-01-01 00:00:00';
+
+            beforeEach(async function () {
+                await database('social_ai_project_links').del();
+                await database('social_media_assets').del();
+                // POST_A・POST_OTHER_FAMILY をプロジェクトに入れる（POST_B は入れない）
+                await database('social_ai_project_links').insert([POST_A, POST_OTHER_FAMILY].map((postId, i) => ({
+                    id: `fffffffffffffffffffff${i}0${i}`, project_id: PROJECT_FAMILY, link_type: 'post', link_id: postId, created_at: now
+                })));
+                const asset = (id, extra) => ({id, storage_key: `k/${id}`, storage_url: `https://cdn.example/${id}.jpg`, asset_type: 'image', owner_scope: 'chart_jobs', project_id: PROJECT_FAMILY, created_at: now, ...extra});
+                await database('social_media_assets').insert([
+                    asset(GALLERY_IMAGE, {display_name: '海の写真'}),
+                    asset(GALLERY_VIDEO, {asset_type: 'video'}),
+                    asset(GALLERY_OTHER, {project_id: PROJECT_OWN})
+                ]);
+            });
+
+            it('PDF を作れる。固めるのは、入れた記事（同じ家族）とプロジェクトの画像だけ', async function () {
+                const album = await api.add.query(staff(FAM_OWNER, body(project(PROJECT_FAMILY, {content: content()}))));
+                const job = await pdfJob(FAM_OWNER, album.id);
+                assert.equal(job.status, 'queued');
+                const row = await database('social_ai_album_jobs').where({id: job.id}).first();
+                assert.deepEqual(JSON.parse(row.post_ids), [POST_A, `gallery:${GALLERY_IMAGE}`]);
+            });
+
+            it('作れるのはプロジェクトを直せる人だけ。見るだけの人は 403・見られない人は 404', async function () {
+                const album = await api.add.query(staff(FAM_OWNER, body(project(PROJECT_FAMILY, {content: content()}))));
+                await rejects(pdfJob(FAM_MEMBER, album.id), 'NoPermissionError');
+                await rejects(pdfJob(OUTSIDER, album.id), 'NotFoundError');
+                await rejects(pdfJob(null, album.id), 'NoPermissionError');
+            });
+
+            it('read: 見るだけの人には見られる写真だけ（入れていない記事・ビデオ・ほかのプロジェクトの画像は外す）', async function () {
+                const album = await api.add.query(staff(FAM_OWNER, body(project(PROJECT_FAMILY, {content: content()}))));
+                const forMember = JSON.parse((await api.read.query(staff(FAM_MEMBER, {id: album.id}))).content);
+                assert.deepEqual(forMember.photos.map(photo => photo.postId), [POST_A, `gallery:${GALLERY_IMAGE}`]);
+                assert.equal(JSON.parse((await api.read.query(staff(FAM_OWNER, {id: album.id}))).content).photos.length, 6);
+                await rejects(api.read.query(staff(OUTSIDER, {id: album.id})), 'NotFoundError');
+                await rejects(api.read.query(staff(null, {id: album.id})), 'NotFoundError');
+            });
+
+            it('pdf: メンバーには渡す。画像の行を消す・記事をプロジェクトから外すと stale', async function () {
+                const album = await api.add.query(staff(FAM_OWNER, body(project(PROJECT_FAMILY, {content: content()}))));
+                const job = await pdfJob(FAM_OWNER, album.id);
+                const key = `albums/${album.id}/${job.id}.pdf`;
+                const ready = async () => {
+                    await database('social_ai_album_jobs').where({id: job.id}).update({status: 'completed', pdf_key: key, page_count: 3});
+                    await database('social_photo_albums').where({id: album.id}).update({status: 'ready', pdf_key: key});
+                };
+                await ready();
+                assert.equal((await pdf(FAM_MEMBER, album.id)).pdf_key, key);
+                await rejects(pdf(OUTSIDER, album.id), 'NotFoundError');
+                await rejects(pdf(null, album.id), 'NotFoundError');
+
+                await database('social_media_assets').where({id: GALLERY_IMAGE}).del();
+                const gone = await pdf(FAM_MEMBER, album.id);
+                assert.equal(gone.status, 'stale');
+                assert.equal(gone.pdf_key, null);
+
+                await database('social_media_assets').insert({id: GALLERY_IMAGE, storage_key: 'k/x', storage_url: 'u', asset_type: 'image', owner_scope: 'chart_jobs', project_id: PROJECT_FAMILY, created_at: now});
+                await ready();
+                assert.equal((await pdf(FAM_MEMBER, album.id)).status, 'ready');
+                await database('social_ai_project_links').where({link_id: POST_A}).del();
+                assert.equal((await pdf(FAM_MEMBER, album.id)).status, 'stale');
+            });
         });
 
         it('read・browse: 直せない人には見られる Post の写真だけを返す（直せる人には元のまま）', async function () {

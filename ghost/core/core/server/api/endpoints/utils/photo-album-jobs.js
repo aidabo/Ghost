@@ -16,6 +16,22 @@ const VIEWABLE_POST_STATUSES = ['published', 'sent'];
 const isId = value => /^[0-9a-f]{24}$/i.test(String(value || ''));
 const nowSql = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 
+/**
+ * 写真の出どころ（content の photos[].postId）。memory-album-plan §9「プロジェクトから」（PR 6c）。
+ * - Post の写真: Post の id（24 桁）。家族・イベント・プロジェクトの記事の写真。
+ * - プロジェクトのギャラリーだけの画像（Post が無い）: `gallery:<social_media_assets の id>`。写真の id も同じ値。
+ * front の apps/host/src/lib/album/projectAlbum.ts（GALLERY_SOURCE_PREFIX）と同じ決まり。
+ * 前からの content（Post の id だけ）はそのまま読める。
+ */
+const GALLERY_SOURCE_PREFIX = 'gallery:';
+const GALLERY_SOURCE_RE = /^gallery:([0-9a-f]{24})$/i;
+/** `gallery:<id>` なら asset の id、そうでなければ null */
+const galleryIdOf = (source) => {
+    const match = GALLERY_SOURCE_RE.exec(String(source || ''));
+    return match ? match[1] : null;
+};
+const isSourceId = value => isId(value) || Boolean(galleryIdOf(value));
+
 const parseContent = (text) => {
     try {
         const parsed = JSON.parse(String(text || ''));
@@ -25,18 +41,24 @@ const parseContent = (text) => {
     }
 };
 
-/** アルバムの content の写真の数と、写真の元の Post の id（重ねない）。 */
+/**
+ * アルバムの content の写真の数と、写真の出どころ（重ねない）。
+ * postIds は Post の id だけ、galleryIds はギャラリーの asset の id だけ、sourceIds は両方（`gallery:` 付き）。
+ */
 const photosOfContent = (text) => {
     const content = parseContent(text);
     const photos = Array.isArray(content?.photos) ? content.photos.filter(photo => photo && typeof photo === 'object') : [];
-    const postIds = [...new Set(photos.map(photo => String(photo.postId || '')).filter(isId))];
-    return {photoCount: photos.length, postIds};
+    const sourceIds = [...new Set(photos.map(photo => String(photo.postId || '')).filter(isSourceId))];
+    const postIds = sourceIds.filter(isId);
+    const galleryIds = sourceIds.map(galleryIdOf).filter(Boolean);
+    return {photoCount: photos.length, postIds, galleryIds, sourceIds};
 };
 
-const parsePostIds = (value) => {
+/** ジョブに固めた出どころ（JSON の配列。Post の id と `gallery:<id>`）。前のジョブは Post の id だけ */
+const parseSourceIds = (value) => {
     try {
         const ids = JSON.parse(String(value || '[]'));
-        return Array.isArray(ids) ? ids.map(String).filter(isId) : [];
+        return Array.isArray(ids) ? ids.map(String).filter(isSourceId) : [];
     } catch {
         return [];
     }
@@ -46,8 +68,10 @@ const parsePostIds = (value) => {
  * アルバムの範囲で、今も見られる Post の id（content に書かれた id を信じない。範囲の外は返さない）。
  * 家族: 同じ家族（posts.group_id）の公開済み。
  * イベント: そのイベントのタグ（posts_tags）が付いた、だれでも読める Post（utils/public-post.js と同じ欄）。
- * それ以外（プロジェクト・範囲の無い行）: 何も返さない（閉じて失敗する。プロジェクトの決まりは PR 6c）。
- *   つまり今は、プロジェクトのアルバムの PDF には写真が入らない（PR 6c まで。pdfJob は 0 件を固める）。
+ * プロジェクト: プロジェクトに入れた記事（social_ai_project_links の link_type=post）の公開済みで、
+ *   グループの無い Post・プロジェクトと同じグループの Post・だれでも読める Post のどれか
+ *   （ほかの家族・非公開グループの Post をリンクしても、プロジェクトの人には見せない）。
+ * それ以外（範囲の無い行）: 何も返さない（閉じて失敗する）。
  */
 const viewablePostIds = async (knex, album, postIds) => {
     const ids = [...new Set((postIds || []).map(String).filter(isId))];
@@ -64,17 +88,96 @@ const viewablePostIds = async (knex, album, postIds) => {
         query.whereIn('posts.id', function postsWithEventTag() {
             this.select('post_id').from('posts_tags').where('tag_id', album.event_tag_id);
         });
+    } else if (album.project_id && isId(album.project_id)) {
+        const project = await knex('social_ai_projects').where({id: album.project_id}).first('id', 'group_id');
+        if (!project) {
+            return new Set();
+        }
+        query.where('posts.type', 'post')
+            .whereIn('posts.id', function postsLinkedToProject() {
+                this.select('link_id').from('social_ai_project_links')
+                    .where({project_id: album.project_id, link_type: 'post'});
+            })
+            .where(function postsTheProjectMayShow() {
+                this.whereNull('posts.group_id');
+                if (project.group_id) {
+                    this.orWhere('posts.group_id', project.group_id);
+                }
+                this.orWhere(function publiclyReadable() {
+                    wherePubliclyReadablePost(this, 'posts', VIEWABLE_POST_STATUSES);
+                });
+            });
     } else {
         return new Set();
     }
     return new Set((await query.distinct().pluck('posts.id')).map(String));
 };
 
+/**
+ * プロジェクトの画像（ギャラリーの `GET /social/gallery/project` の「プロジェクトのもの」と同じ決まり）:
+ * project_id の付いた行、またはそのプロジェクトのジョブ（chart・content bundle・media・news・video・deep zoom）が作った行。
+ * 画像（asset_type=image）だけ。物件の写真（estate_property_media）は入れない。
+ * 家族・イベントのアルバム・範囲の無い行には何も返さない。消した行は返らない（＝もう使えない → stale）。
+ */
+const viewableGalleryIds = async (knex, album, galleryIds) => {
+    const ids = [...new Set((galleryIds || []).map(String).filter(isId))];
+    const projectId = album && album.project_id && isId(album.project_id) ? String(album.project_id) : null;
+    if (!ids.length || !projectId) {
+        return new Set();
+    }
+    const project = await knex('social_ai_projects').where({id: projectId}).first('id');
+    if (!project) {
+        return new Set();
+    }
+    const rows = await knex('social_media_assets as sma')
+        .whereIn('sma.id', ids)
+        .where('sma.asset_type', 'image')
+        .whereNotExists(function notEstateMedia() {
+            this.select(1).from('estate_property_media as epm').whereRaw('epm.media_id = sma.id');
+        })
+        .where(function inProject() {
+            this.where('sma.project_id', projectId);
+            for (const [jobTable, column] of PROJECT_JOB_LINKS) {
+                this.orWhereExists(function madeByProjectJob() {
+                    this.select(1).from(`${jobTable} as pj`).whereRaw(`pj.id = sma.${column}`).andWhere('pj.project_id', projectId);
+                });
+            }
+            this.orWhereExists(function madeByProjectDziJob() {
+                this.select(1).from('social_ai_dzi_job_projects as pdjp')
+                    .whereRaw('pdjp.dzi_job_id = sma.dzi_job_id')
+                    .andWhere('pdjp.project_id', projectId);
+            });
+        })
+        .distinct()
+        .pluck('sma.id');
+    return new Set(rows.map(String));
+};
+
+/** プロジェクトのジョブの表と、asset の行のジョブの欄（ギャラリーの project の絞り込みと同じ） */
+const PROJECT_JOB_LINKS = [
+    ['social_ai_chart_jobs', 'chart_job_id'],
+    ['social_ai_content_bundle_jobs', 'content_bundle_job_id'],
+    ['social_ai_media_jobs', 'job_id'],
+    ['social_ai_news_jobs', 'news_job_id'],
+    ['social_ai_video_jobs', 'video_job_id']
+];
+
+/**
+ * アルバムの範囲で、今も見られる写真の出どころ（Post の id と `gallery:<id>`）。
+ * filterContentForPosts にそのまま渡せる（写真の postId と比べる）。
+ */
+const viewableSourceIds = async (knex, album, sourceIds) => {
+    const sources = [...new Set((sourceIds || []).map(String).filter(isSourceId))];
+    const posts = await viewablePostIds(knex, album, sources.filter(isId));
+    const gallery = await viewableGalleryIds(knex, album, sources.map(galleryIdOf).filter(Boolean));
+    return new Set([...posts, ...[...gallery].map(id => `${GALLERY_SOURCE_PREFIX}${id}`)]);
+};
+
 // 写真・Post 以外で、絞った content に残す欄（front の lib/album/content.ts の AlbumContent）
 const CONTENT_FIELDS = ['version', 'template', 'paper', 'look', 'seed', 'title', 'subtitle', 'backCoverText', 'captionAll', 'coverPhotoId'];
 
 /**
- * 印刷用のページに渡す content（JSON の文字）を、見られる Post の写真だけに絞る。
+ * 印刷用のページに渡す content（JSON の文字）を、見られる出どころ（Post の id・`gallery:<id>`）の写真だけに絞る。
  * 外した Post の id・写真の URL・直した文を返さない（写真の id も `<post id>:<n>` なので、表紙・ページの固定からも外す）。
  * 読めない content は空の写真にする。
  */
@@ -144,10 +247,14 @@ module.exports = {
     ACTIVE_STATUSES,
     isId,
     nowSql,
+    GALLERY_SOURCE_PREFIX,
+    galleryIdOf,
     parseContent,
     photosOfContent,
     filterContentForPosts,
-    parsePostIds,
+    parseSourceIds,
     viewablePostIds,
+    viewableGalleryIds,
+    viewableSourceIds,
     enqueueAlbumCleanup
 };
