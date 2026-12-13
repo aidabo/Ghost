@@ -4,6 +4,7 @@
 const tpl = require('@tryghost/tpl');
 const errors = require('@tryghost/errors');
 const models = require('../../models');
+const albumJobs = require('./utils/photo-album-jobs');
 // @ts-ignore
 // @ts-ignore
 const logging = require('@tryghost/logging');
@@ -171,8 +172,14 @@ const controller = {
         options: ['id'],
         permissions: true,
         query(frame) {
-            // @ts-ignore
-            return models.SocialGroup.destroy({ ...frame.options, require: true });
+            // 家族のアルバム（social_photo_albums.group_id は cascadeDelete）は、グループと一緒に消える前に片付けを置く
+            // （S3 の PDF は album の worker、DZI のタイルは deepzoom worker が消す。アルバムの口と同じ）。
+            // グループを消せなければ（Trash・無い）片付けも戻す
+            return models.Base.knex.transaction(async (trx) => {
+                await albumJobs.removeGroupAlbums(trx, frame.options.id);
+                // @ts-ignore
+                return models.SocialGroup.destroy({...frame.options, require: true, transacting: trx});
+            });
         }
     },
 

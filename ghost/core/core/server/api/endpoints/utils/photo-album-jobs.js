@@ -1,4 +1,5 @@
 const ObjectId = require('bson-objectid').default;
+const errors = require('@tryghost/errors');
 const {wherePubliclyReadablePost} = require('./public-post');
 const projectGallery = require('./project-gallery-scope');
 const albumZoom = require('./album-zoom');
@@ -244,6 +245,61 @@ const enqueueAlbumCleanup = async (knex, albums) => {
     return cleanups.length;
 };
 
+/** removeGroupAlbums の読み直しの上限 */
+const GROUP_ALBUM_ROUNDS = 5;
+
+/**
+ * グループの行を握る問い合わせを作る（await したときに走る）。MySQL は FOR UPDATE。
+ * SQLite には付けない（knex の sqlite3 は FOR UPDATE を知らず警告を出すだけ）。
+ * @param {import('knex').Knex} knex  トランザクション
+ * @param {string} groupId
+ * @returns {import('knex').Knex.QueryBuilder} グループの行の id を読む builder（MySQL では FOR UPDATE 付き）。
+ *   トランザクションの中で await すること（外で走らせるとロックがすぐ外れる）
+ */
+const lockGroupRow = (knex, groupId) => {
+    const query = knex('social_groups').where({id: groupId}).first('id');
+    // SQLite は書き込みが 1 つずつ（knex の sqlite3 の既定の pool は接続 1 つ・ファイルの書き込みロックも 1 つで、ほかは SQLITE_BUSY）。
+    // 同時作成の取りこぼしは removeGroupAlbums の読み直しで閉じる
+    return /sqlite/i.test(String(knex.client?.config?.client || '')) ? query : query.forUpdate();
+};
+
+/**
+ * 家族のグループを消すとき: そのグループのアルバムに片付けを置いて（enqueueAlbumCleanup）、行を消す。
+ * social_photo_albums.group_id は外部キー（cascadeDelete）なので、グループの行を消すと片付けなしで消えてしまう
+ * （S3 の PDF と DZI のタイルが残る）。グループを消すのと同じトランザクションで、先に呼ぶ。
+ * @param {import('knex').Knex} knex  トランザクション
+ * @param {string} groupId
+ * @returns {Promise<number>} 消したアルバムの数
+ */
+const removeGroupAlbums = async (knex, groupId) => {
+    if (!isId(groupId)) {
+        return 0;
+    }
+    // 先にグループの行を握る。同じ時にアルバムを作る insert は、外部キーの確かめでこの行を待ち、
+    // グループが消えた後は失敗する（読んだ後に作られたアルバムを cascade が片付けなしで消さない）
+    await lockGroupRow(knex, groupId);
+    // 無くなるまで読み直す（SQLite は FOR UPDATE が無いので、最初に読んだ後に増えたアルバムもここで拾う。
+    // 最初の書き込みでトランザクションが書き込みロックを持つので、その後の読み直しの間に別の書き込みは入れない）
+    let removed = 0;
+    // 片付けは GROUP_ALBUM_ROUNDS 回まで。その後にもう 1 回読み、空なら進む
+    // 最初の読みで 0 件なら、書き込みロックを持たないまま返る。SQLite では、ここから呼び出し側がグループを消す
+    // （最初の書き込み）までの隙間に作られたアルバムは拾えない（MySQL は上の FOR UPDATE で閉じる）。この隙間は受け入れる
+    for (let round = 0; round <= GROUP_ALBUM_ROUNDS; round += 1) {
+        const albums = await knex(ALBUMS_TABLE).where({group_id: groupId}).select('id', 'pdf_key');
+        if (!albums.length) {
+            return removed;
+        }
+        if (round === GROUP_ALBUM_ROUNDS) {
+            break;
+        }
+        await enqueueAlbumCleanup(knex, albums);
+        await knex(ALBUMS_TABLE).whereIn('id', albums.map(album => album.id)).del();
+        removed += albums.length;
+    }
+    // 上限まで増え続けた（ふつうは起きない）。cascade で片付けなしに消さないよう、グループを消すのを止める
+    throw new errors.ConflictError({message: 'Albums of this group kept changing; try again.'});
+};
+
 /** 印刷の依頼の表（social-album-print-orders.js） */
 const PRINT_ORDERS_TABLE = 'social_album_print_orders';
 
@@ -282,5 +338,8 @@ module.exports = {
     viewablePostIds,
     viewableGalleryIds,
     viewableSourceIds,
-    enqueueAlbumCleanup
+    enqueueAlbumCleanup,
+    removeGroupAlbums,
+    lockGroupRow,
+    GROUP_ALBUM_ROUNDS
 };
