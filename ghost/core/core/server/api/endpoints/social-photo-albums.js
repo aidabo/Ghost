@@ -193,6 +193,20 @@ const latestRenderJob = album => models.Base.knex(albumJobs.JOBS_TABLE)
     .orderBy('id', 'desc')
     .first();
 
+/**
+ * 読む人に返す行。直せる人には content を元のまま（直す画面のため）、直せない人（見るだけの家族の人・
+ * 載せたイベントのアルバムを読む人）には、見られる Post の写真だけに絞った content（PDF の worker と同じ決まり）。
+ */
+const formatAlbumFor = async (cache, row, userId) => {
+    const album = formatAlbum(row);
+    if (userId && await canWrite(cache, row, userId)) {
+        return album;
+    }
+    const {postIds} = albumJobs.photosOfContent(row.content);
+    const viewable = await albumJobs.viewablePostIds(models.Base.knex, row, postIds);
+    return {...album, content: albumJobs.filterContentForPosts(row.content, viewable)};
+};
+
 /** 直せる行を返す。見られなければ 404・見られるが直せなければ 403。 */
 const loadForChange = async (frame) => {
     const userId = requireUser(frame);
@@ -394,7 +408,7 @@ const controller = {
                     break;
                 }
                 if (await canRead(cache, row, userId)) {
-                    data.push(formatAlbum(row));
+                    data.push(await formatAlbumFor(cache, row, userId));
                 }
             }
             return {data, meta: {count: data.length}};
@@ -410,10 +424,11 @@ const controller = {
             // 載せたイベントのアルバムは user が無くても読める（ログインなしの道は host の route。上の説明）
             const userId = currentUserId(frame);
             const row = await findAlbum(frame.data.id);
-            if (!row || !(await canRead(newCache(), row, userId))) {
+            const cache = newCache();
+            if (!row || !(await canRead(cache, row, userId))) {
                 throw new errors.NotFoundError({message: message.notFound});
             }
-            return formatAlbum(row);
+            return formatAlbumFor(cache, row, userId);
         }
     },
 

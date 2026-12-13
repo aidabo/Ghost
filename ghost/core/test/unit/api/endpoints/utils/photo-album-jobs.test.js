@@ -67,3 +67,45 @@ describe('photo-album-jobs: viewablePostIds', function () {
         assert.deepEqual(await ids({}), []);
     });
 });
+
+describe('photo-album-jobs: filterContentForPosts', function () {
+    const A = 'dddddddddddddddddddddd01';
+    const B = 'dddddddddddddddddddddd02';
+    const filter = (content, allowed) => JSON.parse(albumJobs.filterContentForPosts(typeof content === 'string' ? content : JSON.stringify(content), allowed));
+
+    it('読めない content は写真の無い形にする', function () {
+        assert.deepEqual(filter('not json', [A]), {photos: [], posts: {}, pageOverrides: []});
+        assert.deepEqual(filter('[1,2]', [A]), {photos: [], posts: {}, pageOverrides: []});
+    });
+
+    it('Post の無い写真・外した Post の写真・直した文を落とす', function () {
+        const result = filter({
+            title: 't',
+            photos: [{id: `${A}:0`, url: 'https://cdn/a.jpg', postId: A}, {id: 'x', url: 'https://cdn/no-post.jpg'}, {id: `${B}:0`, url: 'https://cdn/b.jpg', postId: B}],
+            posts: {[A]: {includeText: true}, [B]: {includeText: true, editedText: 'secret'}}
+        }, [A]);
+        assert.deepEqual(result.photos.map(photo => photo.url), ['https://cdn/a.jpg']);
+        assert.deepEqual(Object.keys(result.posts), [A]);
+        assert.equal(result.title, 't');
+    });
+
+    it('表紙・ページの固定から外した写真を除く', function () {
+        const result = filter({
+            coverPhotoId: `${B}:0`,
+            photos: [{id: `${A}:0`, url: 'u', postId: A}, {id: `${B}:0`, url: 'v', postId: B}],
+            pageOverrides: [
+                {startPhotoId: `${B}:0`, layout: 'one'},
+                {startPhotoId: `${A}:0`, layout: 'two', photoIds: [`${A}:0`, `${B}:0`]},
+                null
+            ]
+        }, [A]);
+        assert.equal(result.coverPhotoId, undefined);
+        assert.deepEqual(result.pageOverrides, [{startPhotoId: `${A}:0`, layout: 'two', photoIds: [`${A}:0`]}]);
+    });
+
+    it('知らない欄は返さない（後で content に欄が増えても、外した Post の情報が残らない）', function () {
+        const result = filter({title: 't', extra: {secret: B}, photos: []}, [A]);
+        assert.equal(result.extra, undefined);
+        assert.ok(!JSON.stringify(result).includes(B));
+    });
+});

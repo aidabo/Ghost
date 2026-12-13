@@ -79,7 +79,7 @@ describe('Social photo albums endpoint', function () {
 
     before(async function () {
         database = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
-        for (const table of ['users', 'tags', 'posts', 'social_groups', 'social_group_members', 'social_ai_projects', 'social_photo_albums', 'social_ai_album_jobs']) {
+        for (const table of ['users', 'tags', 'posts', 'posts_tags', 'social_groups', 'social_group_members', 'social_ai_projects', 'social_photo_albums', 'social_ai_album_jobs']) {
             await commands.createTable(table, database, schema[table]);
         }
         models = {
@@ -431,6 +431,24 @@ describe('Social photo albums endpoint', function () {
             await rejects(pdfJob(FAM_OWNER, album.id), 'ValidationError');
             assert.equal((await database('social_ai_album_jobs').where({album_id: album.id})).length, 0);
             assert.equal((await database('social_photo_albums').where({id: album.id}).first()).status, 'draft');
+        });
+
+        it('read・browse: 直せない人には見られる Post の写真だけを返す（直せる人には元のまま）', async function () {
+            const content = photos(POST_A, POST_OTHER_FAMILY);
+            const album = await api.add.query(staff(SUPER, body(event({content, event_published: true}))));
+            // イベントのアルバム: どれもイベントのタグが無く public でもないので、直せない人には写真が 0 枚
+            const forOutsider = JSON.parse((await api.read.query(staff(OUTSIDER, {id: album.id}))).content);
+            assert.deepEqual(forOutsider.photos, []);
+            const listed = (await api.browse.query(staff(OUTSIDER))).data.find(row => row.id === album.id);
+            assert.ok(!listed.content.includes(POST_A) && !listed.content.includes(POST_OTHER_FAMILY));
+            // 作った人（直せる人）には元のまま（直す画面が壊れない）
+            assert.equal(JSON.parse((await api.read.query(staff(SUPER, {id: album.id}))).content).photos.length, 2);
+
+            // 家族のアルバム: 見るだけの家族の人には同じ家族の公開済みの Post だけ
+            const fam = await api.add.query(staff(FAM_OWNER, body(family({content: photos(POST_A, POST_OTHER_FAMILY, POST_DRAFT)}))));
+            const forMember = JSON.parse((await api.read.query(staff(FAM_MEMBER, {id: fam.id}))).content);
+            assert.deepEqual(forMember.photos.map(photo => photo.postId), [POST_A]);
+            assert.equal(JSON.parse((await api.read.query(staff(FAM_OWNER, {id: fam.id}))).content).photos.length, 3);
         });
 
         it('写真の上限: 冊子 100 枚・1 枚もの 20 枚', async function () {

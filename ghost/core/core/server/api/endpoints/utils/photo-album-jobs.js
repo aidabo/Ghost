@@ -70,6 +70,9 @@ const viewablePostIds = async (knex, album, postIds) => {
     return new Set((await query.distinct().pluck('posts.id')).map(String));
 };
 
+// 写真・Post 以外で、絞った content に残す欄（front の lib/album/content.ts の AlbumContent）
+const CONTENT_FIELDS = ['version', 'template', 'paper', 'look', 'seed', 'title', 'subtitle', 'backCoverText', 'captionAll', 'coverPhotoId'];
+
 /**
  * 印刷用のページに渡す content（JSON の文字）を、見られる Post の写真だけに絞る。
  * 外した Post の id・写真の URL・直した文を返さない（写真の id も `<post id>:<n>` なので、表紙・ページの固定からも外す）。
@@ -86,7 +89,13 @@ const filterContentForPosts = (text, allowedPostIds) => {
     const pageOverrides = (Array.isArray(content.pageOverrides) ? content.pageOverrides : [])
         .filter(item => item && typeof item === 'object' && photoIds.has(String(item.startPhotoId || '')))
         .map(item => (Array.isArray(item.photoIds) ? {...item, photoIds: item.photoIds.filter(id => photoIds.has(String(id)))} : item));
-    const filtered = {...content, photos, posts, pageOverrides};
+    // 知らない欄は返さない（後で content に欄が増えても、外した Post の情報が残らないように）
+    const filtered = {photos, posts, pageOverrides};
+    for (const field of CONTENT_FIELDS) {
+        if (content[field] !== undefined) {
+            filtered[field] = content[field];
+        }
+    }
     if (!photoIds.has(String(content.coverPhotoId || ''))) {
         delete filtered.coverPhotoId;
     }
