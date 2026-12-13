@@ -2,6 +2,7 @@ const errors = require('@tryghost/errors');
 const ObjectId = require('bson-objectid').default;
 const models = require('../../models');
 const staffScope = require('./utils/staff-scope');
+const albumJobs = require('./utils/photo-album-jobs');
 
 // 思い出のアルバム（冊子・1 枚もの）の口。plan: front docs/planning/memory-album-plan.md §8・§9（PR 2）。
 // - staff のセッション（context.user）だけ。家族の人も staff の利用者（social-family と同じ）。
@@ -14,6 +15,9 @@ const staffScope = require('./utils/staff-scope');
 //     ログインなしで読む道は front の host の route が作る（後の PR）。ここは user が無くても判定だけは通す。
 //   プロジェクト: プロジェクトを見られる人が読む・直せる人が作る・直す・消す（social-ai-projects と同じ判定）。
 // - pdf_key・video_key・状態 rendering / ready / stale は後のジョブが書く。ここからは変えられない。
+// - PDF のジョブ（§7 のやり方 B・PR 4）: 作る（pdfJob）は直せる人。PDF を開く前の確かめ（pdf）は見られる人。
+//   PDF の写真の元の Post が 1 つでも見られなくなっていたら PDF を渡さず、状態を stale にする。
+//   ジョブの worker の口は social-ai-album-jobs.js。アルバムを消すと、片付けのジョブを置いて worker が PDF を消す。
 
 const TABLE = 'social_photo_albums';
 const KINDS = new Set(['book', 'poster']);
@@ -27,6 +31,7 @@ const EVENT_TAG_PREFIX = 'event-';
 const CONTENT_MAX_BYTES = 512 * 1024;
 const TEMPLATE_REGEX = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const SCOPE_FIELDS = ['group_id', 'event_tag_id', 'project_id'];
+const PDF_LOCALES = new Set(['ja', 'en', 'zh']);
 
 const message = {
     userRequired: 'No login user authentication.',
@@ -40,7 +45,10 @@ const message = {
     eventManagerRequired: 'Only people who manage events can do this.',
     readOnlyField: field => `${field} cannot be set here.`,
     statusNotEditable: 'status can only be set to draft here.',
-    eventPublishedOnlyEvent: 'event_published is only for event albums.'
+    eventPublishedOnlyEvent: 'event_published is only for event albums.',
+    tooManyPhotos: (kind, limit) => `A ${kind} album can have up to ${limit} photos.`,
+    contentInvalid: 'The album content could not be read.',
+    pdfNotYet: 'PDFs of project albums are not available yet.'
 };
 
 const nowSql = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -165,6 +173,38 @@ const canWrite = async (cache, row, userId) => {
         return canWriteProject(userId, await loadProject(cache, row.project_id));
     }
     return false;
+};
+
+// 画面に見せるジョブの欄（鍵・worker の欄は出さない）
+const formatJob = row => (row ? {
+    id: row.id,
+    album_id: row.album_id,
+    status: row.status,
+    progress: Number(row.progress) || 0,
+    page_count: row.page_count === null || row.page_count === undefined ? null : Number(row.page_count),
+    error: row.error || null,
+    created_at: row.created_at,
+    finished_at: row.finished_at || null
+} : null);
+
+const latestRenderJob = album => models.Base.knex(albumJobs.JOBS_TABLE)
+    .where({album_id: album.id, action: 'render'})
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .first();
+
+/**
+ * 読む人に返す行。直せる人には content を元のまま（直す画面のため）、直せない人（見るだけの家族の人・
+ * 載せたイベントのアルバムを読む人）には、見られる Post の写真だけに絞った content（PDF の worker と同じ決まり）。
+ */
+const formatAlbumFor = async (cache, row, userId) => {
+    const album = formatAlbum(row);
+    if (userId && await canWrite(cache, row, userId)) {
+        return album;
+    }
+    const {postIds} = albumJobs.photosOfContent(row.content);
+    const viewable = await albumJobs.viewablePostIds(models.Base.knex, row, postIds);
+    return {...album, content: albumJobs.filterContentForPosts(row.content, viewable)};
 };
 
 /** 直せる行を返す。見られなければ 404・見られるが直せなければ 403。 */
@@ -368,7 +408,7 @@ const controller = {
                     break;
                 }
                 if (await canRead(cache, row, userId)) {
-                    data.push(formatAlbum(row));
+                    data.push(await formatAlbumFor(cache, row, userId));
                 }
             }
             return {data, meta: {count: data.length}};
@@ -384,10 +424,11 @@ const controller = {
             // 載せたイベントのアルバムは user が無くても読める（ログインなしの道は host の route。上の説明）
             const userId = currentUserId(frame);
             const row = await findAlbum(frame.data.id);
-            if (!row || !(await canRead(newCache(), row, userId))) {
+            const cache = newCache();
+            if (!row || !(await canRead(cache, row, userId))) {
                 throw new errors.NotFoundError({message: message.notFound});
             }
-            return formatAlbum(row);
+            return formatAlbumFor(cache, row, userId);
         }
     },
 
@@ -463,6 +504,110 @@ const controller = {
         }
     },
 
+    // PDF を作る（ジョブを置く）。作っている途中なら、そのジョブを返す（2 本作らない）。
+    pdfJob: {
+        statusCode: 201,
+        headers: {cacheInvalidate: false},
+        options: ['id'],
+        permissions: false,
+        async query(frame) {
+            const {row, userId} = await loadForChange(frame);
+            const knex = models.Base.knex;
+            const payload = frame.data?.socialphotoalbums?.[0] || frame.data || {};
+            // プロジェクトのアルバムの写真の決まりは PR 6c。それまでは写真の入らない PDF を作らない
+            if (!row.group_id && !row.event_tag_id) {
+                throw new errors.ValidationError({message: message.pdfNotYet});
+            }
+            if (!albumJobs.parseContent(row.content)) {
+                throw new errors.ValidationError({message: message.contentInvalid});
+            }
+            const {photoCount, postIds} = albumJobs.photosOfContent(row.content);
+            const limit = albumJobs.ALBUM_PHOTO_LIMITS[row.kind] || albumJobs.ALBUM_PHOTO_LIMITS.book;
+            if (photoCount > limit) {
+                throw new errors.ValidationError({message: message.tooManyPhotos(row.kind, limit)});
+            }
+            // 今も見られる Post だけを固める（印刷用のページはこの中だけを読む。見られない写真は外れる）
+            const viewable = await albumJobs.viewablePostIds(knex, row, postIds);
+            const frozen = postIds.filter(id => viewable.has(id));
+            const job = await knex.transaction(async (trx) => {
+                // 同時に押されても 1 つだけ作る: アルバムの行を押さえてから、動いているジョブを確かめる
+                // （MySQL の既定の分離では、押さえないと 2 つの要求が両方「無い」と見て両方作る）
+                const locked = await trx(TABLE).where({id: row.id}).forUpdate().first('id');
+                if (!locked) {
+                    throw new errors.NotFoundError({message: message.notFound});
+                }
+                const active = await trx(albumJobs.JOBS_TABLE)
+                    .where({album_id: row.id, action: 'render'})
+                    .whereIn('status', albumJobs.ACTIVE_STATUSES)
+                    .orderBy('created_at', 'desc')
+                    .first();
+                if (active) {
+                    return active;
+                }
+                const id = ObjectId().toHexString();
+                const now = nowSql();
+                await trx(albumJobs.JOBS_TABLE).insert({
+                    id,
+                    album_id: row.id,
+                    user_id: userId,
+                    action: 'render',
+                    status: 'queued',
+                    paper: row.paper,
+                    locale: PDF_LOCALES.has(String(payload.locale || '')) ? String(payload.locale) : null,
+                    post_ids: JSON.stringify(frozen),
+                    progress: 0,
+                    attempts: 0,
+                    created_at: now,
+                    updated_at: now
+                });
+                await trx(TABLE).where({id: row.id}).update({status: 'rendering', updated_at: now});
+                return trx(albumJobs.JOBS_TABLE).where({id}).first();
+            });
+            return formatJob(job);
+        }
+    },
+
+    // PDF を開く前の確かめ（host の /api/album/<id>/pdf が呼ぶ）。見られる人だけ。
+    // ready で pdf_key があり、PDF の写真の元の Post がみな今も見られるときだけ pdf_key を返す。
+    pdf: {
+        headers: {cacheInvalidate: false},
+        options: [],
+        data: ['id'],
+        permissions: false,
+        async query(frame) {
+            const userId = currentUserId(frame);
+            const knex = models.Base.knex;
+            const cache = newCache();
+            const row = await findAlbum(frame.data.id);
+            if (!row || !(await canRead(cache, row, userId))) {
+                throw new errors.NotFoundError({message: message.notFound});
+            }
+            const job = await latestRenderJob(row);
+            let status = row.status;
+            let pdfKey = null;
+            if (status === 'ready' && row.pdf_key) {
+                // PDF を作ったジョブが固めた Post（無ければ今の content の Post）
+                const made = await knex(albumJobs.JOBS_TABLE).where({album_id: row.id, pdf_key: row.pdf_key}).first();
+                const postIds = made ? albumJobs.parsePostIds(made.post_ids) : albumJobs.photosOfContent(row.content).postIds;
+                const viewable = await albumJobs.viewablePostIds(knex, row, postIds);
+                if (postIds.every(id => viewable.has(id))) {
+                    pdfKey = row.pdf_key;
+                } else {
+                    status = 'stale';
+                    await knex(TABLE).where({id: row.id, status: 'ready'}).update({status: 'stale', updated_at: nowSql()});
+                }
+            }
+            return {
+                album_id: row.id,
+                title: row.title,
+                status,
+                pdf_key: pdfKey,
+                can_make: Boolean(userId) && await canWrite(cache, row, userId),
+                job: formatJob(job)
+            };
+        }
+    },
+
     destroy: {
         statusCode: 204,
         headers: {cacheInvalidate: false},
@@ -470,8 +615,11 @@ const controller = {
         permissions: false,
         async query(frame) {
             const {row} = await loadForChange(frame);
-            // PDF・動画（pdf_key・video_key）の S3 のファイルを消すのは、それを作るジョブの PR で足す。
-            await models.Base.knex(TABLE).where({id: row.id}).del();
+            // PDF（albums/<id>/）は worker が消す（片付けのジョブを置く）。記念の動画（video_key）は §10 の PR で足す。
+            await models.Base.knex.transaction(async (trx) => {
+                await albumJobs.enqueueAlbumCleanup(trx, [row]);
+                await trx(TABLE).where({id: row.id}).del();
+            });
         }
     }
 };

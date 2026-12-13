@@ -334,6 +334,10 @@ module.exports = {
         return apiFramework.pipeline(require('./social-bgm'), localUtils);
     },
 
+    get socialAiAlbumJobs() {
+        return apiFramework.pipeline(require('./social-ai-album-jobs'), localUtils);
+    },
+
     get socialPhotoAlbums() {
         return apiFramework.pipeline(require('./social-photo-albums'), localUtils);
     },
