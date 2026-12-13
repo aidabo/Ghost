@@ -33,6 +33,7 @@ const OTHER_FAMILY = 'bbbbbbbbbbbbbbbbbbbbbbb2';
 const PUBLIC_GROUP = 'bbbbbbbbbbbbbbbbbbbbbbb3';
 const EVENT_TAG = 'eeeeeeeeeeeeeeeeeeeeeee1';
 const PLAIN_TAG = 'eeeeeeeeeeeeeeeeeeeeeee2';
+const OLD_HASH_EVENT_TAG = 'eeeeeeeeeeeeeeeeeeeeeee7';
 const PROJECT_OWN = 'ccccccccccccccccccccccc1'; // FAM_OWNER の・グループなし
 const PROJECT_FAMILY = 'ccccccccccccccccccccccc2'; // FAM_OWNER の・家族のグループ
 const PROJECT_NEWS = 'ccccccccccccccccccccccc3'; // EDITOR の・グループなし（ニュース）
@@ -116,8 +117,11 @@ describe('Social photo albums endpoint', function () {
             member(3, PUBLIC_GROUP, FAM_OWNER)
         ]);
         await database('tags').insert([
-            {id: EVENT_TAG, name: '夏祭り', slug: 'event-summer-2026', created_at: now, created_by: ADMIN},
-            {id: PLAIN_TAG, name: '旅行', slug: 'travel', created_at: now, created_by: ADMIN}
+            // イベントのタグの形（front の eventTags.ts）: 名前は自由・# は付けない、slug は event-
+            {id: EVENT_TAG, name: '夏祭り', slug: 'event-summer-2026', visibility: 'public', created_at: now, created_by: ADMIN},
+            // 前の形（#event- の名前・hash-event- の slug）。2026-12-07 の決めで互換で残さない
+            {id: OLD_HASH_EVENT_TAG, name: '#event-cruise', slug: 'hash-event-cruise-2026-12', visibility: 'internal', created_at: now, created_by: ADMIN},
+            {id: PLAIN_TAG, name: '旅行', slug: 'travel', visibility: 'public', created_at: now, created_by: ADMIN}
         ]);
         const proj = (id, userId, groupId) => ({id, name: id, user_id: userId, group_id: groupId, status: 'draft', created_at: now, created_by: userId, updated_at: now, updated_by: userId});
         await database('social_ai_projects').insert([
@@ -202,8 +206,9 @@ describe('Social photo albums endpoint', function () {
             }
         });
 
-        it('タグの slug は event- で始まる', async function () {
+        it('タグの slug は event- で始まる（前の hash-event- は受けない）', async function () {
             await rejects(api.add.query(staff(ADMIN, body(event({event_tag_id: PLAIN_TAG})))), 'ValidationError');
+            await rejects(api.add.query(staff(ADMIN, body(event({event_tag_id: OLD_HASH_EVENT_TAG})))), 'ValidationError');
             await rejects(api.add.query(staff(ADMIN, body(event({event_tag_id: 'eeeeeeeeeeeeeeeeeeeeeee9'})))), 'NotFoundError');
         });
 

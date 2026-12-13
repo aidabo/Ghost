@@ -2,7 +2,7 @@
 const errors = require('@tryghost/errors');
 const db = require('../../data/db');
 const allowedTypes = new Set(['image', 'video', 'audio']);
-// tag は Ghost のタグの slug（内部タグ #event-x は hash-event-x）。小文字・数字・ハイフンだけ。
+// tag は Ghost のタグの slug（イベントのタグは slug が event- で始まる。2026-12-07 の決め）。小文字・数字・ハイフンだけ。
 const TAG_SLUG = /^[a-z0-9-]{1,191}$/;
 
 /** @type {import('@tryghost/api-framework').Controller} */

@@ -19,6 +19,10 @@ const TABLE = 'social_photo_albums';
 const KINDS = new Set(['book', 'poster']);
 const PAPERS = new Set(['a4-landscape', 'a4-portrait', 'a5-landscape', 'a5-portrait', 'a3-landscape', 'a3-portrait']);
 const CLIENT_STATUS = 'draft';
+// イベントのタグは slug が `event-` で始まるもの（2026-12-07 17:44 の決め。front の
+// apps/host/src/lib/quickpost/eventTags.ts の EVENT_SLUG_PREFIX・docs/planning/event-page-plan.md §3）。
+// 名前は自由（漢字も可・`#` は付けない）。
+// 前の形（名前 `#event-…`・slug `hash-event-…`）は互換で残さない決めなので、ここでも受けない。
 const EVENT_TAG_PREFIX = 'event-';
 const CONTENT_MAX_BYTES = 512 * 1024;
 const TEMPLATE_REGEX = /^[a-z0-9][a-z0-9_-]{0,63}$/i;

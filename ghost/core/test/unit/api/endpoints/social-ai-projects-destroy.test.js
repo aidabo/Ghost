@@ -99,9 +99,9 @@ describe('social-ai-projects destroy: S3 cleanup only after commit', function ()
         await database.schema.createTable('social_ai_project_links', (table) => {
             ['id', 'project_id'].forEach(column => table.string(column));
         });
-        await database.schema.createTable('social_photo_albums', (table) => {
-            ['id', 'project_id', 'group_id'].forEach(column => table.string(column));
-        });
+        // 本番と同じ列・型で作る（schema.js から）。外部キーの先（social_groups）は作らないので外す
+        await commands.createTable('social_photo_albums', database, Object.fromEntries(Object.entries(schema.social_photo_albums)
+            .map(([key, value]) => [key, value && value.references ? {...value, references: undefined, cascadeDelete: undefined} : value])));
         await database.schema.createTable('social_ai_avatar_broadcast_selections', (table) => {
             ['post_id', 'media_id'].forEach(column => table.string(column));
         });
@@ -177,10 +177,11 @@ describe('social-ai-projects destroy: S3 cleanup only after commit', function ()
     });
 
     it('(f) removes the project\'s photo albums and keeps other albums', async function () {
+        const album = (id, scope) => ({id, owner_id: 'editor', title: id, kind: 'book', template: 'yuttari', paper: 'a4-landscape', content: '{}', status: 'draft', event_published: false, created_at: new Date(), updated_at: new Date(), ...scope});
         await database('social_photo_albums').insert([
-            {id: 'al1', project_id: 'p1'},
-            {id: 'al2', project_id: 'p2'},
-            {id: 'al3', group_id: 'g1'}
+            album('al1', {project_id: 'p1'}),
+            album('al2', {project_id: 'p2'}),
+            album('al3', {group_id: 'g1'})
         ]);
 
         await destroy('p1');
@@ -190,7 +191,7 @@ describe('social-ai-projects destroy: S3 cleanup only after commit', function ()
 
     it('(f) a refused destroy keeps the project\'s albums', async function () {
         await database('social_ai_media_jobs').insert({id: 'mj-run', project_id: 'p1', status: 'running'});
-        await database('social_photo_albums').insert({id: 'al1', project_id: 'p1'});
+        await database('social_photo_albums').insert({id: 'al1', owner_id: 'editor', title: 'al1', kind: 'book', template: 'yuttari', paper: 'a4-landscape', content: '{}', status: 'draft', event_published: false, created_at: new Date(), updated_at: new Date(), project_id: 'p1'});
 
         await assert.rejects(destroy('p1'), {errorType: 'ValidationError'});
 
