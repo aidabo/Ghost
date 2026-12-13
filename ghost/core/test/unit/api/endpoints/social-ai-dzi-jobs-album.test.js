@@ -198,20 +198,59 @@ describe('Social AI DZI jobs endpoint: album zoom jobs', function () {
             await api.claim.query(worker({worker_id: 'new', album: true}));
             const claimed = await api.claim.query(worker({worker_id: 'new', album: true}));
             assert.equal(claimed.id, ALBUM_JOB);
-            const progressed = await api.progress.query(worker({progress: 50, status: 'removing'}, {id: ALBUM_JOB}));
+            const progressed = await api.progress.query(worker({progress: 50, status: 'removing', worker_id: 'new'}, {id: ALBUM_JOB}));
             assert.equal(progressed.status, 'running');
             await database('social_ai_dzi_jobs').where({id: ALBUM_JOB}).update({status: 'removing'});
-            await rejects(api.progress.query(worker({progress: 60}, {id: ALBUM_JOB})), 'ConflictError');
-            await rejects(api.complete.query(worker({pages: []}, {id: ALBUM_JOB})), 'ConflictError');
-            await rejects(api.fail.query(worker({error: 'x'}, {id: ALBUM_JOB})), 'ConflictError');
+            await rejects(api.progress.query(worker({progress: 60, worker_id: 'new'}, {id: ALBUM_JOB})), 'ConflictError');
+            await rejects(api.complete.query(worker({pages: [], worker_id: 'new'}, {id: ALBUM_JOB})), 'ConflictError');
+            await rejects(api.fail.query(worker({error: 'x', worker_id: 'new'}, {id: ALBUM_JOB})), 'ConflictError');
             assert.equal((await database('social_ai_dzi_jobs').where({id: ALBUM_JOB}).first()).status, 'removing');
+        });
+
+        it('claim した worker だけが進める・終える・失敗にする。claim していない integration・別の worker id は 409', async function () {
+            await api.claim.query(worker({worker_id: 'new', album: true})); // removing
+            const claimed = await api.claim.query(worker({worker_id: 'new', album: true}));
+            assert.equal(claimed.id, ALBUM_JOB);
+            const fake = {pages: [{pageNum: 1, dziUrl: 'https://evil.example/x.dzi'}]};
+            for (const payload of [{}, {worker_id: 'other'}, {claim_worker_id: 'other'}]) {
+                await rejects(api.progress.query(worker({progress: 10, ...payload}, {id: ALBUM_JOB})), 'ConflictError');
+                await rejects(api.complete.query(worker({...fake, ...payload}, {id: ALBUM_JOB})), 'ConflictError');
+                await rejects(api.fail.query(worker({error: 'x', ...payload}, {id: ALBUM_JOB})), 'ConflictError');
+            }
+            const stored = await database('social_ai_dzi_jobs').where({id: ALBUM_JOB}).first();
+            assert.equal(stored.status, 'running');
+            assert.equal(stored.pages, null);
+            assert.equal(stored.claim_worker_id, 'new');
+            // claim した worker は進められる（worker id は本文の worker_id か claim_worker_id）
+            await api.progress.query(worker({progress: 50, claim_worker_id: 'new'}, {id: ALBUM_JOB}));
+            const done = await api.complete.query(worker({worker_id: 'new', pages: [{pageNum: 1, dziUrl: 'https://cdn.example/a.dzi'}]}, {id: ALBUM_JOB}));
+            assert.equal(done.status, 'completed');
+        });
+
+        it('queued の（だれも claim していない）アルバムの DZI は、integration でも完了にできない', async function () {
+            await rejects(api.complete.query(worker({worker_id: 'any', pages: []}, {id: ALBUM_JOB})), 'ConflictError');
+            await rejects(api.fail.query(worker({worker_id: 'any', error: 'x'}, {id: ALBUM_JOB})), 'ConflictError');
+        });
+
+        it('removing の行を消せるのは、それを claim した worker だけ', async function () {
+            await rejects(api.destroy.query(worker({}, {id: REMOVING_JOB})), 'ConflictError');
+            const claimed = await api.claim.query(worker({worker_id: 'remover', album: true}));
+            assert.equal(claimed.id, REMOVING_JOB);
+            await rejects(api.destroy.query(worker({}, {id: REMOVING_JOB, worker_id: 'other'})), 'ConflictError');
+            await rejects(api.destroy.query(worker({}, {id: REMOVING_JOB})), 'ConflictError');
+            // removing でない（今使っている）アルバムの DZI は消せない
+            await rejects(api.destroy.query(worker({}, {id: ALBUM_JOB, worker_id: 'remover'})), 'ConflictError');
+            assert.ok(await database('social_ai_dzi_jobs').where({id: REMOVING_JOB}).first());
+            await api.destroy.query(worker({}, {id: REMOVING_JOB, worker_id: 'remover'}));
+            assert.equal(await database('social_ai_dzi_jobs').where({id: REMOVING_JOB}).first(), undefined);
         });
 
         it('integration の DELETE はアルバムの DZI の行だけを消す（ギャラリーの行は触らない）', async function () {
             await database('social_media_assets').insert({id: 'ffffffffffffffffffffff07', user_id: null, owner_scope: 'deepzoom', asset_type: 'pdf', storage_key: 'k', storage_url: 'https://cdn.example/k',
                 dzi_job_id: REMOVING_JOB, created_at: '2026-12-13 00:00:00', updated_at: '2026-12-13 00:00:00'});
             const before = await database('social_media_assets').count({n: '*'}).first();
-            const result = await api.destroy.query(worker({}, {id: REMOVING_JOB}));
+            await database('social_ai_dzi_jobs').where({id: REMOVING_JOB}).update({claim_worker_id: 'remover', claim_expires_at: sqlTime(300)});
+            const result = await api.destroy.query(worker({}, {id: REMOVING_JOB, worker_id: 'remover'}));
             assert.equal(result.status, 'deleted');
             assert.equal(await database('social_ai_dzi_jobs').where({id: REMOVING_JOB}).first(), undefined);
             assert.deepEqual(await database('social_media_assets').count({n: '*'}).first(), before);

@@ -16,6 +16,7 @@ const messages = {
     groupNotFound: 'Group not found.',
     invalidJobId: '`id` is required.',
     invalidTransition: 'The requested job transition is not allowed.',
+    heldByOther: 'This album zoom job is not held by this worker.',
     albumSourceNotAllowed: 'album-pdf: sources are made by the album PDF job only.',
     albumJobBeingRemoved: 'This album zoom job is being removed.'
 };
@@ -26,17 +27,37 @@ const messages = {
 // - browse には出さない。read・取り消し・消す・公開・プロジェクトへのつなぎは、人には 404
 // - claim は本文に album: true を付けた integration の worker にだけ渡す（古い worker は album-pdf: を読めない）。
 //   removing（タイルを消す）の行も同じ worker に渡す。worker はタイルを消してから DELETE で行を消す
-// - progress・complete・fail は integration だけ。removing の行には 409（作っている途中で消された）
+// - progress・complete・fail は integration だけで、claim した worker（本文の worker_id か claim_worker_id が
+//   行の claim_worker_id と同じ・running）だけが通る。ほかの worker・claim していない integration・removing の行は 409
+//   （ジョブ id を知る別の integration が偽の pages で完了にできないように。album ジョブと同じやり方）
+// - DELETE は removing の行を claim した worker（?worker_id=）だけ
 const isAlbumRow = row => Boolean(row && (typeof row.get === 'function' ? row.get('album_id') : row.album_id));
 const assertAlbumRowAccess = (frame, row) => {
     if (isAlbumRow(row) && !getCurrentIntegrationId(frame)) {
         throw new errors.NotFoundError({message: tpl(messages.notFound)});
     }
 };
-const assertWorkerCanUpdate = (frame, row) => {
+/**
+ * progress・complete・fail の前の確かめ。アルバムの DZI は claim した worker だけ。
+ * 返すのは update の where に足す条件（確かめた後に取り直されても、古い worker が書けないように）。
+ */
+const assertWorkerCanUpdate = (frame, row, payload = {}) => {
     assertAlbumRowAccess(frame, row);
-    if (isAlbumRow(row) && row.status === albumZoom.REMOVING) {
+    if (!isAlbumRow(row)) {
+        return {};
+    }
+    if (row.status === albumZoom.REMOVING) {
         throw new errors.ConflictError({message: tpl(messages.albumJobBeingRemoved)});
+    }
+    const workerId = String(payload.worker_id || payload.claim_worker_id || '').trim();
+    if (row.status !== 'running' || !workerId || row.claim_worker_id !== workerId) {
+        throw new errors.ConflictError({message: tpl(messages.heldByOther)});
+    }
+    return {status: 'running', claim_worker_id: workerId};
+};
+const assertUpdated = (row, changed) => {
+    if (isAlbumRow(row) && !changed) {
+        throw new errors.ConflictError({message: tpl(messages.heldByOther)});
     }
 };
 
@@ -620,7 +641,7 @@ const controller = {
 
     // @ts-ignore
     destroy: {
-        options: ['id'],
+        options: ['id', 'worker_id'],
         permissions: false,
         async query(frame) {
             const knex = models.Base.knex;
@@ -628,8 +649,15 @@ const controller = {
             await assertCanWriteRow({ frame, row });
             if (isAlbumRow(row)) {
                 // アルバムの DZI（integration だけ。タイルは deepzoom worker が先に消した）。
+                // 消せるのは removing の行を claim した worker だけ（?worker_id=）。
                 // ギャラリーの行・ファイルは持たないので、行だけを消す
-                await knex(TABLE).where({id: row.id}).del();
+                const workerId = String(frame.options?.worker_id || '').trim();
+                const removed = workerId && row.status === albumZoom.REMOVING && row.claim_worker_id === workerId
+                    ? await knex(TABLE).where({id: row.id, status: albumZoom.REMOVING, claim_worker_id: workerId}).del()
+                    : 0;
+                if (!removed) {
+                    throw new errors.ConflictError({message: tpl(messages.heldByOther)});
+                }
                 return {...serializeRow({...row, status: 'deleted'})};
             }
             // A newsroom-rule Super Editor must not cascade into assets
@@ -798,10 +826,10 @@ const controller = {
             const payloadInput = getActionPayload(frame);
             // @ts-ignore
             const row = await loadRowOrThrow(knex, getJobId(frame));
-            assertWorkerCanUpdate(frame, row);
+            const held = assertWorkerCanUpdate(frame, row, payloadInput);
             const now = nowMySql();
-            await knex(TABLE)
-                .where({ id: row.id })
+            const changed = await knex(TABLE)
+                .where({ id: row.id, ...held })
                 .update({
                     progress: Number(payloadInput.progress ?? row.progress),
                     // アルバムの DZI は running のまま（removing などに変えさせない）
@@ -814,11 +842,13 @@ const controller = {
                     pages: payloadInput.pages
                         ? JSON.stringify(payloadInput.pages)
                         : row.pages,
-                    claim_worker_id: payloadInput.claim_worker_id ?? row.claim_worker_id,
+                    // アルバムの DZI は claim した worker のまま（本文で持ち主を変えさせない）
+                    claim_worker_id: isAlbumRow(row) ? row.claim_worker_id : (payloadInput.claim_worker_id ?? row.claim_worker_id),
                     claim_expires_at: payloadInput.claim_expires_at ?? row.claim_expires_at,
                     updated_at: now,
                     updated_by: row.updated_by || row.user_id
                 });
+            assertUpdated(row, changed);
 
             const next = await loadRowOrThrow(knex, row.id);
             return serializeRow(next);
@@ -834,10 +864,10 @@ const controller = {
             const payloadInput = getActionPayload(frame);
             // @ts-ignore
             const row = await loadRowOrThrow(knex, getJobId(frame));
-            assertWorkerCanUpdate(frame, row);
+            const held = assertWorkerCanUpdate(frame, row, payloadInput);
             const now = nowMySql();
-            await knex(TABLE)
-                .where({ id: row.id })
+            const changed = await knex(TABLE)
+                .where({ id: row.id, ...held })
                 .update({
                     status: 'completed',
                     progress: 100,
@@ -850,6 +880,7 @@ const controller = {
                     updated_at: now,
                     updated_by: row.updated_by || row.user_id
                 });
+            assertUpdated(row, changed);
 
             const next = await loadRowOrThrow(knex, row.id);
             return serializeRow(next);
@@ -904,10 +935,10 @@ const controller = {
             const payloadInput = getActionPayload(frame);
             // @ts-ignore
             const row = await loadRowOrThrow(knex, getJobId(frame));
-            assertWorkerCanUpdate(frame, row);
+            const held = assertWorkerCanUpdate(frame, row, payloadInput);
             const now = nowMySql();
-            await knex(TABLE)
-                .where({ id: row.id })
+            const changed = await knex(TABLE)
+                .where({ id: row.id, ...held })
                 .update({
                     status: 'failed',
                     progress: Number(payloadInput.progress ?? row.progress),
@@ -917,6 +948,7 @@ const controller = {
                     updated_at: now,
                     updated_by: row.updated_by || row.user_id
                 });
+            assertUpdated(row, changed);
 
             const next = await loadRowOrThrow(knex, row.id);
             return serializeRow(next);
