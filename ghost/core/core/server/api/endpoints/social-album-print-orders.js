@@ -246,7 +246,7 @@ const sendOrderMails = async ({knex, order, requester, locale, mailer}) => {
 };
 
 const controller = {
-    docName: 'social_album_print_orders',
+    docName: 'socialalbumprintorders',
 
     browse: {
         headers: {cacheInvalidate: false},
