@@ -18,8 +18,10 @@ const models = require('../../../models');
 const SYSTEM_ADMIN_ROLES = new Set(['Owner', 'Administrator', 'Admin']);
 // 領収書のひな型は Super Editor も変えられる（2026-12-05 の決定）
 const RECEIPT_TEMPLATE_ADMIN_ROLES = new Set([...SYSTEM_ADMIN_ROLES, 'Super Editor']);
-// イベント（event- のタグ）を管理できる人。アルバムの作成・載せる（memory-album-plan §9・§11 の 5）
+// イベント（event- のタグ）を管理できる人。アルバムを載せる（event_published）・ほかの人のアルバムも見る・直す（memory-album-plan §9・§11 の 5）
 const EVENT_MANAGER_ROLES = new Set([...SYSTEM_ADMIN_ROLES, 'Super Editor']);
+// イベントのアルバムを作れる人（Author 以上。イベントへの投稿と同じ。2026-12-13 の決め）。作った人は自分のを見る・直す・消せる
+const EVENT_ALBUM_MAKER_ROLES = new Set([...EVENT_MANAGER_ROLES, 'Editor', 'Author']);
 const NO_GROUP_READER_ROLES = new Set(['Super Editor']);
 const EDITOR_OR_ABOVE_ROLES = new Set(['Editor', 'Super Editor', 'Owner', 'Administrator', 'Admin']);
 const PUBLIC_GROUP_TYPE = 'public';
@@ -207,15 +209,20 @@ const isReceiptTemplateAdmin = async (userId) => {
     return Boolean(user && (user.related('roles')?.models || []).some(role => RECEIPT_TEMPLATE_ADMIN_ROLES.has(role.get('name'))));
 };
 
-// イベントを管理できる人（Owner / Administrator / Super Editor）。
-const isEventManager = async (userId) => {
+const hasAnyRole = async (userId, roles) => {
     if (!userId) {
         return false;
     }
     // @ts-ignore
     const user = await models.User.findOne({id: userId}, {withRelated: ['roles']});
-    return Boolean(user && (user.related('roles')?.models || []).some(role => EVENT_MANAGER_ROLES.has(role.get('name'))));
+    return Boolean(user && (user.related('roles')?.models || []).some(role => roles.has(role.get('name'))));
 };
+
+// イベントを管理できる人（Owner / Administrator / Admin / Super Editor）。
+const isEventManager = userId => hasAnyRole(userId, EVENT_MANAGER_ROLES);
+
+// イベントのアルバムを作れる人（Author 以上）。
+const canMakeEventAlbum = userId => hasAnyRole(userId, EVENT_ALBUM_MAKER_ROLES);
 
 // Projects whose jobs a Super Editor must not list (non-public groups).
 const loadNonNewsroomProjectIds = async (scope) => {
@@ -429,6 +436,7 @@ module.exports = {
     isOwnerOrAdmin,
     isReceiptTemplateAdmin,
     isEventManager,
+    canMakeEventAlbum,
     isNewsroomJob,
     loadProject,
     loadNonNewsroomProjectIds,

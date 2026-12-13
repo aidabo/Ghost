@@ -49,6 +49,7 @@ const message = {
     oneScope: 'Give exactly one of group_id, event_tag_id or project_id.',
     noPermission: 'You are not allowed to change this album.',
     eventManagerRequired: 'Only people who manage events can do this.',
+    eventAlbumMakerRequired: 'Only staff (Author or above) can make an event album.',
     readOnlyField: field => `${field} cannot be set here.`,
     statusNotEditable: 'status can only be set to draft here.',
     eventPublishedOnlyEvent: 'event_published is only for event albums.',
@@ -358,8 +359,9 @@ const resolveScope = async (payload, userId, cache) => {
             throw new errors.NotFoundError({message: message.groupNotFound});
         }
     } else if (field === 'event_tag_id') {
-        if (!(await isEventManager(cache, userId))) {
-            throw new errors.NoPermissionError({message: message.eventManagerRequired});
+        // 作れるのは Author 以上（載せるのは管理できる人だけ。add の event_published で確かめる）
+        if (!(await staffScope.canMakeEventAlbum(userId))) {
+            throw new errors.NoPermissionError({message: message.eventAlbumMakerRequired});
         }
         const tag = await models.Base.knex('tags').where({id}).first('id', 'slug');
         if (!tag) {
@@ -518,6 +520,9 @@ const controller = {
                 eventPublished = eventPublishedValue(payload.event_published);
                 if (eventPublished && !scope.event_tag_id) {
                     throw new errors.ValidationError({message: message.eventPublishedOnlyEvent});
+                }
+                if (eventPublished && !(await isEventManager(cache, userId))) {
+                    throw new errors.NoPermissionError({message: message.eventManagerRequired});
                 }
             }
             const id = ObjectId().toHexString();
