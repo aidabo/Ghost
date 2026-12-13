@@ -143,6 +143,36 @@ describe('social-groups destroy: 家族のアルバムの PDF・DZI のタイル
         await mysql.destroy();
     });
 
+    it('最初に読んだ後に増えたアルバム（SQLite は FOR UPDATE が無い）も、もう一度読んで片付けを置く', async function () {
+        const LATE = 'bbbbbbbbbbbbbbbbbbbbbb09';
+        await database.transaction(async (trx) => {
+            let inserted = false;
+            // 最初にアルバムを読んだ直後に、別のアルバム（PDF あり）が入る
+            const racy = (table) => {
+                const qb = trx(table);
+                if (table === 'social_photo_albums' && !inserted) {
+                    const select = qb.select.bind(qb);
+                    qb.select = (...args) => select(...args).then(async (rows) => {
+                        if (!inserted) {
+                            inserted = true;
+                            await trx('social_photo_albums').insert({id: LATE, owner_id: 'cccccccccccccccccccccc01', group_id: GROUP, title: 'late', kind: 'book',
+                                template: 't', paper: 'a4-landscape', content: '{}', status: 'ready', pdf_key: `albums/${LATE}/x.pdf`, event_published: false,
+                                created_at: NOW, updated_at: NOW});
+                        }
+                        return rows;
+                    });
+                }
+                return qb;
+            };
+            Object.setPrototypeOf(racy, trx);
+            await albumJobs.removeGroupAlbums(racy, GROUP);
+            assert.ok(inserted);
+        });
+        assert.deepEqual(await database('social_photo_albums').where({group_id: GROUP}).pluck('id'), []);
+        const cleanups = await database('social_ai_album_jobs').where({action: 'cleanup'}).orderBy('album_id').pluck('album_id');
+        assert.deepEqual(cleanups, [A_PDF, A_RENDERING, LATE]);
+    });
+
     it('アルバムの無いグループもこれまでどおり消せる', async function () {
         await api.destroy.query({options: {id: 'aaaaaaaaaaaaaaaaaaaaaa09'}});
         assert.equal(destroyCalls.length, 1);
