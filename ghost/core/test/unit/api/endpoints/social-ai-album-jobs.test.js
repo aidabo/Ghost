@@ -58,7 +58,7 @@ describe('Social AI album jobs endpoint (worker)', function () {
         database = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
         for (const table of ['users', 'posts', 'posts_meta', 'posts_authors', 'social_photo_albums', 'social_ai_album_jobs', 'social_album_print_orders',
             'social_ai_projects', 'social_ai_project_links', 'social_media_assets', 'estate_property_media', 'social_ai_chart_jobs',
-            'social_ai_content_bundle_jobs', 'social_ai_media_jobs', 'social_ai_news_jobs', 'social_ai_video_jobs', 'social_ai_dzi_job_projects']) {
+            'social_ai_content_bundle_jobs', 'social_ai_media_jobs', 'social_ai_news_jobs', 'social_ai_video_jobs', 'social_ai_dzi_job_projects', 'social_ai_dzi_jobs']) {
             const columns = Object.fromEntries(Object.entries(schema[table])
                 .map(([key, value]) => [key, value && value.references ? {...value, references: undefined, cascadeDelete: undefined, setNullDelete: undefined} : value]));
             await commands.createTable(table, database, columns);
@@ -219,7 +219,7 @@ describe('Social AI album jobs endpoint (worker)', function () {
             await database('social_ai_projects').insert({id: PROJECT, name: 'p', status: 'draft', user_id: USER, group_id: FAMILY, created_at: now, created_by: USER, updated_at: now, updated_by: USER});
             await database('social_ai_project_links').insert({id: 'ffffffffffffffffffffff11', project_id: PROJECT, link_type: 'post', link_id: POST_A, created_at: now});
             await database('social_media_assets').insert([
-                {id: IMAGE, storage_key: 'k/1', storage_url: 'https://cdn.example/g1.jpg', asset_type: 'image', owner_scope: 'chart_jobs', project_id: PROJECT, display_name: '海の写真', original_filename: 'IMG_1.jpg', created_at: now},
+                {id: IMAGE, storage_key: 'k/1', storage_url: 'https://cdn.example/g1.jpg', asset_type: 'image', owner_scope: 'chart_jobs', project_id: PROJECT, user_id: USER, display_name: '海の写真', original_filename: 'IMG_1.jpg', created_at: now},
                 {id: OTHER_IMAGE, storage_key: 'k/2', storage_url: 'https://cdn.example/g2.jpg', asset_type: 'image', owner_scope: 'chart_jobs', project_id: null, created_at: now}
             ]);
             const photos = [

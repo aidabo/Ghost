@@ -11,6 +11,7 @@ const bgmTracks = require('./utils/bgm-tracks');
 const permissionsService = require('../../services/permissions');
 const galleryKeyScope = require('./utils/gallery-key-scope');
 const {isAdminUser, canRenameAsset, canRetagAsset} = require('./utils/asset-write-access');
+const {orWhereJobOwnerScopes, whereOwnedBy, orWhereMadeForProject, whereInProject} = require('./utils/project-gallery-scope');
 
 const messages = {
     userRequired: 'No login user authentication, can not read gallery in this scope.',
@@ -974,21 +975,7 @@ const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, new
             .where(function () {
                 this.where('sma.owner_scope', scope);
                 if (scope === 'chart_jobs' || scope === 'user' || scope === 'group') {
-                    this.orWhere('sma.owner_scope', 'content_bundles');
-                    this.orWhere('sma.owner_scope', 'media_jobs');
-                    this.orWhere('sma.owner_scope', 'deepzoom');
-                    this.orWhere('sma.owner_scope', 'news_jobs');
-                    // Video family (social-ai-video-jobs linkAssets): the rows carry
-                    // the job's user_id / group_id / project_id, so the user, group
-                    // and project filters below pick them up as they are (the
-                    // project listing also shows every row of a video job of that
-                    // project, see the chart_jobs scope below). There is
-                    // no per-job listing (no 'video_jobs' target / 'videojobs'
-                    // action) yet: the video screen (front PR 5) adds one if it
-                    // needs it. A browser upload never writes these rows: an
-                    // unknown target such as 'video_jobs' falls back to the user
-                    // scope in resolveGalleryScope; only linkAssets writes them.
-                    this.orWhere('sma.owner_scope', 'video_jobs');
+                    orWhereJobOwnerScopes.call(this);
                 }
             })
             .limit(limit + 1)
@@ -1015,108 +1002,9 @@ const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, new
             // user could enumerate every user's chart-job artifacts (IDOR).
             query = query
                 .where(function () {
-                    this.where('sma.user_id', userId).orWhereExists(function () {
-                        this.select(1)
-                            .from('social_ai_chart_jobs as caj')
-                            .whereRaw('caj.id = sma.chart_job_id')
-                            .andWhere('caj.user_id', userId);
-                    }).orWhereExists(function () {
-                        this.select(1)
-                            .from('social_ai_content_bundle_jobs as cbj')
-                            .whereRaw('cbj.id = sma.content_bundle_job_id')
-                            .andWhere('cbj.user_id', userId);
-                    }).orWhereExists(function () {
-                        this.select(1)
-                            .from('social_ai_media_jobs as mj')
-                            .whereRaw('mj.id = sma.job_id')
-                            .andWhere('mj.user_id', userId);
-                    }).orWhereExists(function () {
-                        this.select(1)
-                            .from('social_ai_dzi_jobs as dzj')
-                            .whereRaw('dzj.id = sma.dzi_job_id')
-                            .andWhere('dzj.user_id', userId);
-                    }).orWhereExists(function () {
-                        // News Agent family — same reasoning as chart: the worker
-                        // writes artifacts with a null user_id, so ownership is
-                        // resolved through the OWNING news job.
-                        this.select(1)
-                            .from('social_ai_news_jobs as nj')
-                            .whereRaw('nj.id = sma.news_job_id')
-                            .andWhere('nj.user_id', userId);
-                    });
+                    whereOwnedBy.call(this, userId);
                     if (projectId) {
-                        // Project listing only (the caller already passed the project
-                        // read check): a job of THIS project shows its result rows to
-                        // everyone who can read the project, e.g. the other members of
-                        // a group project, not only to the job's creator.
-                        // chart_job_id / news_job_id are checked on upload (finalize:
-                        // an existing job of the row's project the caller can read)
-                        // and video_job_id is written by video-jobs linkAssets only.
-                        // job_id / content_bundle_job_id / dzi_job_id are not checked
-                        // on upload, so for those the row must be written as the
-                        // job's user (the job's own rows; null for both from an
-                        // integration).
-                        const sameUserAsJob = function (jobAlias) {
-                            this.whereRaw(`sma.user_id = ${jobAlias}.user_id`).orWhere(function () {
-                                this.whereNull('sma.user_id').whereNull(`${jobAlias}.user_id`);
-                            });
-                        };
-                        [
-                            ['social_ai_chart_jobs', 'chart_job_id', false],
-                            ['social_ai_content_bundle_jobs', 'content_bundle_job_id', true],
-                            ['social_ai_media_jobs', 'job_id', true],
-                            ['social_ai_news_jobs', 'news_job_id', false],
-                            ['social_ai_video_jobs', 'video_job_id', false]
-                        ].forEach(([jobTable, assetColumn, checkUser]) => {
-                            this.orWhereExists(function () {
-                                this.select(1)
-                                    .from(`${jobTable} as pj`)
-                                    .whereRaw(`pj.id = sma.${assetColumn}`)
-                                    .andWhere('pj.project_id', projectId);
-                                if (checkUser) {
-                                    this.andWhere(function () {
-                                        sameUserAsJob.call(this, 'pj');
-                                    });
-                                }
-                            });
-                        });
-                        // dzi jobs have no project_id column: they join projects
-                        // through the social_ai_dzi_job_projects junction.
-                        this.orWhereExists(function () {
-                            this.select(1)
-                                .from('social_ai_dzi_job_projects as pjp')
-                                .join('social_ai_dzi_jobs as pdj', 'pdj.id', 'pjp.dzi_job_id')
-                                .whereRaw('pjp.dzi_job_id = sma.dzi_job_id')
-                                .andWhere('pjp.project_id', projectId)
-                                .andWhere(function () {
-                                    sameUserAsJob.call(this, 'pdj');
-                                });
-                        });
-                        // H3: a chart / news / video job's results in a project stay
-                        // after the job is deleted, with the old job id (linkAssets
-                        // writes them as the job's user). Such a row is shown when it
-                        // is tagged with this project and its job no longer exists.
-                        // These three links cannot name a job that never existed or a
-                        // job of another project (see above), so a row like this was
-                        // the deleted job's.
-                        this.orWhere(function () {
-                            this.where('sma.project_id', projectId)
-                                .where(function () {
-                                    [
-                                        ['social_ai_chart_jobs', 'chart_job_id'],
-                                        ['social_ai_news_jobs', 'news_job_id'],
-                                        ['social_ai_video_jobs', 'video_job_id']
-                                    ].forEach(([jobTable, assetColumn]) => {
-                                        this.orWhere(function () {
-                                            this.whereNotNull(`sma.${assetColumn}`).whereNotExists(function () {
-                                                this.select(1)
-                                                    .from(`${jobTable} as gj`)
-                                                    .whereRaw(`gj.id = sma.${assetColumn}`);
-                                            });
-                                        });
-                                    });
-                                });
-                        });
+                        orWhereMadeForProject.call(this, projectId);
                     }
                     if (newsroomScope) {
                         this.orWhere(function () {
@@ -1169,32 +1057,7 @@ const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, new
             // Project artifacts = rows tagged directly (project_id, e.g. direct
             // uploads) OR produced by a job of this project (chart_job_id -> project).
             query = query.andWhere(function () {
-                this.where('sma.project_id', projectId).orWhereExists(function () {
-                    this.select(1)
-                        .from('social_ai_chart_jobs as pcaj')
-                        .whereRaw('pcaj.id = sma.chart_job_id')
-                        .andWhere('pcaj.project_id', projectId);
-                }).orWhereExists(function () {
-                    this.select(1)
-                        .from('social_ai_content_bundle_jobs as pcbj')
-                        .whereRaw('pcbj.id = sma.content_bundle_job_id')
-                        .andWhere('pcbj.project_id', projectId);
-                }).orWhereExists(function () {
-                    this.select(1)
-                        .from('social_ai_media_jobs as pmj')
-                        .whereRaw('pmj.id = sma.job_id')
-                        .andWhere('pmj.project_id', projectId);
-                }).orWhereExists(function () {
-                    this.select(1)
-                        .from('social_ai_dzi_job_projects as pdjp')
-                        .whereRaw('pdjp.dzi_job_id = sma.dzi_job_id')
-                        .andWhere('pdjp.project_id', projectId);
-                }).orWhereExists(function () {
-                    this.select(1)
-                        .from('social_ai_news_jobs as pnj')
-                        .whereRaw('pnj.id = sma.news_job_id')
-                        .andWhere('pnj.project_id', projectId);
-                });
+                whereInProject.call(this, projectId);
             });
         }
 

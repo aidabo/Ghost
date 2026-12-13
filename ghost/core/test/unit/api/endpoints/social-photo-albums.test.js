@@ -81,7 +81,7 @@ describe('Social photo albums endpoint', function () {
         database = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
         for (const table of ['users', 'tags', 'posts', 'posts_tags', 'social_groups', 'social_group_members', 'social_ai_projects', 'social_photo_albums', 'social_ai_album_jobs',
             'social_ai_project_links', 'social_media_assets', 'estate_property_media', 'social_ai_chart_jobs', 'social_ai_content_bundle_jobs',
-            'social_ai_media_jobs', 'social_ai_news_jobs', 'social_ai_video_jobs', 'social_ai_dzi_job_projects']) {
+            'social_ai_media_jobs', 'social_ai_news_jobs', 'social_ai_video_jobs', 'social_ai_dzi_job_projects', 'social_ai_dzi_jobs']) {
             await commands.createTable(table, database, schema[table]);
         }
         models = {
@@ -508,7 +508,7 @@ describe('Social photo albums endpoint', function () {
                 await database('social_ai_project_links').insert([POST_A, POST_OTHER_FAMILY].map((postId, i) => ({
                     id: `fffffffffffffffffffff${i}0${i}`, project_id: PROJECT_FAMILY, link_type: 'post', link_id: postId, created_at: now
                 })));
-                const asset = (id, extra) => ({id, storage_key: `k/${id}`, storage_url: `https://cdn.example/${id}.jpg`, asset_type: 'image', owner_scope: 'chart_jobs', project_id: PROJECT_FAMILY, created_at: now, ...extra});
+                const asset = (id, extra) => ({id, storage_key: `k/${id}`, storage_url: `https://cdn.example/${id}.jpg`, asset_type: 'image', owner_scope: 'chart_jobs', project_id: PROJECT_FAMILY, user_id: FAM_OWNER, created_at: now, ...extra});
                 await database('social_media_assets').insert([
                     asset(GALLERY_IMAGE, {display_name: '海の写真'}),
                     asset(GALLERY_VIDEO, {asset_type: 'video'}),
@@ -558,7 +558,7 @@ describe('Social photo albums endpoint', function () {
                 assert.equal(gone.status, 'stale');
                 assert.equal(gone.pdf_key, null);
 
-                await database('social_media_assets').insert({id: GALLERY_IMAGE, storage_key: 'k/x', storage_url: 'u', asset_type: 'image', owner_scope: 'chart_jobs', project_id: PROJECT_FAMILY, created_at: now});
+                await database('social_media_assets').insert({id: GALLERY_IMAGE, storage_key: 'k/x', storage_url: 'u', asset_type: 'image', owner_scope: 'chart_jobs', project_id: PROJECT_FAMILY, user_id: FAM_OWNER, created_at: now});
                 await ready();
                 assert.equal((await pdf(FAM_MEMBER, album.id)).status, 'ready');
                 await database('social_ai_project_links').where({link_id: POST_A}).del();

@@ -93,6 +93,7 @@ describe('photo-album-jobs: プロジェクトのアルバムの写真の元', f
     const G_ESTATE = 'aaaaaaaaaaaaaaaaaaaaab05'; // 物件の写真
     const G_DZI = 'aaaaaaaaaaaaaaaaaaaaab06'; // プロジェクトの deep zoom ジョブの画像
     const CHART_JOB = 'aaaaaaaaaaaaaaaaaaaaac01';
+    const ALBUM_OWNER = 'aaaaaaaaaaaaaaaaaaaaaaf1'; // アルバムを作った人（直に上げた画像の持ち主）
     const DZI_JOB = 'aaaaaaaaaaaaaaaaaaaaac02';
     const POSTS = [P_NO_GROUP, P_DRAFT, P_FAMILY_LINKED, P_NOT_LINKED, P_PUBLIC_GROUP, P_PAGE, P_FAMILY];
     const GALLERY = [G_DIRECT, G_JOB, G_VIDEO, G_OTHER, G_ESTATE, G_DZI];
@@ -100,7 +101,7 @@ describe('photo-album-jobs: プロジェクトのアルバムの写真の元', f
     before(async function () {
         db = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
         const tables = ['posts', 'posts_tags', 'social_ai_projects', 'social_ai_project_links', 'social_media_assets', 'estate_property_media',
-            'social_ai_chart_jobs', 'social_ai_content_bundle_jobs', 'social_ai_media_jobs', 'social_ai_news_jobs', 'social_ai_video_jobs', 'social_ai_dzi_job_projects'];
+            'social_ai_chart_jobs', 'social_ai_content_bundle_jobs', 'social_ai_media_jobs', 'social_ai_news_jobs', 'social_ai_video_jobs', 'social_ai_dzi_job_projects', 'social_ai_dzi_jobs'];
         for (const table of tables) {
             const columns = Object.fromEntries(Object.entries(schema[table])
                 .map(([key, value]) => [key, value && value.references ? {...value, references: undefined, cascadeDelete: undefined, setNullDelete: undefined} : value]));
@@ -128,14 +129,15 @@ describe('photo-album-jobs: プロジェクトのアルバムの写真の元', f
         ]);
         const asset = (id, extra) => ({id, storage_key: `k/${id}`, storage_url: `https://cdn/${id}.jpg`, asset_type: 'image', owner_scope: 'chart_jobs', created_at: now, ...extra});
         await db('social_media_assets').insert([
-            asset(G_DIRECT, {project_id: PROJ, display_name: '海の写真'}),
+            asset(G_DIRECT, {project_id: PROJ, display_name: '海の写真', user_id: ALBUM_OWNER}),
             asset(G_JOB, {chart_job_id: CHART_JOB}),
-            asset(G_VIDEO, {project_id: PROJ, asset_type: 'video'}),
-            asset(G_OTHER, {project_id: OTHER_PROJ}),
-            asset(G_ESTATE, {project_id: PROJ}),
+            asset(G_VIDEO, {project_id: PROJ, asset_type: 'video', user_id: ALBUM_OWNER}),
+            asset(G_OTHER, {project_id: OTHER_PROJ, user_id: ALBUM_OWNER}),
+            asset(G_ESTATE, {project_id: PROJ, user_id: ALBUM_OWNER}),
             asset(G_DZI, {dzi_job_id: DZI_JOB})
         ]);
         await db('social_ai_chart_jobs').insert({id: CHART_JOB, project_id: PROJ, created_at: now, created_by: 'u', updated_at: now, updated_by: 'u'});
+        await db('social_ai_dzi_jobs').insert({id: DZI_JOB, source_path: 's', publication_name: 'p', edition: 'e', created_at: now, created_by: 'u', updated_at: now, updated_by: 'u'});
         await db('social_ai_dzi_job_projects').insert({id: 'aaaaaaaaaaaaaaaaaaaaad01', dzi_job_id: DZI_JOB, project_id: PROJ, created_at: now});
         await db('estate_property_media').insert({id: 'aaaaaaaaaaaaaaaaaaaaad02', property_id: 'p', media_id: G_ESTATE, created_at: now});
     });
@@ -150,8 +152,8 @@ describe('photo-album-jobs: プロジェクトのアルバムの写真の元', f
     });
 
     it('ギャラリー: そのプロジェクトの画像だけ（ビデオ・ほかのプロジェクト・物件の写真は入れない）', async function () {
-        assert.deepEqual([...await albumJobs.viewableGalleryIds(db, {project_id: PROJ}, GALLERY)].sort(), [G_DIRECT, G_JOB, G_DZI].sort());
-        assert.deepEqual([...await albumJobs.viewableGalleryIds(db, {project_id: OTHER_PROJ}, GALLERY)], [G_OTHER]);
+        assert.deepEqual([...await albumJobs.viewableGalleryIds(db, {project_id: PROJ, owner_id: ALBUM_OWNER}, GALLERY)].sort(), [G_DIRECT, G_JOB, G_DZI].sort());
+        assert.deepEqual([...await albumJobs.viewableGalleryIds(db, {project_id: OTHER_PROJ, owner_id: ALBUM_OWNER}, GALLERY)], [G_OTHER]);
     });
 
     it('家族・イベントのアルバムではギャラリーの画像を読ませない', async function () {
@@ -163,12 +165,36 @@ describe('photo-album-jobs: プロジェクトのアルバムの写真の元', f
 
     it('viewableSourceIds: Post の id と gallery:<id> をまとめて返す・知らない形は捨てる', async function () {
         const sources = [P_NO_GROUP, P_DRAFT, `gallery:${G_DIRECT}`, `gallery:${G_VIDEO}`, 'gallery:../x', 'nope'];
-        assert.deepEqual([...await albumJobs.viewableSourceIds(db, {project_id: PROJ}, sources)].sort(), [P_NO_GROUP, `gallery:${G_DIRECT}`].sort());
+        assert.deepEqual([...await albumJobs.viewableSourceIds(db, {project_id: PROJ, owner_id: ALBUM_OWNER}, sources)].sort(), [P_NO_GROUP, `gallery:${G_DIRECT}`].sort());
+    });
+
+    it('ギャラリーの project 一覧と同じ決まり: 対象外の owner_scope・ジョブと上げた人が違う行・ほかの人が直に上げた行は入れない', async function () {
+        const OWNER = ALBUM_OWNER;
+        const OTHER_USER = 'aaaaaaaaaaaaaaaaaaaaaaf2';
+        const JOB_USER = 'aaaaaaaaaaaaaaaaaaaaaaf3'; // プロジェクトの content bundle ジョブを作った人（アルバムを作った人ではない）
+        const now = '2026-12-13 00:00:00';
+        const G_USER_SCOPE = 'aaaaaaaaaaaaaaaaaaaaab11'; // owner_scope user（プロジェクトの一覧に出ない種類）
+        const G_CB_OTHER = 'aaaaaaaaaaaaaaaaaaaaab12'; // プロジェクトの content bundle ジョブだが上げた人がジョブの人と違う
+        const G_CB_SAME = 'aaaaaaaaaaaaaaaaaaaaab13'; // 上げた人とジョブの人が同じ
+        const G_DIRECT_OTHER = 'aaaaaaaaaaaaaaaaaaaaab14'; // ほかの人が直に上げた（ジョブなし）
+        const G_DIRECT_OWNER = 'aaaaaaaaaaaaaaaaaaaaab15'; // アルバムを作った人が直に上げた
+        const CB_JOB = 'aaaaaaaaaaaaaaaaaaaaac11';
+        await db('social_ai_content_bundle_jobs').insert({id: CB_JOB, project_id: PROJ, user_id: JOB_USER, manifest: '{}', created_at: now, created_by: JOB_USER, updated_at: now, updated_by: JOB_USER});
+        const asset = (id, extra) => ({id, storage_key: `k/${id}`, storage_url: `https://cdn/${id}.jpg`, asset_type: 'image', owner_scope: 'chart_jobs', created_at: now, ...extra});
+        await db('social_media_assets').insert([
+            asset(G_USER_SCOPE, {project_id: PROJ, owner_scope: 'user', user_id: OWNER}),
+            asset(G_CB_OTHER, {owner_scope: 'content_bundles', content_bundle_job_id: CB_JOB, user_id: OTHER_USER}),
+            asset(G_CB_SAME, {owner_scope: 'content_bundles', content_bundle_job_id: CB_JOB, user_id: JOB_USER}),
+            asset(G_DIRECT_OTHER, {project_id: PROJ, user_id: OTHER_USER}),
+            asset(G_DIRECT_OWNER, {project_id: PROJ, user_id: OWNER})
+        ]);
+        const ids = [G_USER_SCOPE, G_CB_OTHER, G_CB_SAME, G_DIRECT_OTHER, G_DIRECT_OWNER];
+        assert.deepEqual([...await albumJobs.viewableGalleryIds(db, {project_id: PROJ, owner_id: OWNER}, ids)].sort(), [G_CB_SAME, G_DIRECT_OWNER].sort());
     });
 
     it('画像の行を消すと見られなくなる（PDF を配らない → stale）', async function () {
         await db('social_media_assets').where({id: G_JOB}).del();
-        assert.deepEqual([...await albumJobs.viewableGalleryIds(db, {project_id: PROJ}, [G_JOB])], []);
+        assert.deepEqual([...await albumJobs.viewableGalleryIds(db, {project_id: PROJ, owner_id: ALBUM_OWNER}, [G_JOB])], []);
     });
 });
 

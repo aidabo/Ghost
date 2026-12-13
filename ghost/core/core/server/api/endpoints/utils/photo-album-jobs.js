@@ -1,5 +1,6 @@
 const ObjectId = require('bson-objectid').default;
 const {wherePubliclyReadablePost} = require('./public-post');
+const projectGallery = require('./project-gallery-scope');
 
 // 思い出アルバムの PDF のジョブで、アルバムの口（social-photo-albums.js）と worker の口
 // （social-ai-album-jobs.js）が両方使う決まり（front docs/planning/memory-album-plan.md §7・§8）。
@@ -114,10 +115,15 @@ const viewablePostIds = async (knex, album, postIds) => {
 };
 
 /**
- * プロジェクトの画像（ギャラリーの `GET /social/gallery/project` の「プロジェクトのもの」と同じ決まり）:
- * project_id の付いた行、またはそのプロジェクトのジョブ（chart・content bundle・media・news・video・deep zoom）が作った行。
- * 画像（asset_type=image）だけ。物件の写真（estate_property_media）は入れない。
+ * プロジェクトの画像。ギャラリーの GET /social/gallery/project がアルバムを作った人（owner_id）に見せる行と同じ決まり
+ * （utils/project-gallery-scope.js を共に使う。写さない）:
+ * - owner_scope が chart_jobs かジョブの成果物の種類（content_bundles・media_jobs・deepzoom・news_jobs・video_jobs）
+ * - 作った人のもの（自分で上げた・自分のジョブ）か、そのプロジェクトのジョブの行（media・content bundle・deep zoom は
+ *   上げた人とジョブの人が同じもの）か、消したジョブの行でプロジェクトの印のあるもの
+ * - そのプロジェクトのもの（project_id の印か、そのプロジェクトのジョブ）
+ * - 画像（asset_type=image）だけ。物件の写真（estate_property_media）は入れない。
  * 家族・イベントのアルバム・範囲の無い行には何も返さない。消した行は返らない（＝もう使えない → stale）。
+ * ほかの人が直に上げた画像は、その人の一覧にしか出ないので入れない（作った人が選べなかったもの）。
  */
 const viewableGalleryIds = async (knex, album, galleryIds) => {
     const ids = [...new Set((galleryIds || []).map(String).filter(isId))];
@@ -129,38 +135,32 @@ const viewableGalleryIds = async (knex, album, galleryIds) => {
     if (!project) {
         return new Set();
     }
+    const ownerId = isId(album.owner_id) ? String(album.owner_id) : null;
     const rows = await knex('social_media_assets as sma')
         .whereIn('sma.id', ids)
         .where('sma.asset_type', 'image')
+        .where(function projectListingScopes() {
+            this.where('sma.owner_scope', 'chart_jobs');
+            projectGallery.orWhereJobOwnerScopes.call(this);
+        })
+        .where(function shownInTheProjectListing() {
+            if (ownerId) {
+                projectGallery.whereOwnedBy.call(this, ownerId);
+            } else {
+                this.whereRaw('1 = 0');
+            }
+            projectGallery.orWhereMadeForProject.call(this, projectId);
+        })
         .whereNotExists(function notEstateMedia() {
             this.select(1).from('estate_property_media as epm').whereRaw('epm.media_id = sma.id');
         })
         .where(function inProject() {
-            this.where('sma.project_id', projectId);
-            for (const [jobTable, column] of PROJECT_JOB_LINKS) {
-                this.orWhereExists(function madeByProjectJob() {
-                    this.select(1).from(`${jobTable} as pj`).whereRaw(`pj.id = sma.${column}`).andWhere('pj.project_id', projectId);
-                });
-            }
-            this.orWhereExists(function madeByProjectDziJob() {
-                this.select(1).from('social_ai_dzi_job_projects as pdjp')
-                    .whereRaw('pdjp.dzi_job_id = sma.dzi_job_id')
-                    .andWhere('pdjp.project_id', projectId);
-            });
+            projectGallery.whereInProject.call(this, projectId);
         })
         .distinct()
         .pluck('sma.id');
     return new Set(rows.map(String));
 };
-
-/** プロジェクトのジョブの表と、asset の行のジョブの欄（ギャラリーの project の絞り込みと同じ） */
-const PROJECT_JOB_LINKS = [
-    ['social_ai_chart_jobs', 'chart_job_id'],
-    ['social_ai_content_bundle_jobs', 'content_bundle_job_id'],
-    ['social_ai_media_jobs', 'job_id'],
-    ['social_ai_news_jobs', 'news_job_id'],
-    ['social_ai_video_jobs', 'video_job_id']
-];
 
 /**
  * アルバムの範囲で、今も見られる写真の出どころ（Post の id と `gallery:<id>`）。
