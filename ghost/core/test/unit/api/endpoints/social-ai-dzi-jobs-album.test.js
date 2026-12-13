@@ -360,4 +360,107 @@ describe('Social AI DZI jobs endpoint: album zoom jobs', function () {
             assert.equal(Number(before.n), 1);
         });
     });
+
+    // ふつうの（アルバムでない）DZI も同じ約束: claim した worker（worker id＋claim の応答の鍵・lease が切れていない）だけが
+    // progress・complete・fail を通せる。ジョブ id を知る別の integration・人は、偽の pages で完了にできない
+    describe('ふつうの DZI も claim の鍵で進める', function () {
+        const claimOrdinary = async (workerId = 'plain') => {
+            const claimed = await api.claim.query(worker({worker_id: workerId}));
+            assert.equal(claimed.id, STAFF_JOB);
+            return claimed;
+        };
+
+        it('claim の応答は鍵を返し、read・一覧（listByProject）は返さない', async function () {
+            const claimed = await claimOrdinary();
+            assert.ok(typeof claimed.claim_token === 'string' && claimed.claim_token.length >= 32);
+            const read = (await api.read.query(worker({}, {id: STAFF_JOB}))).toJSON();
+            assert.equal(read.claim_token, undefined);
+            await database('social_ai_dzi_job_projects').insert({id: 'ffffffffffffffffffffff21', dzi_job_id: STAFF_JOB, project_id: 'ffffffffffffffffffffff22', created_at: '2026-12-13 00:00:00'});
+            const listed = await api.listByProject.query(worker({}, {id: 'ffffffffffffffffffffff22'}));
+            assert.equal(listed.data.length, 1);
+            assert.equal(listed.data[0].id, STAFF_JOB);
+            assert.equal(listed.data[0].claim_token, undefined);
+            await database('social_ai_dzi_job_projects').del();
+        });
+
+        it('鍵が無い・違う・別の worker id の integration は 409。行は変わらない', async function () {
+            const claimed = await claimOrdinary();
+            const fake = {pages: [{pageNum: 1, dziUrl: 'https://evil.example/x.dzi'}]};
+            for (const payload of [{}, {worker_id: 'plain'}, {worker_id: 'plain', claim_token: 'guess'}, {worker_id: 'other', claim_token: claimed.claim_token}]) {
+                await rejects(api.progress.query(worker({progress: 10, ...payload}, {id: STAFF_JOB})), 'ConflictError');
+                await rejects(api.complete.query(worker({...fake, ...payload}, {id: STAFF_JOB})), 'ConflictError');
+                await rejects(api.fail.query(worker({error: 'x', ...payload}, {id: STAFF_JOB})), 'ConflictError');
+            }
+            const stored = await database('social_ai_dzi_jobs').where({id: STAFF_JOB}).first();
+            assert.equal(stored.status, 'running');
+            assert.equal(stored.pages, null);
+            assert.equal(stored.progress, 0);
+        });
+
+        it('人（staff のセッション）は鍵があっても progress・complete・fail を通せない', async function () {
+            const claimed = await claimOrdinary();
+            const body = {worker_id: 'plain', claim_token: claimed.claim_token};
+            await rejects(api.progress.query(staff({progress: 10, ...body}, {id: STAFF_JOB})), 'NoPermissionError');
+            await rejects(api.complete.query(staff({pages: [{pageNum: 1}], ...body}, {id: STAFF_JOB})), 'NoPermissionError');
+            await rejects(api.fail.query(staff({error: 'x', ...body}, {id: STAFF_JOB})), 'NoPermissionError');
+            assert.equal((await database('social_ai_dzi_jobs').where({id: STAFF_JOB}).first()).status, 'running');
+        });
+
+        it('queued（だれも claim していない）は、integration でも完了・失敗にできない', async function () {
+            await rejects(api.complete.query(worker({worker_id: 'any', pages: []}, {id: STAFF_JOB})), 'ConflictError');
+            await rejects(api.fail.query(worker({worker_id: 'any', error: 'x'}, {id: STAFF_JOB})), 'ConflictError');
+            assert.equal((await database('social_ai_dzi_jobs').where({id: STAFF_JOB}).first()).status, 'queued');
+        });
+
+        it('claim した worker は進めて終えられる。progress は running のまま・持ち主を変えず・lease を Ghost が延ばす', async function () {
+            const claimed = await claimOrdinary();
+            await database('social_ai_dzi_jobs').where({id: STAFF_JOB}).update({claim_expires_at: sqlTime(5)});
+            const body = {worker_id: 'plain', claim_token: claimed.claim_token};
+            const progressed = await api.progress.query(worker({...body, progress: 40, status: 'completed', claim_worker_id: 'other',
+                claim_expires_at: sqlTime(-100), claim_ttl_seconds: 300, pages: [{pageNum: 1}]}, {id: STAFF_JOB}));
+            assert.equal(progressed.status, 'running');
+            assert.equal(progressed.progress, 40);
+            const stored = await database('social_ai_dzi_jobs').where({id: STAFF_JOB}).first();
+            assert.equal(stored.claim_worker_id, 'plain');
+            assert.ok(String(stored.claim_expires_at) > sqlTime(200));
+            // 値の変わらない progress でも 409 にしない
+            await api.progress.query(worker({...body, progress: 40, claim_ttl_seconds: 300, pages: [{pageNum: 1}]}, {id: STAFF_JOB}));
+            const done = await api.complete.query(worker({...body, pages: [{pageNum: 1, dziUrl: 'https://cdn.example/a.dzi'}]}, {id: STAFF_JOB}));
+            assert.equal(done.status, 'completed');
+            assert.equal(done.claim_token, undefined);
+            assert.equal(await tok(STAFF_JOB), null);
+            // 終わった後は同じ鍵でも動かせない
+            await rejects(api.fail.query(worker({...body, error: 'x'}, {id: STAFF_JOB})), 'ConflictError');
+        });
+
+        it('fail も claim した worker だけ。lease が切れた後は 409', async function () {
+            const claimed = await claimOrdinary();
+            const body = {worker_id: 'plain', claim_token: claimed.claim_token};
+            await database('social_ai_dzi_jobs').where({id: STAFF_JOB}).update({claim_expires_at: sqlTime(-10)});
+            await rejects(api.progress.query(worker({...body, progress: 10}, {id: STAFF_JOB})), 'ConflictError');
+            await rejects(api.fail.query(worker({...body, error: 'x'}, {id: STAFF_JOB})), 'ConflictError');
+            // 取り直した worker は失敗にできる
+            const again = await claimOrdinary('next');
+            const failed = await api.fail.query(worker({worker_id: 'next', claim_token: again.claim_token, error: 'broken pdf'}, {id: STAFF_JOB}));
+            assert.equal(failed.status, 'failed');
+            assert.equal(await tok(STAFF_JOB), null);
+        });
+
+        it('取り消した（canceled）後の progress は 409 で、running に戻さない', async function () {
+            const claimed = await claimOrdinary();
+            await api.cancel.query(staff({}, {id: STAFF_JOB}));
+            await rejects(api.progress.query(worker({worker_id: 'plain', claim_token: claimed.claim_token, progress: 50, status: 'running'}, {id: STAFF_JOB})), 'ConflictError');
+            assert.equal((await database('social_ai_dzi_jobs').where({id: STAFF_JOB}).first()).status, 'canceled');
+        });
+    });
+
+    describe('DELETE の鍵は本文で受ける（URL に残さない）', function () {
+        it('本文の worker_id・claim_token で removing の行を消せる', async function () {
+            await database('social_ai_dzi_jobs').where({id: REMOVING_JOB}).update({claim_worker_id: 'remover', claim_token: 't-remover', claim_expires_at: sqlTime(300)});
+            await rejects(api.destroy.query(worker({worker_id: 'remover', claim_token: 'guess'}, {id: REMOVING_JOB})), 'ConflictError');
+            const result = await api.destroy.query(worker({worker_id: 'remover', claim_token: 't-remover'}, {id: REMOVING_JOB}));
+            assert.equal(result.status, 'deleted');
+            assert.equal(await database('social_ai_dzi_jobs').where({id: REMOVING_JOB}).first(), undefined);
+        });
+    });
 });
