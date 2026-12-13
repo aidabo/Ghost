@@ -79,7 +79,7 @@ describe('Social photo albums endpoint', function () {
 
     before(async function () {
         database = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
-        for (const table of ['users', 'tags', 'social_groups', 'social_group_members', 'social_ai_projects', 'social_photo_albums']) {
+        for (const table of ['users', 'tags', 'posts', 'social_groups', 'social_group_members', 'social_ai_projects', 'social_photo_albums', 'social_ai_album_jobs']) {
             await commands.createTable(table, database, schema[table]);
         }
         models = {
@@ -133,6 +133,8 @@ describe('Social photo albums endpoint', function () {
 
     beforeEach(async function () {
         await database('social_photo_albums').del();
+        await database('social_ai_album_jobs').del();
+        await database('posts').del();
     });
 
     after(async function () {
@@ -360,5 +362,127 @@ describe('Social photo albums endpoint', function () {
     it('PUT（本文あり）の :id は options で受ける', function () {
         assert.ok(api.edit.options.includes('id'));
         assert.ok(api.destroy.options.includes('id'));
+    });
+    describe('PDF のジョブ（§7 のやり方 B・PR 4）', function () {
+        const POST_A = 'dddddddddddddddddddddd01';
+        const POST_B = 'dddddddddddddddddddddd02';
+        const POST_OTHER_FAMILY = 'dddddddddddddddddddddd03';
+        const POST_DRAFT = 'dddddddddddddddddddddd04';
+        const photos = (...postIds) => ({photos: postIds.map((postId, i) => ({id: `p${i}`, url: `https://cdn.example/${i}.jpg`, postId}))});
+        const post = (id, extra = {}) => ({id, uuid: `00000000-0000-4000-8000-0000000000${id.slice(-2)}`, title: id, slug: id, status: 'published', visibility: 'members', type: 'post', group_id: FAMILY, created_at: '2026-01-01 00:00:00', created_by: FAM_OWNER, email_recipient_filter: 'all', show_title_and_feature_image: true, ...extra});
+        const pdfJob = (user, id) => api.pdfJob.query(staff(user, {}, {id}));
+        const pdf = (user, id) => api.pdf.query(staff(user, {id}));
+
+        beforeEach(async function () {
+            await database('posts').insert([
+                post(POST_A),
+                post(POST_B),
+                post(POST_OTHER_FAMILY, {group_id: OTHER_FAMILY}),
+                post(POST_DRAFT, {status: 'draft'})
+            ]);
+        });
+
+        it('作れるのは直せる人だけ。家族の人（見るだけ）は 403・ほかの家族は 404', async function () {
+            const album = await api.add.query(staff(FAM_OWNER, body(family({content: photos(POST_A)}))));
+            await rejects(pdfJob(FAM_MEMBER, album.id), 'NoPermissionError');
+            await rejects(pdfJob(OUTSIDER, album.id), 'NotFoundError');
+            await rejects(pdfJob(null, album.id), 'NoPermissionError');
+            const job = await pdfJob(FAM_OWNER, album.id);
+            assert.equal(job.status, 'queued');
+            assert.equal(job.access_key, undefined);
+            assert.equal((await database('social_photo_albums').where({id: album.id}).first()).status, 'rendering');
+        });
+
+        it('今も見られる同じ家族の Post だけを固める（ほかの家族・下書きの Post は入れない）', async function () {
+            const album = await api.add.query(staff(FAM_OWNER, body(family({content: photos(POST_A, POST_OTHER_FAMILY, POST_DRAFT, POST_A, 'not-an-id')}))));
+            const job = await pdfJob(FAM_OWNER, album.id);
+            const row = await database('social_ai_album_jobs').where({id: job.id}).first();
+            assert.deepEqual(JSON.parse(row.post_ids), [POST_A]);
+            assert.equal(row.paper, 'a4-landscape');
+            assert.equal(row.user_id, FAM_OWNER);
+        });
+
+        it('作っている途中なら同じジョブを返す（2 本作らない）', async function () {
+            const album = await api.add.query(staff(FAM_OWNER, body(family({content: photos(POST_A)}))));
+            const first = await pdfJob(FAM_OWNER, album.id);
+            const second = await pdfJob(FAM_OWNER, album.id);
+            assert.equal(second.id, first.id);
+            assert.equal((await database('social_ai_album_jobs').where({album_id: album.id})).length, 1);
+        });
+
+        it('写真の上限: 冊子 100 枚・1 枚もの 20 枚', async function () {
+            const many = n => ({photos: Array.from({length: n}, (_, i) => ({id: `p${i}`, url: `https://cdn.example/${i}.jpg`, postId: POST_A}))});
+            const poster = await api.add.query(staff(FAM_OWNER, body(family({kind: 'poster', content: many(21)}))));
+            await rejects(pdfJob(FAM_OWNER, poster.id), 'ValidationError');
+            const book = await api.add.query(staff(FAM_OWNER, body(family({content: many(101)}))));
+            await rejects(pdfJob(FAM_OWNER, book.id), 'ValidationError');
+            const ok = await api.add.query(staff(FAM_OWNER, body(family({content: many(100)}))));
+            assert.equal((await pdfJob(FAM_OWNER, ok.id)).status, 'queued');
+        });
+
+        it('pdf: 見られる人だけ。ready で Post がみな見られれば pdf_key を返す', async function () {
+            const album = await api.add.query(staff(FAM_OWNER, body(family({content: photos(POST_A, POST_B)}))));
+            const job = await pdfJob(FAM_OWNER, album.id);
+            const key = `albums/${album.id}/${job.id}.pdf`;
+            await database('social_ai_album_jobs').where({id: job.id}).update({status: 'completed', pdf_key: key, page_count: 3});
+            await database('social_photo_albums').where({id: album.id}).update({status: 'ready', pdf_key: key});
+
+            const forMember = await pdf(FAM_MEMBER, album.id);
+            assert.equal(forMember.status, 'ready');
+            assert.equal(forMember.pdf_key, key);
+            assert.equal(forMember.can_make, false);
+            assert.equal(forMember.job.page_count, 3);
+            assert.equal((await pdf(FAM_OWNER, album.id)).can_make, true);
+            // 家族の外の人・ログインしていない人には「無い」
+            await rejects(pdf(OUTSIDER, album.id), 'NotFoundError');
+            await rejects(pdf(null, album.id), 'NotFoundError');
+        });
+
+        it('pdf: 元の Post が非公開（下書き）になったら PDF を渡さず stale にする', async function () {
+            const album = await api.add.query(staff(FAM_OWNER, body(family({content: photos(POST_A, POST_B)}))));
+            const job = await pdfJob(FAM_OWNER, album.id);
+            const key = `albums/${album.id}/${job.id}.pdf`;
+            await database('social_ai_album_jobs').where({id: job.id}).update({status: 'completed', pdf_key: key, page_count: 3});
+            await database('social_photo_albums').where({id: album.id}).update({status: 'ready', pdf_key: key});
+            await database('posts').where({id: POST_B}).update({status: 'draft'});
+
+            const result = await pdf(FAM_MEMBER, album.id);
+            assert.equal(result.status, 'stale');
+            assert.equal(result.pdf_key, null);
+            assert.equal((await database('social_photo_albums').where({id: album.id}).first()).status, 'stale');
+            // 消された Post でも同じ
+            await database('posts').where({id: POST_B}).update({status: 'published'});
+            await database('social_photo_albums').where({id: album.id}).update({status: 'ready'});
+            await database('posts').where({id: POST_A}).del();
+            assert.equal((await pdf(FAM_OWNER, album.id)).status, 'stale');
+        });
+
+        it('pdf: 作っている途中は pdf_key を返さない', async function () {
+            const album = await api.add.query(staff(FAM_OWNER, body(family({content: photos(POST_A)}))));
+            await pdfJob(FAM_OWNER, album.id);
+            const result = await pdf(FAM_OWNER, album.id);
+            assert.equal(result.status, 'rendering');
+            assert.equal(result.pdf_key, null);
+            assert.equal(result.job.status, 'queued');
+        });
+
+        it('アルバムを消すと、ジョブの行を消して片付けのジョブを置く（PDF は worker が消す）', async function () {
+            const album = await api.add.query(staff(FAM_OWNER, body(family({content: photos(POST_A)}))));
+            const job = await pdfJob(FAM_OWNER, album.id);
+            await database('social_photo_albums').where({id: album.id}).update({status: 'ready', pdf_key: `albums/${album.id}/${job.id}.pdf`});
+            await api.destroy.query(staff(FAM_OWNER, {}, {id: album.id}));
+            const jobs = await database('social_ai_album_jobs').where({album_id: album.id});
+            assert.deepEqual(jobs.map(row => [row.action, row.status]), [['cleanup', 'queued']]);
+            // PDF もジョブも無いアルバムは片付けを置かない
+            const plain = await api.add.query(staff(FAM_OWNER, body(family())));
+            await api.destroy.query(staff(FAM_OWNER, {}, {id: plain.id}));
+            assert.equal((await database('social_ai_album_jobs').where({album_id: plain.id})).length, 0);
+        });
+
+        it('ジョブの欄（pdf_key・status）は edit から変えられないまま', async function () {
+            const album = await api.add.query(staff(FAM_OWNER, body(family())));
+            await rejects(api.edit.query(staff(FAM_OWNER, body({pdf_key: 'albums/x.pdf'}), {id: album.id})), 'ValidationError');
+            await rejects(api.edit.query(staff(FAM_OWNER, body({status: 'ready'}), {id: album.id})), 'ValidationError');
+        });
     });
 });

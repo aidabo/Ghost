@@ -3039,6 +3039,38 @@ module.exports = {
         event_published: {type: 'boolean', nullable: false, defaultTo: false},
         created_at: {type: 'dateTime', nullable: false},
         updated_at: {type: 'dateTime', nullable: false}
+    },
+
+    // 思い出アルバムの PDF のジョブ（front docs/planning/memory-album-plan.md §7 のやり方 B・PR 4）。
+    // PDF は S3 の公開しない albums/<album_id>/<job id>.pdf。アルバムの行の pdf_key が今の PDF（ジョブの行を消しても PDF は残る）。
+    // migration: 2026-12-13-00-00-02-add-social-ai-album-jobs-table.js
+    social_ai_album_jobs: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        // アルバム（外部キーにしない。アルバムを消した後も片付けのジョブが album_id を持つ）
+        album_id: {type: 'string', maxlength: 24, nullable: false, index: true},
+        // 頼んだ人（片付けのジョブは null）
+        user_id: {type: 'string', maxlength: 24, nullable: true, index: true},
+        // render（PDF を作る）| cleanup（アルバムを消した後に S3 の albums/<id>/ を消す）
+        action: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'render'},
+        // queued | running | completed | failed | cancelled
+        status: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'queued', index: true},
+        paper: {type: 'string', maxlength: 32, nullable: true},
+        // 作るときに固めた、写真の元の Post の id（JSON の配列）。印刷用のページはこの中の、今も見られる Post だけを読む
+        post_ids: {type: 'text', maxlength: 65535, nullable: true},
+        progress: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        pdf_key: {type: 'string', maxlength: 500, nullable: true},
+        page_count: {type: 'integer', nullable: true, unsigned: true},
+        error: {type: 'string', maxlength: 64, nullable: true},
+        attempts: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        // 印刷用のページを開く鍵（claim のときに作る。そのジョブだけ・読むだけ・15 分）。ハッシュ（sha256）だけを持つ
+        access_key_hash: {type: 'string', maxlength: 64, nullable: true, index: true},
+        access_key_expires_at: {type: 'dateTime', nullable: true},
+        claim_worker_id: {type: 'string', maxlength: 100, nullable: true},
+        claim_expires_at: {type: 'dateTime', nullable: true},
+        started_at: {type: 'dateTime', nullable: true},
+        finished_at: {type: 'dateTime', nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false}
     }
 
 };

@@ -284,6 +284,18 @@ module.exports = function customApiRoutes(router) {
     router.put('/social/photo-albums/:id/', mw.authAdminApi, http(api.socialPhotoAlbums.edit));
     router.del('/social/photo-albums/:id', mw.authAdminApi, http(api.socialPhotoAlbums.destroy));
     router.del('/social/photo-albums/:id/', mw.authAdminApi, http(api.socialPhotoAlbums.destroy));
+    // PDF のジョブ（§7 のやり方 B・PR 4）。作る・確かめるはアルバムの口、worker の口は social/ai/album/jobs
+    router.post('/social/photo-albums/:id/pdf-job', mw.authAdminApi, http(api.socialPhotoAlbums.pdfJob));
+    router.post('/social/photo-albums/:id/pdf-job/', mw.authAdminApi, http(api.socialPhotoAlbums.pdfJob));
+    router.get('/social/photo-albums/:id/pdf', mw.authAdminApi, http(api.socialPhotoAlbums.pdf));
+    router.get('/social/photo-albums/:id/pdf/', mw.authAdminApi, http(api.socialPhotoAlbums.pdf));
+    router.post('/social/ai/album/jobs/claim', mw.authAdminApi, http(api.socialAiAlbumJobs.claim));
+    router.post('/social/ai/album/jobs/claim/', mw.authAdminApi, http(api.socialAiAlbumJobs.claim));
+    router.post('/social/ai/album/jobs/content', mw.authAdminApi, http(api.socialAiAlbumJobs.content));
+    router.post('/social/ai/album/jobs/content/', mw.authAdminApi, http(api.socialAiAlbumJobs.content));
+    router.post('/social/ai/album/jobs/:id/progress', mw.authAdminApi, http(api.socialAiAlbumJobs.progress));
+    router.post('/social/ai/album/jobs/:id/complete', mw.authAdminApi, http(api.socialAiAlbumJobs.complete));
+    router.post('/social/ai/album/jobs/:id/fail', mw.authAdminApi, http(api.socialAiAlbumJobs.fail));
 
     // ## receipts（領収書。システム共通。1 行 = 1 枚）
     // 固定の語（confirm）は /:id より前に置く。

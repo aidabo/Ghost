@@ -102,6 +102,7 @@ describe('social-ai-projects destroy: S3 cleanup only after commit', function ()
         // 本番と同じ列・型で作る（schema.js から）。外部キーの先（social_groups）は作らないので外す
         await commands.createTable('social_photo_albums', database, Object.fromEntries(Object.entries(schema.social_photo_albums)
             .map(([key, value]) => [key, value && value.references ? {...value, references: undefined, cascadeDelete: undefined} : value])));
+        await commands.createTable('social_ai_album_jobs', database, schema.social_ai_album_jobs);
         await database.schema.createTable('social_ai_avatar_broadcast_selections', (table) => {
             ['post_id', 'media_id'].forEach(column => table.string(column));
         });
@@ -187,6 +188,21 @@ describe('social-ai-projects destroy: S3 cleanup only after commit', function ()
         await destroy('p1');
 
         assert.deepEqual((await database('social_photo_albums').select('id').orderBy('id')).map(r => r.id), ['al2', 'al3']);
+    });
+
+    it('(f) leaves a cleanup job for a removed album that had a PDF (the worker removes albums/<id>/)', async function () {
+        const A1 = 'a1a1a1a1a1a1a1a1a1a1a1a1';
+        const A2 = 'a2a2a2a2a2a2a2a2a2a2a2a2';
+        const album = (id, scope) => ({id, owner_id: 'editor', title: id, kind: 'book', template: 'yuttari', paper: 'a4-landscape', content: '{}', status: 'ready', event_published: false, created_at: new Date(), updated_at: new Date(), ...scope});
+        await database('social_photo_albums').insert([
+            album(A1, {project_id: 'p1', pdf_key: `albums/${A1}/j1.pdf`}),
+            album(A2, {project_id: 'p1', status: 'draft'})
+        ]);
+        await database('social_ai_album_jobs').insert({id: 'j1j1j1j1j1j1j1j1j1j1j1j1', album_id: A1, action: 'render', status: 'completed', progress: 100, attempts: 1, created_at: new Date(), updated_at: new Date()});
+        await destroy('p1');
+        const jobs = await database('social_ai_album_jobs').select('album_id', 'action', 'status');
+        assert.deepEqual(jobs, [{album_id: A1, action: 'cleanup', status: 'queued'}]);
+        await database('social_ai_album_jobs').del();
     });
 
     it('(f) a refused destroy keeps the project\'s albums', async function () {

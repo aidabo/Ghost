@@ -8,6 +8,7 @@ const storage = require('../../adapters/storage');
 const socialAiProjectsUtil = require('./utils/social-ai-projects');
 const staffScope = require('./utils/staff-scope');
 const videoBudget = require('./utils/video-job-budget');
+const albumJobs = require('./utils/photo-album-jobs');
 
 const ALLOWED_INCLUDES = ['user', 'group'];
 const PROJECT_MEMBERS = 'social_ai_project_members';
@@ -827,7 +828,9 @@ const controller = {
                 await trx('social_ai_project_links').where({project_id: row.id}).del();
 
                 // 思い出のアルバム（social_photo_albums.project_id は外部キーにしていない）。
-                // PDF・動画の S3 は、それを作るジョブの PR でここに足す（memory-album-plan §7・§10）。
+                // PDF（S3 の albums/<id>/）は片付けのジョブを置いて worker が消す。動画は §10 の PR で足す。
+                const albums = await trx('social_photo_albums').where({project_id: row.id}).select('id', 'pdf_key');
+                await albumJobs.enqueueAlbumCleanup(trx, albums);
                 await trx('social_photo_albums').where({project_id: row.id}).del();
 
                 await trx(TABLE).where({ id: row.id }).del();
