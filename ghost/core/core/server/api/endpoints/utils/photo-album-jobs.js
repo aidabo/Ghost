@@ -46,6 +46,7 @@ const parsePostIds = (value) => {
  * 家族: 同じ家族（posts.group_id）の公開済み。
  * イベント: そのイベントのタグ（posts_tags）が付いた公開済みで、visibility が public。
  * それ以外（プロジェクト・範囲の無い行）: 何も返さない（閉じて失敗する。プロジェクトの決まりは PR 6c）。
+ *   つまり今は、プロジェクトのアルバムの PDF には写真が入らない（PR 6c まで。pdfJob は 0 件を固める）。
  */
 const viewablePostIds = async (knex, album, postIds) => {
     const ids = [...new Set((postIds || []).map(String).filter(isId))];
@@ -64,6 +65,29 @@ const viewablePostIds = async (knex, album, postIds) => {
         return new Set();
     }
     return new Set((await query.distinct().pluck('posts.id')).map(String));
+};
+
+/**
+ * 印刷用のページに渡す content（JSON の文字）を、見られる Post の写真だけに絞る。
+ * 外した Post の id・写真の URL・直した文を返さない（写真の id も `<post id>:<n>` なので、表紙・ページの固定からも外す）。
+ * 読めない content は空の写真にする。
+ */
+const filterContentForPosts = (text, allowedPostIds) => {
+    const content = parseContent(text) || {};
+    const allowed = new Set([...(allowedPostIds || [])].map(String));
+    const photos = (Array.isArray(content.photos) ? content.photos : [])
+        .filter(photo => photo && typeof photo === 'object' && allowed.has(String(photo.postId || '')));
+    const photoIds = new Set(photos.map(photo => String(photo.id || '')));
+    const posts = Object.fromEntries(Object.entries(content.posts && typeof content.posts === 'object' && !Array.isArray(content.posts) ? content.posts : {})
+        .filter(([postId]) => allowed.has(postId)));
+    const pageOverrides = (Array.isArray(content.pageOverrides) ? content.pageOverrides : [])
+        .filter(item => item && typeof item === 'object' && photoIds.has(String(item.startPhotoId || '')))
+        .map(item => (Array.isArray(item.photoIds) ? {...item, photoIds: item.photoIds.filter(id => photoIds.has(String(id)))} : item));
+    const filtered = {...content, photos, posts, pageOverrides};
+    if (!photoIds.has(String(content.coverPhotoId || ''))) {
+        delete filtered.coverPhotoId;
+    }
+    return JSON.stringify(filtered);
 };
 
 /**
@@ -110,6 +134,7 @@ module.exports = {
     nowSql,
     parseContent,
     photosOfContent,
+    filterContentForPosts,
     parsePostIds,
     viewablePostIds,
     enqueueAlbumCleanup

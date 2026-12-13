@@ -411,6 +411,21 @@ describe('Social photo albums endpoint', function () {
             assert.equal((await database('social_ai_album_jobs').where({album_id: album.id})).length, 1);
         });
 
+        it('同時に何度押しても動くジョブは 1 つ（アルバムの行を forUpdate で押さえてから確かめる）', async function () {
+            const album = await api.add.query(staff(FAM_OWNER, body(family({content: photos(POST_A)}))));
+            const builder = require('knex/lib/query/querybuilder');
+            const spy = sinon.spy(builder.prototype, 'forUpdate');
+            try {
+                const jobs = await Promise.all([1, 2, 3, 4, 5].map(() => pdfJob(FAM_OWNER, album.id)));
+                assert.equal(new Set(jobs.map(job => job.id)).size, 1);
+                assert.equal((await database('social_ai_album_jobs').where({album_id: album.id})).length, 1);
+                // MySQL では確かめと作るの間に別の要求が割り込めるので、アルバムの行の lock が要る（sqlite は lock を無視する）
+                assert.ok(spy.thisValues.some(qb => qb._single && qb._single.table === 'social_photo_albums'), 'album row must be locked');
+            } finally {
+                spy.restore();
+            }
+        });
+
         it('写真の上限: 冊子 100 枚・1 枚もの 20 枚', async function () {
             const many = n => ({photos: Array.from({length: n}, (_, i) => ({id: `p${i}`, url: `https://cdn.example/${i}.jpg`, postId: POST_A}))});
             const poster = await api.add.query(staff(FAM_OWNER, body(family({kind: 'poster', content: many(21)}))));

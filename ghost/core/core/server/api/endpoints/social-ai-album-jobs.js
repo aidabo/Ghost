@@ -14,6 +14,7 @@ const albumJobs = require('./utils/photo-album-jobs');
 //   取り直すと新しい鍵になり、前の鍵は使えない。終わる・失敗すると消す。
 // - content: host（印刷用のページ）が integration の鍵＋ジョブの鍵で読む。返すのはそのアルバムと、
 //   ジョブが固めた Post のうち今も見られるものだけ（鍵を盗まれても、ほかのアルバム・ほかの Post は読めない）。
+// - プロジェクトのアルバムは、今は見られる Post が 0 件（utils/photo-album-jobs.js。PR 6c で決める）なので写真は入らない。
 // - action=cleanup はアルバムを消した後の片付け（worker が S3 の albums/<album_id>/ を消す）。
 
 const TABLE = albumJobs.JOBS_TABLE;
@@ -373,7 +374,8 @@ const controller = {
                     kind: album.kind,
                     template: album.template,
                     paper: album.paper,
-                    content: album.content,
+                    // 見られる写真だけに絞る（外した Post の id・写真の URL を鍵の持ち主に渡さない）
+                    content: albumJobs.filterContentForPosts(album.content, ids),
                     created_at: album.created_at
                 },
                 posts: posts.map(post => ({...post, authors: authorsOf.get(post.id) || []}))

@@ -51,6 +51,7 @@ describe('Social AI album jobs endpoint (worker)', function () {
     };
 
     const claim = (workerId = WORKER) => api.claim.query(worker({worker_id: workerId}));
+    const content_ = (albumId, key) => api.content.query(worker({album_id: albumId, access_key: key}));
     const content = (albumId, key) => api.content.query(worker({album_id: albumId, access_key: key}));
 
     before(async function () {
@@ -158,6 +159,34 @@ describe('Social AI album jobs endpoint (worker)', function () {
             const postA = result.posts.find(post => post.id === POST_A);
             assert.deepEqual(postA.authors, [{name: '山田花子'}]);
             assert.equal(postA.feature_image, `https://cdn.example/${POST_A}.jpg`);
+        });
+
+        it('album.content も見られる写真だけに絞る（外した Post の id・写真の URL を返さない）', async function () {
+            const photo = (postId, n) => ({id: `${postId}:${n}`, url: `https://cdn.example/${postId}-${n}.jpg`, postId});
+            const content = {
+                title: 't',
+                coverPhotoId: `${POST_OTHER}:0`,
+                photos: [photo(POST_A, 0), photo(POST_OTHER, 0), photo(POST_B, 0), {id: 'x:0', url: 'https://cdn.example/no-post.jpg', postId: ''}],
+                posts: {[POST_A]: {includeText: true}, [POST_OTHER]: {includeText: true, editedText: 'secret'}},
+                pageOverrides: [
+                    {startPhotoId: `${POST_OTHER}:0`, layout: 'one'},
+                    {startPhotoId: `${POST_A}:0`, layout: 'two', locked: true, photoIds: [`${POST_A}:0`, `${POST_OTHER}:0`]}
+                ]
+            };
+            await database('social_photo_albums').where({id: ALBUM}).update({content: JSON.stringify(content)});
+            await database('posts').where({id: POST_B}).update({status: 'draft'});
+            const result = await content_(ALBUM, key);
+            const text = JSON.stringify(result);
+            assert.ok(!text.includes(POST_OTHER), 'other family post id leaked');
+            assert.ok(!text.includes(POST_B), 'draft post id leaked');
+            assert.ok(!text.includes('no-post.jpg'));
+            assert.ok(!text.includes('secret'));
+            const filtered = JSON.parse(result.album.content);
+            assert.deepEqual(filtered.photos.map(p => p.postId), [POST_A]);
+            assert.deepEqual(Object.keys(filtered.posts), [POST_A]);
+            assert.equal(filtered.coverPhotoId, undefined);
+            assert.deepEqual(filtered.pageOverrides, [{startPhotoId: `${POST_A}:0`, layout: 'two', locked: true, photoIds: [`${POST_A}:0`]}]);
+            assert.equal(filtered.title, 't');
         });
 
         it('非公開（下書き）・消した Post は返さない。固めていない Post も返さない', async function () {

@@ -510,6 +510,12 @@ const controller = {
             const viewable = await albumJobs.viewablePostIds(knex, row, postIds);
             const frozen = postIds.filter(id => viewable.has(id));
             const job = await knex.transaction(async (trx) => {
+                // 同時に押されても 1 つだけ作る: アルバムの行を押さえてから、動いているジョブを確かめる
+                // （MySQL の既定の分離では、押さえないと 2 つの要求が両方「無い」と見て両方作る）
+                const locked = await trx(TABLE).where({id: row.id}).forUpdate().first('id');
+                if (!locked) {
+                    throw new errors.NotFoundError({message: message.notFound});
+                }
                 const active = await trx(albumJobs.JOBS_TABLE)
                     .where({album_id: row.id, action: 'render'})
                     .whereIn('status', albumJobs.ACTIVE_STATUSES)
