@@ -293,6 +293,39 @@ describe('Social AI album jobs endpoint (worker)', function () {
         assert.equal(second.previous_pdf_key, null);
     });
 
+    it('complete: 携帯で拡大して見る DZI を自動で作り、前の DZI は removing にする（§13・PR 8）', async function () {
+        await database('social_ai_dzi_jobs').del();
+        await database('social_ai_dzi_jobs').insert({id: 'ffffffffffffffffffffff09', album_id: ALBUM, status: 'completed', is_public: false, progress: 100,
+            source_path: `album-pdf:albums/${ALBUM}/old.pdf`, publication_name: 'old', edition: '', created_at: '2026-12-13 00:00:00', created_by: USER,
+            updated_at: '2026-12-13 00:00:00', updated_by: USER});
+        const job = await claim(WORKER);
+        const key = `albums/${ALBUM}/${job.id}.pdf`;
+        await api.complete.query(worker({worker_id: WORKER, pdf_key: key, page_count: 2}, {id: job.id}));
+        const rows = await database('social_ai_dzi_jobs').where({album_id: ALBUM}).orderBy('created_at', 'asc');
+        assert.deepEqual(rows.map(row => [row.source_path, row.status]), [[`album-pdf:albums/${ALBUM}/old.pdf`, 'removing'], [`album-pdf:${key}`, 'queued']]);
+        const made = rows[1];
+        // だれの一覧にも出ない（user_id・group_id は空）・公開しない・作った人は頼んだ人
+        assert.equal(made.user_id, null);
+        assert.equal(made.group_id, null);
+        assert.equal(Boolean(made.is_public), false);
+        assert.equal(made.created_by, USER);
+        assert.equal(made.publication_name, ALBUM);
+        // ほかのアルバムの DZI は変えない
+        assert.equal((await database('social_ai_dzi_jobs').where({album_id: OTHER_ALBUM})).length, 0);
+    });
+
+    it('complete: DZI を作れなくても PDF は ready になる', async function () {
+        const job = await claim(WORKER);
+        await database.schema.renameTable('social_ai_dzi_jobs', 'social_ai_dzi_jobs_away');
+        try {
+            const result = await api.complete.query(worker({worker_id: WORKER, pdf_key: `albums/${ALBUM}/${job.id}.pdf`, page_count: 2}, {id: job.id}));
+            assert.equal(result.status, 'completed');
+            assert.equal((await database('social_photo_albums').where({id: ALBUM}).first()).status, 'ready');
+        } finally {
+            await database.schema.renameTable('social_ai_dzi_jobs_away', 'social_ai_dzi_jobs');
+        }
+    });
+
     it('complete・claim: 終わっていない印刷の依頼の PDF は keep_pdf_keys で残させる（PR 5）', async function () {
         const old = `albums/${ALBUM}/old.pdf`;
         const done = `albums/${ALBUM}/done.pdf`;

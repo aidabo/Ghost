@@ -103,6 +103,8 @@ describe('social-ai-projects destroy: S3 cleanup only after commit', function ()
         await commands.createTable('social_photo_albums', database, Object.fromEntries(Object.entries(schema.social_photo_albums)
             .map(([key, value]) => [key, value && value.references ? {...value, references: undefined, cascadeDelete: undefined} : value])));
         await commands.createTable('social_ai_album_jobs', database, schema.social_ai_album_jobs);
+        await commands.createTable('social_ai_dzi_jobs', database, Object.fromEntries(Object.entries(schema.social_ai_dzi_jobs)
+            .map(([key, value]) => [key, value && value.references ? {...value, references: undefined, cascadeDelete: undefined, setNullDelete: undefined} : value])));
         await database.schema.createTable('social_ai_avatar_broadcast_selections', (table) => {
             ['post_id', 'media_id'].forEach(column => table.string(column));
         });

@@ -1,6 +1,7 @@
 const ObjectId = require('bson-objectid').default;
 const {wherePubliclyReadablePost} = require('./public-post');
 const projectGallery = require('./project-gallery-scope');
+const albumZoom = require('./album-zoom');
 
 // 思い出アルバムの PDF のジョブで、アルバムの口（social-photo-albums.js）と worker の口
 // （social-ai-album-jobs.js）が両方使う決まり（front docs/planning/memory-album-plan.md §7・§8）。
@@ -209,6 +210,7 @@ const filterContentForPosts = (text, allowedPostIds) => {
  * アルバムを消すとき（アルバムの口・プロジェクトを消すとき）: ジョブの行を消し、S3 に PDF が
  * あるかもしれないアルバムには片付けのジョブ（action=cleanup）を 1 つ置く。worker が
  * albums/<album_id>/ を消す。host・Ghost は PDF の置き場所の鍵を持たないので、消すのは worker。
+ * そのアルバムの DZI（携帯で拡大して見る。§13）は removing にする（deepzoom worker がタイルを消す）。
  * @param {import('knex').Knex} knex  トランザクションでもよい
  * @param {Array<{id: string, pdf_key?: string|null}>} albums  消すアルバムの行
  */
@@ -218,6 +220,8 @@ const enqueueAlbumCleanup = async (knex, albums) => {
         return 0;
     }
     const ids = rows.map(album => album.id);
+    // 携帯で拡大して見る（§13）の DZI のタイルも消す（deepzoom worker が消してから行を消す）
+    await albumZoom.markAlbumZoomRemoving(knex, ids);
     const withJobs = new Set((await knex(JOBS_TABLE).whereIn('album_id', ids).where('action', 'render').distinct().pluck('album_id')).map(String));
     await knex(JOBS_TABLE).whereIn('album_id', ids).del();
     const now = nowSql();

@@ -1,10 +1,12 @@
 // @ts-ignore
+const crypto = require('crypto');
 const tpl = require('@tryghost/tpl');
 const errors = require('@tryghost/errors');
 const logging = require('@tryghost/logging');
 const models = require('../../models');
 const staffScope = require('./utils/staff-scope');
 const storage = require('../../adapters/storage');
+const albumZoom = require('./utils/album-zoom');
 
 const ALLOWED_INCLUDES = ['user', 'group'];
 
@@ -14,7 +16,85 @@ const messages = {
     noPermission: 'You are not allowed to access this DZI job.',
     groupNotFound: 'Group not found.',
     invalidJobId: '`id` is required.',
-    invalidTransition: 'The requested job transition is not allowed.'
+    invalidTransition: 'The requested job transition is not allowed.',
+    heldByOther: 'This album zoom job is not held by this worker.',
+    albumSourceNotAllowed: 'album-pdf: sources are made by the album PDF job only.',
+    albumJobBeingRemoved: 'This album zoom job is being removed.'
+};
+
+// 思い出アルバムの PDF から自動で作った DZI（album_id のある行。front docs/planning/memory-album-plan.md §13・PR 8）は、
+// 人の手で作れない・見えない・触れない。integration の鍵（deepzoom worker・host）だけが扱う。
+// - add: album_id を受けない・album-pdf: の source_path を断る（作るのは album ジョブの complete だけ。utils/album-zoom.js）
+// - browse には出さない。read・取り消し・消す・公開・プロジェクトへのつなぎは、人には 404
+// - claim は本文に album: true を付けた integration の worker にだけ渡す（古い worker は album-pdf: を読めない）。
+//   removing（タイルを消す）の行も同じ worker に渡す。worker はタイルを消してから DELETE で行を消す
+// - progress・complete・fail は integration だけで、claim した worker（本文の worker_id か claim_worker_id が
+//   行の claim_worker_id と同じ・running）だけが通る。ほかの worker・claim していない integration・removing の行は 409
+//   （ジョブ id を知る別の integration が偽の pages で完了にできないように。album ジョブと同じやり方）
+// - DELETE は removing の行を claim した worker（?worker_id=&claim_token=）だけ
+const isAlbumRow = row => Boolean(row && (typeof row.get === 'function' ? row.get('album_id') : row.album_id));
+const assertAlbumRowAccess = (frame, row) => {
+    if (isAlbumRow(row) && !getCurrentIntegrationId(frame)) {
+        throw new errors.NotFoundError({message: tpl(messages.notFound)});
+    }
+};
+// アルバムの DZI の worker の約束（progress・complete・fail・DELETE 共通）:
+// 通るのは claim した worker（worker id が行の claim_worker_id と同じ・claim の応答だけで渡した鍵 claim_token が同じ）で、
+// lease（claim_expires_at）がまだ切れていないときだけ。worker id は推測できるので、鍵が本当の確かめ。行を読んだときに確かめ、UPDATE・DELETE の where にも同じ条件を入れる
+// （その間に lease が切れて別の worker が取り直しても、古い worker は書けない）。合わなければ 409。
+// progress は lease を延ばす（長い冊子でも途中で切れない）。
+const albumLeaseSeconds = (payload) => {
+    const seconds = Number(payload.claim_ttl_seconds) || 300;
+    return Math.min(3600, Math.max(60, seconds));
+};
+const sqlTimeOf = date => date.toISOString().slice(0, 19).replace('T', ' ');
+const timeMs = (value) => {
+    if (!value) {
+        return NaN;
+    }
+    return value instanceof Date ? value.getTime() : Date.parse(`${String(value).replace(' ', 'T')}Z`);
+};
+const leaseLive = (row, nowDate = new Date()) => timeMs(row.claim_expires_at) > nowDate.getTime();
+const holderWhere = (workerId, token, nowSql) => function () {
+    this.where('claim_worker_id', workerId).andWhere('claim_token', token).andWhere('claim_expires_at', '>', nowSql);
+};
+const holds = (row, workerId, token) => Boolean(workerId && token && row.claim_worker_id === workerId
+    && typeof row.claim_token === 'string' && row.claim_token.length > 0 && row.claim_token === token && leaseLive(row));
+
+/**
+ * progress・complete・fail の前の確かめ（上の約束）。
+ * 返すのは update の where に足す関数（ふつうの DZI は何も足さない）。
+ */
+const assertWorkerCanUpdate = (frame, row, payload = {}) => {
+    assertAlbumRowAccess(frame, row);
+    if (!isAlbumRow(row)) {
+        return function () {};
+    }
+    if (row.status === albumZoom.REMOVING) {
+        throw new errors.ConflictError({message: tpl(messages.albumJobBeingRemoved)});
+    }
+    const workerId = String(payload.worker_id || payload.claim_worker_id || '').trim();
+    const token = String(payload.claim_token || '');
+    if (row.status !== 'running' || !holds(row, workerId, token)) {
+        throw new errors.ConflictError({message: tpl(messages.heldByOther)});
+    }
+    const now = sqlTimeOf(new Date());
+    const where = function () {
+        this.where('status', 'running').andWhere(holderWhere(workerId, token, now));
+    };
+    where.workerId = workerId;
+    where.token = token;
+    return where;
+};
+// 0 行（MySQL は値の変わらない行を数えないことがある）なら読み直し、まだ持っていれば通す
+const assertUpdated = async (knex, row, changed, held) => {
+    if (!isAlbumRow(row) || changed) {
+        return;
+    }
+    const now = await knex(TABLE).where({id: row.id}).first();
+    if (!now || now.status !== 'running' || !holds(now, held.workerId, held.token)) {
+        throw new errors.ConflictError({message: tpl(messages.heldByOther)});
+    }
 };
 
 // @ts-ignore
@@ -63,8 +143,10 @@ const serializeRow = (row) => ({
     preview_url: row.preview_url || null,
     is_public: Boolean(row.is_public),
     error: row.error || null,
-    claim_worker_id: row.claim_worker_id || null,
+    // アルバムの DZI は worker id を出さない（鍵 claim_token はどの行も出さない。claim の応答だけ）
+    claim_worker_id: row.album_id ? null : (row.claim_worker_id || null),
     claim_expires_at: row.claim_expires_at || null,
+    album_id: row.album_id || null,
     created_at: row.created_at,
     updated_at: row.updated_at,
     started_at: row.started_at || null,
@@ -135,6 +217,7 @@ const assertGroupAccess = async ({ frame, groupId, targetUserId, permission }) =
 
 // @ts-ignore
 const assertCanReadRow = async ({ frame, row }) => {
+    assertAlbumRowAccess(frame, row);
     const currentUserId = getCurrentUserId(frame);
     const integrationId = getCurrentIntegrationId(frame);
     const scope = await staffScope.getStaffScope(currentUserId);
@@ -165,6 +248,7 @@ const assertCanReadRow = async ({ frame, row }) => {
 // Previously these used assertCanReadRow, so any group member could delete or
 // publish a job they did not own.
 const assertCanWriteRow = async ({ frame, row }) => {
+    assertAlbumRowAccess(frame, row);
     const currentUserId = getCurrentUserId(frame);
     const integrationId = getCurrentIntegrationId(frame);
     if (integrationId) {
@@ -406,6 +490,10 @@ const controller = {
                 frame.options.user_id = targetUserId;
             }
 
+            // アルバムの DZI は一覧に出さない（だれの /jobs/deepzoom にも・Super Editor の newsroom にも）
+            // @ts-ignore
+            frame.options.filter = staffScope.andFilter(frame.options.filter, 'album_id:null');
+
             // @ts-ignore
             const result = await models.SocialAiDziJob.findPage({ ...frame.options, withRelated: ALLOWED_INCLUDES });
             await attachCanEdit(result, targetUserId || currentUserId, scope);
@@ -435,7 +523,14 @@ const controller = {
                 permission: 'read'
             });
             // @ts-ignore
-            return await loadModelOrThrow(frame.options.id);
+            const model = await loadModelOrThrow(frame.options.id);
+            assertAlbumRowAccess(frame, model);
+            // 鍵は claim の応答だけ。アルバムの DZI は worker id も出さない（モデルの toJSON と同じ。保存はしない）
+            model.unset('claim_token');
+            if (isAlbumRow(model)) {
+                model.set('claim_worker_id', null);
+            }
+            return model;
         }
     },
 
@@ -464,6 +559,10 @@ const controller = {
             const integrationId = getCurrentIntegrationId(frame);
             const targetUserId = await resolveTargetUserId(frame);
             const groupId = String(frame.options?.group_id || payloadInput.group_id || '').trim() || null;
+            // アルバムの PDF（公開しない bucket）を読む source は、album ジョブの complete だけが作る
+            if (albumZoom.isAlbumSourcePath(payloadInput.source_path)) {
+                throw new errors.ValidationError({message: tpl(messages.albumSourceNotAllowed)});
+            }
 
             if (groupId) {
                 await assertGroupAccess({
@@ -501,6 +600,7 @@ const controller = {
                 // Publication is an explicit post-completion action. The
                 // database column is NOT NULL, so never pass NULL on create.
                 is_public: payloadInput.is_public ?? false,
+                album_id: null,
                 user_id: targetUserId || currentUserId,
                 group_id: groupId,
                 medium_id: mediumId,
@@ -583,12 +683,26 @@ const controller = {
 
     // @ts-ignore
     destroy: {
-        options: ['id'],
+        options: ['id', 'worker_id', 'claim_token'],
         permissions: false,
         async query(frame) {
             const knex = models.Base.knex;
             const row = await loadRowOrThrow(knex, getJobId(frame));
             await assertCanWriteRow({ frame, row });
+            if (isAlbumRow(row)) {
+                // アルバムの DZI（integration だけ。タイルは deepzoom worker が先に消した）。
+                // 消せるのは removing の行を claim した worker だけ（?worker_id=&claim_token=）。
+                // ギャラリーの行・ファイルは持たないので、行だけを消す
+                const workerId = String(frame.options?.worker_id || '').trim();
+                const token = String(frame.options?.claim_token || '');
+                const removed = row.status === albumZoom.REMOVING && holds(row, workerId, token)
+                    ? await knex(TABLE).where({id: row.id, status: albumZoom.REMOVING}).andWhere(holderWhere(workerId, token, nowMySql())).del()
+                    : 0;
+                if (!removed) {
+                    throw new errors.ConflictError({message: tpl(messages.heldByOther)});
+                }
+                return {...serializeRow({...row, status: 'deleted'})};
+            }
             // A newsroom-rule Super Editor must not cascade into assets
             // outside the newsroom.
             const scope = await staffScope.getStaffScope(getCurrentUserId(frame));
@@ -694,40 +808,58 @@ const controller = {
             // @ts-ignore
             const workerId = payloadInput.worker_id || frame.options?.worker_id || 'runner';
             const claimTtlSeconds = Number(payloadInput.claim_ttl_seconds || 300);
+            // アルバムの DZI（と removing）は、album: true と言った integration の worker にだけ渡す
+            const albumWorker = Boolean(getCurrentIntegrationId(frame)) && [true, 'true', 1, '1'].includes(payloadInput.album);
             const nowDate = new Date();
             const expiresAt = new Date(nowDate.getTime() + claimTtlSeconds * 1000);
             const now = nowMySql();
             const claimExpiresAt = expiresAt.toISOString().slice(0, 19).replace('T', ' ');
+            const claimToken = crypto.randomUUID();
 
-            const row = await knex(TABLE)
+            const leaseFree = function () {
+                this.whereNull('claim_expires_at').orWhere('claim_expires_at', '<', now);
+            };
+            const query = knex(TABLE)
                 .where(function () {
                     this.where('status', 'queued').orWhere(function () {
                         this.where('status', 'running').andWhere('claim_expires_at', '<', now);
                     });
+                    if (albumWorker) {
+                        this.orWhere('status', albumZoom.REMOVING);
+                    }
                 })
-                .andWhere(function () {
-                    this.whereNull('claim_expires_at').orWhere('claim_expires_at', '<', now);
-                })
-                .orderBy('updated_at', 'asc')
-                .first();
+                .andWhere(leaseFree);
+            if (!albumWorker) {
+                query.whereNull('album_id');
+            }
+            const row = await query.orderBy('updated_at', 'asc').first();
 
             if (!row) {
                 return [];
             }
 
-            await knex(TABLE)
-                .where({ id: row.id })
+            // removing の行は状態を変えない（worker がタイルを消してから行を消す。消せなければ lease が切れて取り直す）
+            const removing = row.status === albumZoom.REMOVING;
+            const changed = await knex(TABLE)
+                .where({ id: row.id, status: row.status })
+                .andWhere(leaseFree)
                 .update({
-                    status: 'running',
+                    status: removing ? albumZoom.REMOVING : 'running',
                     claim_worker_id: workerId,
+                    claim_token: claimToken,
                     claim_expires_at: claimExpiresAt,
-                    started_at: row.started_at || now,
+                    started_at: removing ? row.started_at : (row.started_at || now),
                     updated_at: now,
                     updated_by: row.updated_by || row.user_id
                 });
+            if (!changed) {
+                // 同じ時に別の worker が取った
+                return [];
+            }
 
             const claimed = await loadRowOrThrow(knex, row.id);
-            return serializeRow(claimed);
+            // 鍵はこの応答だけで渡す（progress・complete・fail・DELETE で送り返す）
+            return {...serializeRow(claimed), claim_token: claimToken};
         }
     },
 
@@ -740,12 +872,14 @@ const controller = {
             const payloadInput = getActionPayload(frame);
             // @ts-ignore
             const row = await loadRowOrThrow(knex, getJobId(frame));
+            const held = assertWorkerCanUpdate(frame, row, payloadInput);
             const now = nowMySql();
-            await knex(TABLE)
-                .where({ id: row.id })
+            const changed = await knex(TABLE)
+                .where({ id: row.id }).andWhere(held)
                 .update({
                     progress: Number(payloadInput.progress ?? row.progress),
-                    status: payloadInput.status || row.status,
+                    // アルバムの DZI は running のまま（removing などに変えさせない）
+                    status: isAlbumRow(row) ? 'running' : (payloadInput.status || row.status),
                     error: payloadInput.error ?? row.error,
                     preview_url: payloadInput.preview_url ?? row.preview_url,
                     // Deep Zoom reports completed pages incrementally so the UI can
@@ -754,11 +888,16 @@ const controller = {
                     pages: payloadInput.pages
                         ? JSON.stringify(payloadInput.pages)
                         : row.pages,
-                    claim_worker_id: payloadInput.claim_worker_id ?? row.claim_worker_id,
-                    claim_expires_at: payloadInput.claim_expires_at ?? row.claim_expires_at,
+                    // アルバムの DZI は claim した worker のまま（本文で持ち主を変えさせない）
+                    claim_worker_id: isAlbumRow(row) ? row.claim_worker_id : (payloadInput.claim_worker_id ?? row.claim_worker_id),
+                    // アルバムの DZI は Ghost が lease を延ばす（worker の時計に頼らない）
+                    claim_expires_at: isAlbumRow(row)
+                        ? sqlTimeOf(new Date(Date.now() + albumLeaseSeconds(payloadInput) * 1000))
+                        : (payloadInput.claim_expires_at ?? row.claim_expires_at),
                     updated_at: now,
                     updated_by: row.updated_by || row.user_id
                 });
+            await assertUpdated(knex, row, changed, held);
 
             const next = await loadRowOrThrow(knex, row.id);
             return serializeRow(next);
@@ -774,9 +913,10 @@ const controller = {
             const payloadInput = getActionPayload(frame);
             // @ts-ignore
             const row = await loadRowOrThrow(knex, getJobId(frame));
+            const held = assertWorkerCanUpdate(frame, row, payloadInput);
             const now = nowMySql();
-            await knex(TABLE)
-                .where({ id: row.id })
+            const changed = await knex(TABLE)
+                .where({ id: row.id }).andWhere(held)
                 .update({
                     status: 'completed',
                     progress: 100,
@@ -785,10 +925,12 @@ const controller = {
                         : row.pages,
                     completed_at: now,
                     claim_worker_id: null,
+                    claim_token: null,
                     claim_expires_at: null,
                     updated_at: now,
                     updated_by: row.updated_by || row.user_id
                 });
+            await assertUpdated(knex, row, changed, held);
 
             const next = await loadRowOrThrow(knex, row.id);
             return serializeRow(next);
@@ -803,7 +945,8 @@ const controller = {
             const knex = models.Base.knex;
             const row = await loadRowOrThrow(knex, getJobId(frame));
             await assertCanWriteRow({frame, row});
-            if (row.status !== 'completed') {
+            // アルバムの DZI は公開の viewer に出さない（見られる人はアルバムの権限で決まる）
+            if (row.status !== 'completed' || isAlbumRow(row)) {
                 throw new errors.ValidationError({message: tpl(messages.invalidTransition)});
             }
             const now = nowMySql();
@@ -842,18 +985,21 @@ const controller = {
             const payloadInput = getActionPayload(frame);
             // @ts-ignore
             const row = await loadRowOrThrow(knex, getJobId(frame));
+            const held = assertWorkerCanUpdate(frame, row, payloadInput);
             const now = nowMySql();
-            await knex(TABLE)
-                .where({ id: row.id })
+            const changed = await knex(TABLE)
+                .where({ id: row.id }).andWhere(held)
                 .update({
                     status: 'failed',
                     progress: Number(payloadInput.progress ?? row.progress),
                     error: payloadInput.error || row.error,
                     claim_worker_id: null,
+                    claim_token: null,
                     claim_expires_at: null,
                     updated_at: now,
                     updated_by: row.updated_by || row.user_id
                 });
+            await assertUpdated(knex, row, changed, held);
 
             const next = await loadRowOrThrow(knex, row.id);
             return serializeRow(next);

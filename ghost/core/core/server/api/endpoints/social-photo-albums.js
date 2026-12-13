@@ -3,6 +3,7 @@ const ObjectId = require('bson-objectid').default;
 const models = require('../../models');
 const staffScope = require('./utils/staff-scope');
 const albumJobs = require('./utils/photo-album-jobs');
+const albumZoom = require('./utils/album-zoom');
 
 // 思い出のアルバム（冊子・1 枚もの）の口。plan: front docs/planning/memory-album-plan.md §8・§9（PR 2）。
 // - staff のセッション（context.user）だけ。家族の人も staff の利用者（social-family と同じ）。
@@ -21,6 +22,8 @@ const albumJobs = require('./utils/photo-album-jobs');
 //   写真の元の決まりは utils/photo-album-jobs.js（viewableSourceIds）。プロジェクトのアルバム（PR 6c）は、
 //   プロジェクトに入れた記事の写真と、プロジェクトのギャラリーの画像（content では postId が `gallery:<asset id>`）。
 //   ジョブの worker の口は social-ai-album-jobs.js。アルバムを消すと、片付けのジョブを置いて worker が PDF を消す。
+// - 携帯で拡大して見る（§13・PR 8）: pdf の答えの zoom。pages（CloudFront の URL）は pdf_key を返すとき
+//   （権限・ready・元の写真が通ったとき）だけ。stale にしたら DZI を removing（タイルを消す）。browse には zoom_ready。
 
 const TABLE = 'social_photo_albums';
 const KINDS = new Set(['book', 'poster']);
@@ -404,7 +407,8 @@ const browsePublishedEvent = async (frame) => {
     // どの行も同じイベントのタグなので、だれでも読める Post は 1 回で引く
     const allPostIds = [...new Set(rows.flatMap(row => albumJobs.photosOfContent(row.content).postIds))];
     const viewable = await albumJobs.viewablePostIds(models.Base.knex, {event_tag_id: eventTagId}, allPostIds);
-    const data = rows.map(row => formatPublicAlbum(row, viewable));
+    const zoomReady = await albumZoom.zoomReadyAlbumIds(models.Base.knex, rows);
+    const data = rows.map(row => ({...formatPublicAlbum(row, viewable), zoom_ready: zoomReady.has(String(row.id))}));
     return {data, meta: {count: data.length}};
 };
 
@@ -462,14 +466,19 @@ const controller = {
             const limit = browseLimit(frame.options?.limit);
 
             const rows = await query.orderBy('created_at', 'desc').orderBy('id', 'desc');
-            const data = [];
+            const shown = [];
             for (const row of rows) {
-                if (data.length >= limit) {
+                if (shown.length >= limit) {
                     break;
                 }
                 if (await canRead(cache, row, userId)) {
-                    data.push(await formatAlbumFor(cache, row, userId));
+                    shown.push(row);
                 }
+            }
+            const zoomReady = await albumZoom.zoomReadyAlbumIds(knex, shown);
+            const data = [];
+            for (const row of shown) {
+                data.push({...await formatAlbumFor(cache, row, userId), zoom_ready: zoomReady.has(String(row.id))});
             }
             return {data, meta: {count: data.length}};
         }
@@ -650,9 +659,18 @@ const controller = {
                     pdfKey = row.pdf_key;
                 } else {
                     status = 'stale';
-                    await knex(TABLE).where({id: row.id, status: 'ready'}).update({status: 'stale', updated_at: nowSql()});
+                    const changed = await knex(TABLE).where({id: row.id, status: 'ready'}).update({status: 'stale', updated_at: nowSql()});
+                    if (changed) {
+                        // 見られなくなった写真のタイルを CloudFront に残さない（作り直すと新しい DZI ができる）
+                        await albumZoom.markAlbumZoomRemoving(knex, [row.id]);
+                    }
                 }
             }
+            // 携帯で拡大して見る（§13）。URL（pages）は PDF を開ける人・時だけ
+            // PDF を開けない間（作り直し中・stale）は、pages を返せないので ready とも言わない（none）
+            const zoom = pdfKey
+                ? albumZoom.formatZoom(await albumZoom.currentZoomRow(knex, row), {withPages: true})
+                : albumZoom.formatZoom(null);
             return {
                 album_id: row.id,
                 title: row.title,
@@ -661,7 +679,8 @@ const controller = {
                 can_make: Boolean(userId) && await canWrite(cache, row, userId),
                 // 印刷の依頼（郵送）を頼めるのは作った人だけ（PR 5。2026-12-13 の決め）
                 can_order: isOwner(row, userId),
-                job: formatJob(job)
+                job: formatJob(job),
+                zoom
             };
         }
     },

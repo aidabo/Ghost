@@ -41,6 +41,8 @@ const controller = {
             const page = Math.max(1, Number(frame.options?.page || 1));
             const rows = await models.Base.knex('social_ai_dzi_jobs')
                 .where({status: 'completed', is_public: true})
+                // 思い出アルバムの DZI は公開の口に出さない（publish でも拒むが、二重の守り）
+                .whereNull('album_id')
                 // Sort by paper day: published_at when present, completed_at for
                 // legacy/e-book rows. A delayed scan must not jump to the top.
                 .orderByRaw('coalesce(published_at, completed_at) desc')
@@ -56,7 +58,7 @@ const controller = {
         permissions: true,
         async query(frame) {
             const id = frame.data?.id || frame.options?.id;
-            const row = await models.Base.knex('social_ai_dzi_jobs').where({id, status: 'completed', is_public: true}).first();
+            const row = await models.Base.knex('social_ai_dzi_jobs').where({id, status: 'completed', is_public: true}).whereNull('album_id').first();
             if (!row) throw new errors.NotFoundError({message: tpl(messages.jobNotFound)});
             return new models.SocialAiDziJob(serialize(row));
         }
