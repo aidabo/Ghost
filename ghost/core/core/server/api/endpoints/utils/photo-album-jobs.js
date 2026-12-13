@@ -281,10 +281,14 @@ const removeGroupAlbums = async (knex, groupId) => {
     // 無くなるまで読み直す（SQLite は FOR UPDATE が無いので、最初に読んだ後に増えたアルバムもここで拾う。
     // 最初の書き込みでトランザクションが書き込みロックを持つので、その後の読み直しの間に別の書き込みは入れない）
     let removed = 0;
-    for (let round = 0; round < GROUP_ALBUM_ROUNDS; round += 1) {
+    // 片付けは GROUP_ALBUM_ROUNDS 回まで。その後にもう 1 回読み、空なら進む
+    for (let round = 0; round <= GROUP_ALBUM_ROUNDS; round += 1) {
         const albums = await knex(ALBUMS_TABLE).where({group_id: groupId}).select('id', 'pdf_key');
         if (!albums.length) {
             return removed;
+        }
+        if (round === GROUP_ALBUM_ROUNDS) {
+            break;
         }
         await enqueueAlbumCleanup(knex, albums);
         await knex(ALBUMS_TABLE).whereIn('id', albums.map(album => album.id)).del();
@@ -334,5 +338,6 @@ module.exports = {
     viewableSourceIds,
     enqueueAlbumCleanup,
     removeGroupAlbums,
-    lockGroupRow
+    lockGroupRow,
+    GROUP_ALBUM_ROUNDS
 };

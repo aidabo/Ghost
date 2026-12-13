@@ -173,6 +173,44 @@ describe('social-groups destroy: 家族のアルバムの PDF・DZI のタイル
         assert.deepEqual(cleanups, [A_PDF, A_RENDERING, LATE]);
     });
 
+    // 読むたびに後ろでアルバムが 1 つ入る（insertAfter 回まで）
+    const removeWhileAdding = async (trx, insertAfter) => {
+        let reads = 0;
+        const racy = (table) => {
+            const qb = trx(table);
+            if (table === 'social_photo_albums') {
+                const select = qb.select.bind(qb);
+                qb.select = (...args) => select(...args).then(async (rows) => {
+                    reads += 1;
+                    if (reads <= insertAfter) {
+                        const id = `bbbbbbbbbbbbbbbbbbbbbc${String(reads).padStart(2, '0')}`;
+                        await trx('social_photo_albums').insert({id, owner_id: 'cccccccccccccccccccccc01', group_id: GROUP, title: id, kind: 'book',
+                            template: 't', paper: 'a4-landscape', content: '{}', status: 'ready', pdf_key: `albums/${id}/x.pdf`, event_published: false,
+                            created_at: NOW, updated_at: NOW});
+                    }
+                    return rows;
+                });
+            }
+            return qb;
+        };
+        Object.setPrototypeOf(racy, trx);
+        return albumJobs.removeGroupAlbums(racy, GROUP);
+    };
+
+    it('上限の回の片付けで空になったら、そのまま進む（もう 1 回読んで確かめる）', async function () {
+        const rounds = albumJobs.GROUP_ALBUM_ROUNDS;
+        await database.transaction(trx => removeWhileAdding(trx, rounds));
+        assert.deepEqual(await database('social_photo_albums').where({group_id: GROUP}).pluck('id'), []);
+        assert.equal((await database('social_ai_album_jobs').where({action: 'cleanup'}).pluck('album_id')).length, 2 + rounds);
+    });
+
+    it('上限を超えても増え続けたら 409（グループを消さない・片付けも戻る）', async function () {
+        const rounds = albumJobs.GROUP_ALBUM_ROUNDS;
+        await assert.rejects(database.transaction(trx => removeWhileAdding(trx, rounds + 1)), error => error.errorType === 'ConflictError');
+        assert.deepEqual((await database('social_photo_albums').where({group_id: GROUP}).orderBy('id').pluck('id')), [A_PDF, A_DRAFT, A_RENDERING]);
+        assert.equal(await database('social_ai_album_jobs').where({action: 'cleanup'}).first(), undefined);
+    });
+
     it('アルバムの無いグループもこれまでどおり消せる', async function () {
         await api.destroy.query({options: {id: 'aaaaaaaaaaaaaaaaaaaaaa09'}});
         assert.equal(destroyCalls.length, 1);
