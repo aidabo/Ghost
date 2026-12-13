@@ -1,4 +1,5 @@
 // @ts-ignore
+const crypto = require('crypto');
 const tpl = require('@tryghost/tpl');
 const errors = require('@tryghost/errors');
 const logging = require('@tryghost/logging');
@@ -30,7 +31,7 @@ const messages = {
 // - progress・complete・fail は integration だけで、claim した worker（本文の worker_id か claim_worker_id が
 //   行の claim_worker_id と同じ・running）だけが通る。ほかの worker・claim していない integration・removing の行は 409
 //   （ジョブ id を知る別の integration が偽の pages で完了にできないように。album ジョブと同じやり方）
-// - DELETE は removing の行を claim した worker（?worker_id=）だけ
+// - DELETE は removing の行を claim した worker（?worker_id=&claim_token=）だけ
 const isAlbumRow = row => Boolean(row && (typeof row.get === 'function' ? row.get('album_id') : row.album_id));
 const assertAlbumRowAccess = (frame, row) => {
     if (isAlbumRow(row) && !getCurrentIntegrationId(frame)) {
@@ -38,8 +39,8 @@ const assertAlbumRowAccess = (frame, row) => {
     }
 };
 // アルバムの DZI の worker の約束（progress・complete・fail・DELETE 共通）:
-// 通るのは claim した worker（worker id が行の claim_worker_id と同じ）で、lease（claim_expires_at）が
-// まだ切れていないときだけ。行を読んだときに確かめ、UPDATE・DELETE の where にも同じ条件を入れる
+// 通るのは claim した worker（worker id が行の claim_worker_id と同じ・claim の応答だけで渡した鍵 claim_token が同じ）で、
+// lease（claim_expires_at）がまだ切れていないときだけ。worker id は推測できるので、鍵が本当の確かめ。行を読んだときに確かめ、UPDATE・DELETE の where にも同じ条件を入れる
 // （その間に lease が切れて別の worker が取り直しても、古い worker は書けない）。合わなければ 409。
 // progress は lease を延ばす（長い冊子でも途中で切れない）。
 const albumLeaseSeconds = (payload) => {
@@ -54,9 +55,11 @@ const timeMs = (value) => {
     return value instanceof Date ? value.getTime() : Date.parse(`${String(value).replace(' ', 'T')}Z`);
 };
 const leaseLive = (row, nowDate = new Date()) => timeMs(row.claim_expires_at) > nowDate.getTime();
-const holderWhere = (workerId, nowSql) => function () {
-    this.where('claim_worker_id', workerId).andWhere('claim_expires_at', '>', nowSql);
+const holderWhere = (workerId, token, nowSql) => function () {
+    this.where('claim_worker_id', workerId).andWhere('claim_token', token).andWhere('claim_expires_at', '>', nowSql);
 };
+const holds = (row, workerId, token) => Boolean(workerId && token && row.claim_worker_id === workerId
+    && typeof row.claim_token === 'string' && row.claim_token.length > 0 && row.claim_token === token && leaseLive(row));
 
 /**
  * progress・complete・fail の前の確かめ（上の約束）。
@@ -71,16 +74,25 @@ const assertWorkerCanUpdate = (frame, row, payload = {}) => {
         throw new errors.ConflictError({message: tpl(messages.albumJobBeingRemoved)});
     }
     const workerId = String(payload.worker_id || payload.claim_worker_id || '').trim();
-    if (row.status !== 'running' || !workerId || row.claim_worker_id !== workerId || !leaseLive(row)) {
+    const token = String(payload.claim_token || '');
+    if (row.status !== 'running' || !holds(row, workerId, token)) {
         throw new errors.ConflictError({message: tpl(messages.heldByOther)});
     }
     const now = sqlTimeOf(new Date());
-    return function () {
-        this.where('status', 'running').andWhere(holderWhere(workerId, now));
+    const where = function () {
+        this.where('status', 'running').andWhere(holderWhere(workerId, token, now));
     };
+    where.workerId = workerId;
+    where.token = token;
+    return where;
 };
-const assertUpdated = (row, changed) => {
-    if (isAlbumRow(row) && !changed) {
+// 0 行（MySQL は値の変わらない行を数えないことがある）なら読み直し、まだ持っていれば通す
+const assertUpdated = async (knex, row, changed, held) => {
+    if (!isAlbumRow(row) || changed) {
+        return;
+    }
+    const now = await knex(TABLE).where({id: row.id}).first();
+    if (!now || now.status !== 'running' || !holds(now, held.workerId, held.token)) {
         throw new errors.ConflictError({message: tpl(messages.heldByOther)});
     }
 };
@@ -131,7 +143,8 @@ const serializeRow = (row) => ({
     preview_url: row.preview_url || null,
     is_public: Boolean(row.is_public),
     error: row.error || null,
-    claim_worker_id: row.claim_worker_id || null,
+    // アルバムの DZI は worker id を出さない（鍵 claim_token はどの行も出さない。claim の応答だけ）
+    claim_worker_id: row.album_id ? null : (row.claim_worker_id || null),
     claim_expires_at: row.claim_expires_at || null,
     album_id: row.album_id || null,
     created_at: row.created_at,
@@ -512,6 +525,11 @@ const controller = {
             // @ts-ignore
             const model = await loadModelOrThrow(frame.options.id);
             assertAlbumRowAccess(frame, model);
+            // 鍵は claim の応答だけ。アルバムの DZI は worker id も出さない（モデルの toJSON と同じ。保存はしない）
+            model.unset('claim_token');
+            if (isAlbumRow(model)) {
+                model.set('claim_worker_id', null);
+            }
             return model;
         }
     },
@@ -665,7 +683,7 @@ const controller = {
 
     // @ts-ignore
     destroy: {
-        options: ['id', 'worker_id'],
+        options: ['id', 'worker_id', 'claim_token'],
         permissions: false,
         async query(frame) {
             const knex = models.Base.knex;
@@ -673,11 +691,12 @@ const controller = {
             await assertCanWriteRow({ frame, row });
             if (isAlbumRow(row)) {
                 // アルバムの DZI（integration だけ。タイルは deepzoom worker が先に消した）。
-                // 消せるのは removing の行を claim した worker だけ（?worker_id=）。
+                // 消せるのは removing の行を claim した worker だけ（?worker_id=&claim_token=）。
                 // ギャラリーの行・ファイルは持たないので、行だけを消す
                 const workerId = String(frame.options?.worker_id || '').trim();
-                const removed = workerId && row.status === albumZoom.REMOVING && row.claim_worker_id === workerId && leaseLive(row)
-                    ? await knex(TABLE).where({id: row.id, status: albumZoom.REMOVING}).andWhere(holderWhere(workerId, nowMySql())).del()
+                const token = String(frame.options?.claim_token || '');
+                const removed = row.status === albumZoom.REMOVING && holds(row, workerId, token)
+                    ? await knex(TABLE).where({id: row.id, status: albumZoom.REMOVING}).andWhere(holderWhere(workerId, token, nowMySql())).del()
                     : 0;
                 if (!removed) {
                     throw new errors.ConflictError({message: tpl(messages.heldByOther)});
@@ -795,6 +814,7 @@ const controller = {
             const expiresAt = new Date(nowDate.getTime() + claimTtlSeconds * 1000);
             const now = nowMySql();
             const claimExpiresAt = expiresAt.toISOString().slice(0, 19).replace('T', ' ');
+            const claimToken = crypto.randomUUID();
 
             const leaseFree = function () {
                 this.whereNull('claim_expires_at').orWhere('claim_expires_at', '<', now);
@@ -826,6 +846,7 @@ const controller = {
                 .update({
                     status: removing ? albumZoom.REMOVING : 'running',
                     claim_worker_id: workerId,
+                    claim_token: claimToken,
                     claim_expires_at: claimExpiresAt,
                     started_at: removing ? row.started_at : (row.started_at || now),
                     updated_at: now,
@@ -837,7 +858,8 @@ const controller = {
             }
 
             const claimed = await loadRowOrThrow(knex, row.id);
-            return serializeRow(claimed);
+            // 鍵はこの応答だけで渡す（progress・complete・fail・DELETE で送り返す）
+            return {...serializeRow(claimed), claim_token: claimToken};
         }
     },
 
@@ -875,7 +897,7 @@ const controller = {
                     updated_at: now,
                     updated_by: row.updated_by || row.user_id
                 });
-            assertUpdated(row, changed);
+            await assertUpdated(knex, row, changed, held);
 
             const next = await loadRowOrThrow(knex, row.id);
             return serializeRow(next);
@@ -903,11 +925,12 @@ const controller = {
                         : row.pages,
                     completed_at: now,
                     claim_worker_id: null,
+                    claim_token: null,
                     claim_expires_at: null,
                     updated_at: now,
                     updated_by: row.updated_by || row.user_id
                 });
-            assertUpdated(row, changed);
+            await assertUpdated(knex, row, changed, held);
 
             const next = await loadRowOrThrow(knex, row.id);
             return serializeRow(next);
@@ -971,11 +994,12 @@ const controller = {
                     progress: Number(payloadInput.progress ?? row.progress),
                     error: payloadInput.error || row.error,
                     claim_worker_id: null,
+                    claim_token: null,
                     claim_expires_at: null,
                     updated_at: now,
                     updated_by: row.updated_by || row.user_id
                 });
-            assertUpdated(row, changed);
+            await assertUpdated(knex, row, changed, held);
 
             const next = await loadRowOrThrow(knex, row.id);
             return serializeRow(next);

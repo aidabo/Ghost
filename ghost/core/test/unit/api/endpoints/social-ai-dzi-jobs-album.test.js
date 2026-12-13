@@ -18,6 +18,9 @@ const REMOVING_JOB = 'eeeeeeeeeeeeeeeeeeeeee03';
 const worker = (data = {}, options = {}) => ({data, options: {...options, context: {integration: {id: 'integration-1'}}}});
 const staff = (data = {}, options = {}) => ({data, options: {...options, context: {user: USER}}});
 const rejects = (promise, errorType) => assert.rejects(promise, error => error.errorType === errorType || assert.fail(`${error.errorType}: ${error.message}`));
+// claim の応答だけが返す鍵（read・一覧には出ない）。試験では行から読む
+let tokenDb;
+const tok = async id => (await tokenDb('social_ai_dzi_jobs').where({id}).first()).claim_token;
 const sqlTime = offsetSeconds => new Date(Date.now() + offsetSeconds * 1000).toISOString().slice(0, 19).replace('T', ' ');
 
 describe('Social AI DZI jobs endpoint: album zoom jobs', function () {
@@ -27,7 +30,11 @@ describe('Social AI DZI jobs endpoint: album zoom jobs', function () {
     let added;
     let pageOptions;
 
-    const modelOf = row => ({get: key => row[key], toJSON: () => row});
+    const modelOf = row => ({get: key => row[key], set: (key, value) => {
+        row[key] = value;
+    }, unset: (key) => {
+        delete row[key];
+    }, toJSON: () => row});
 
     const load = () => {
         const originalLoad = Module._load;
@@ -63,6 +70,7 @@ describe('Social AI DZI jobs endpoint: album zoom jobs', function () {
 
     before(async function () {
         database = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
+        tokenDb = database;
         for (const table of ['social_ai_dzi_jobs', 'social_ai_dzi_job_projects', 'social_media_assets']) {
             const columns = Object.fromEntries(Object.entries(schema[table])
                 .map(([key, value]) => [key, value && value.references ? {...value, references: undefined, cascadeDelete: undefined, setNullDelete: undefined} : value]));
@@ -198,7 +206,7 @@ describe('Social AI DZI jobs endpoint: album zoom jobs', function () {
             await api.claim.query(worker({worker_id: 'new', album: true}));
             const claimed = await api.claim.query(worker({worker_id: 'new', album: true}));
             assert.equal(claimed.id, ALBUM_JOB);
-            const progressed = await api.progress.query(worker({progress: 50, status: 'removing', worker_id: 'new'}, {id: ALBUM_JOB}));
+            const progressed = await api.progress.query(worker({progress: 50, status: 'removing', worker_id: 'new', claim_token: await tok(ALBUM_JOB)}, {id: ALBUM_JOB}));
             assert.equal(progressed.status, 'running');
             await database('social_ai_dzi_jobs').where({id: ALBUM_JOB}).update({status: 'removing'});
             await rejects(api.progress.query(worker({progress: 60, worker_id: 'new'}, {id: ALBUM_JOB})), 'ConflictError');
@@ -222,8 +230,8 @@ describe('Social AI DZI jobs endpoint: album zoom jobs', function () {
             assert.equal(stored.pages, null);
             assert.equal(stored.claim_worker_id, 'new');
             // claim した worker は進められる（worker id は本文の worker_id か claim_worker_id）
-            await api.progress.query(worker({progress: 50, claim_worker_id: 'new'}, {id: ALBUM_JOB}));
-            const done = await api.complete.query(worker({worker_id: 'new', pages: [{pageNum: 1, dziUrl: 'https://cdn.example/a.dzi'}]}, {id: ALBUM_JOB}));
+            await api.progress.query(worker({progress: 50, claim_worker_id: 'new', claim_token: await tok(ALBUM_JOB)}, {id: ALBUM_JOB}));
+            const done = await api.complete.query(worker({worker_id: 'new', claim_token: await tok(ALBUM_JOB), pages: [{pageNum: 1, dziUrl: 'https://cdn.example/a.dzi'}]}, {id: ALBUM_JOB}));
             assert.equal(done.status, 'completed');
         });
 
@@ -241,11 +249,12 @@ describe('Social AI DZI jobs endpoint: album zoom jobs', function () {
             Object.setPrototypeOf(racy, database);
             models.Base.knex = racy;
             try {
-                await rejects(api.progress.query(worker({progress: 50, worker_id: 'new'}, {id: ALBUM_JOB})), 'ConflictError');
+                const token = await tok(ALBUM_JOB);
+                await rejects(api.progress.query(worker({progress: 50, worker_id: 'new', claim_token: token}, {id: ALBUM_JOB})), 'ConflictError');
                 await database('social_ai_dzi_jobs').where({id: ALBUM_JOB}).update({status: 'running'});
-                await rejects(api.complete.query(worker({worker_id: 'new', pages: [{pageNum: 1}]}, {id: ALBUM_JOB})), 'ConflictError');
+                await rejects(api.complete.query(worker({worker_id: 'new', claim_token: token, pages: [{pageNum: 1}]}, {id: ALBUM_JOB})), 'ConflictError');
                 await database('social_ai_dzi_jobs').where({id: ALBUM_JOB}).update({status: 'running'});
-                await rejects(api.fail.query(worker({worker_id: 'new', error: 'x'}, {id: ALBUM_JOB})), 'ConflictError');
+                await rejects(api.fail.query(worker({worker_id: 'new', claim_token: token, error: 'x'}, {id: ALBUM_JOB})), 'ConflictError');
             } finally {
                 models.Base.knex = database;
             }
@@ -283,9 +292,42 @@ describe('Social AI DZI jobs endpoint: album zoom jobs', function () {
             await api.claim.query(worker({worker_id: 'new', album: true})); // removing
             await api.claim.query(worker({worker_id: 'new', album: true}));
             await database('social_ai_dzi_jobs').where({id: ALBUM_JOB}).update({claim_expires_at: sqlTime(5)});
-            await api.progress.query(worker({progress: 10, worker_id: 'new', claim_ttl_seconds: 300}, {id: ALBUM_JOB}));
+            await api.progress.query(worker({progress: 10, worker_id: 'new', claim_ttl_seconds: 300, claim_token: await tok(ALBUM_JOB)}, {id: ALBUM_JOB}));
             const stored = await database('social_ai_dzi_jobs').where({id: ALBUM_JOB}).first();
             assert.ok(String(stored.claim_expires_at) > sqlTime(200));
+        });
+
+        it('claim の応答だけが鍵（claim_token）を返す。read は worker id も鍵も返さず、worker id だけ（鍵なし・違う鍵）では 409', async function () {
+            await api.claim.query(worker({worker_id: 'new', album: true})); // removing
+            const claimed = await api.claim.query(worker({worker_id: 'new', album: true}));
+            assert.equal(claimed.id, ALBUM_JOB);
+            assert.ok(typeof claimed.claim_token === 'string' && claimed.claim_token.length >= 32);
+            assert.equal(claimed.claim_token, await tok(ALBUM_JOB));
+            const read = (await api.read.query(worker({}, {id: ALBUM_JOB}))).toJSON();
+            assert.equal(read.claim_worker_id, null);
+            assert.equal(read.claim_token, undefined);
+            // read で worker id を知っても、鍵が無ければ進められない
+            for (const token of [undefined, '', 'guess']) {
+                const extra = token === undefined ? {} : {claim_token: token};
+                await rejects(api.progress.query(worker({progress: 50, worker_id: 'new', ...extra}, {id: ALBUM_JOB})), 'ConflictError');
+                await rejects(api.complete.query(worker({worker_id: 'new', pages: [{pageNum: 1}], ...extra}, {id: ALBUM_JOB})), 'ConflictError');
+                await rejects(api.fail.query(worker({worker_id: 'new', error: 'x', ...extra}, {id: ALBUM_JOB})), 'ConflictError');
+                await rejects(api.destroy.query(worker({}, {id: REMOVING_JOB, worker_id: 'new', ...extra})), 'ConflictError');
+            }
+            const stored = await database('social_ai_dzi_jobs').where({id: ALBUM_JOB}).first();
+            assert.equal(stored.status, 'running');
+            assert.equal(stored.pages, null);
+            // 終わったら鍵を消す
+            await api.complete.query(worker({worker_id: 'new', claim_token: claimed.claim_token, pages: [{pageNum: 1, dziUrl: 'https://cdn.example/a.dzi'}]}, {id: ALBUM_JOB}));
+            assert.equal(await tok(ALBUM_JOB), null);
+        });
+
+        it('値の変わらない progress でも 409 にしない（同じ秒にもう一度）', async function () {
+            await api.claim.query(worker({worker_id: 'new', album: true})); // removing
+            await api.claim.query(worker({worker_id: 'new', album: true}));
+            const body = {progress: 30, worker_id: 'new', claim_token: await tok(ALBUM_JOB)};
+            await api.progress.query(worker(body, {id: ALBUM_JOB}));
+            await api.progress.query(worker(body, {id: ALBUM_JOB}));
         });
 
         it('queued の（だれも claim していない）アルバムの DZI は、integration でも完了にできない', async function () {
@@ -302,7 +344,7 @@ describe('Social AI DZI jobs endpoint: album zoom jobs', function () {
             // removing でない（今使っている）アルバムの DZI は消せない
             await rejects(api.destroy.query(worker({}, {id: ALBUM_JOB, worker_id: 'remover'})), 'ConflictError');
             assert.ok(await database('social_ai_dzi_jobs').where({id: REMOVING_JOB}).first());
-            await api.destroy.query(worker({}, {id: REMOVING_JOB, worker_id: 'remover'}));
+            await api.destroy.query(worker({}, {id: REMOVING_JOB, worker_id: 'remover', claim_token: await tok(REMOVING_JOB)}));
             assert.equal(await database('social_ai_dzi_jobs').where({id: REMOVING_JOB}).first(), undefined);
         });
 
@@ -310,8 +352,8 @@ describe('Social AI DZI jobs endpoint: album zoom jobs', function () {
             await database('social_media_assets').insert({id: 'ffffffffffffffffffffff07', user_id: null, owner_scope: 'deepzoom', asset_type: 'pdf', storage_key: 'k', storage_url: 'https://cdn.example/k',
                 dzi_job_id: REMOVING_JOB, created_at: '2026-12-13 00:00:00', updated_at: '2026-12-13 00:00:00'});
             const before = await database('social_media_assets').count({n: '*'}).first();
-            await database('social_ai_dzi_jobs').where({id: REMOVING_JOB}).update({claim_worker_id: 'remover', claim_expires_at: sqlTime(300)});
-            const result = await api.destroy.query(worker({}, {id: REMOVING_JOB, worker_id: 'remover'}));
+            await database('social_ai_dzi_jobs').where({id: REMOVING_JOB}).update({claim_worker_id: 'remover', claim_token: 't-remover', claim_expires_at: sqlTime(300)});
+            const result = await api.destroy.query(worker({}, {id: REMOVING_JOB, worker_id: 'remover', claim_token: 't-remover'}));
             assert.equal(result.status, 'deleted');
             assert.equal(await database('social_ai_dzi_jobs').where({id: REMOVING_JOB}).first(), undefined);
             assert.deepEqual(await database('social_media_assets').count({n: '*'}).first(), before);

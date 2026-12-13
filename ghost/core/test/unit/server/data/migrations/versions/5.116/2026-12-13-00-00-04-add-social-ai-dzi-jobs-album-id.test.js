@@ -18,14 +18,14 @@ describe('migration: add social_ai_dzi_jobs.album_id', function () {
 
     it('前の表に欄を足し、2 回目は飛ばし、down で外す。足した後の欄は schema.js と同じ', async function () {
         const columns = Object.fromEntries(Object.entries(schema.social_ai_dzi_jobs)
-            .filter(([key]) => key !== 'album_id')
+            .filter(([key]) => key !== 'album_id' && key !== 'claim_token')
             .map(([key, value]) => [key, value && value.references ? {...value, references: undefined, cascadeDelete: undefined, setNullDelete: undefined} : value]));
         await commands.createTable('social_ai_dzi_jobs', db, columns);
         (await db.schema.hasColumn('social_ai_dzi_jobs', 'album_id')).should.equal(false);
 
         await migration.up({connection: db});
         Object.keys(await db('social_ai_dzi_jobs').columnInfo()).sort()
-            .should.eql(Object.keys(schema.social_ai_dzi_jobs).filter(key => key !== '@@INDEXES@@').sort());
+            .should.eql(Object.keys(schema.social_ai_dzi_jobs).filter(key => key !== '@@INDEXES@@' && key !== 'claim_token').sort());
         await migration.up({connection: db});
 
         await migration.down({connection: db});
