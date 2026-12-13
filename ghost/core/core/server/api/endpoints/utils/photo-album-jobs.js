@@ -244,6 +244,27 @@ const enqueueAlbumCleanup = async (knex, albums) => {
     return cleanups.length;
 };
 
+/**
+ * 家族のグループを消すとき: そのグループのアルバムに片付けを置いて（enqueueAlbumCleanup）、行を消す。
+ * social_photo_albums.group_id は外部キー（cascadeDelete）なので、グループの行を消すと片付けなしで消えてしまう
+ * （S3 の PDF と DZI のタイルが残る）。グループを消すのと同じトランザクションで、先に呼ぶ。
+ * @param {import('knex').Knex} knex  トランザクション
+ * @param {string} groupId
+ * @returns {Promise<number>} 消したアルバムの数
+ */
+const removeGroupAlbums = async (knex, groupId) => {
+    if (!isId(groupId)) {
+        return 0;
+    }
+    const albums = await knex(ALBUMS_TABLE).where({group_id: groupId}).select('id', 'pdf_key');
+    if (!albums.length) {
+        return 0;
+    }
+    await enqueueAlbumCleanup(knex, albums);
+    await knex(ALBUMS_TABLE).whereIn('id', albums.map(album => album.id)).del();
+    return albums.length;
+};
+
 /** 印刷の依頼の表（social-album-print-orders.js） */
 const PRINT_ORDERS_TABLE = 'social_album_print_orders';
 
@@ -282,5 +303,6 @@ module.exports = {
     viewablePostIds,
     viewableGalleryIds,
     viewableSourceIds,
-    enqueueAlbumCleanup
+    enqueueAlbumCleanup,
+    removeGroupAlbums
 };

@@ -232,7 +232,10 @@ const SocialGroup = ghostBookshelf.Model.extend({
 
         // Get trash group
         // @ts-ignore
-        const trashGroup = await SocialGroup.findOne({ group_name: 'Trash' });
+        // 呼んだ側のトランザクションの中で読む・書く（social-groups の destroy はアルバムの片付けと一緒に消す。
+        // SQLite は接続が 1 つなので、外で読むとトランザクションを待って止まる）
+        const transacting = options && options.transacting ? {transacting: options.transacting} : {};
+        const trashGroup = await SocialGroup.findOne({ group_name: 'Trash' }, transacting);
         if (!trashGroup) {
             logging.warn(`Trash group not found. Don't move posts in deleted group to Trash`);
             return;
@@ -243,10 +246,13 @@ const SocialGroup = ghostBookshelf.Model.extend({
         const trashGroupId = trashGroup.get('id');
 
         // Move all posts in deleted group to trash group
-        const updated = await ghostBookshelf.knex('posts')
+        const postsQuery = ghostBookshelf.knex('posts');
+        if (transacting.transacting) {
+            postsQuery.transacting(transacting.transacting);
+        }
+        const updated = await postsQuery
             .where('group_id', groupId)
             .update('group_id', trashGroupId);
-        //.transacting(options.transacting);
 
         logging.info(`${updated} posts moved to Trash group`);
     }
