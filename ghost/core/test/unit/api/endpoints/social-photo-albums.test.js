@@ -685,6 +685,16 @@ describe('Social photo albums endpoint', function () {
                 assert.equal((await database('social_ai_dzi_jobs').where({album_id: album.id}).first()).status, 'removing');
             });
 
+            it('PDF を作り直している間（rendering）は、DZI ができていても ready と言わない（pages を返せないので）', async function () {
+                const {album, key} = await readyAlbum();
+                await database('social_ai_dzi_jobs').insert(dziRow(album.id, `album-pdf:${key}`));
+                await database('social_photo_albums').where({id: album.id}).update({status: 'rendering'});
+                const result = await pdf(FAM_MEMBER, album.id);
+                assert.equal(result.pdf_key, null);
+                assert.equal(result.zoom.pages, undefined);
+                assert.equal(result.zoom.status, 'none');
+            });
+
             it('browse の zoom_ready: 今の PDF の DZI ができたアルバムだけ真', async function () {
                 const {album, key} = await readyAlbum();
                 const other = await readyAlbum();

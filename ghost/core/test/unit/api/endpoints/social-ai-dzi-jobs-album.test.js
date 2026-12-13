@@ -227,6 +227,33 @@ describe('Social AI DZI jobs endpoint: album zoom jobs', function () {
             assert.equal(done.status, 'completed');
         });
 
+        it('読んだ後に removing になったら（アルバムを消した・作り直した）、progress・complete・fail は 409 で、removing のまま', async function () {
+            await api.claim.query(worker({worker_id: 'new', album: true})); // removing
+            await api.claim.query(worker({worker_id: 'new', album: true}));
+            // 行を読んだ直後・UPDATE の前に markAlbumZoomRemoving が入る
+            const racy = (table) => {
+                const qb = database(table);
+                const update = qb.update.bind(qb);
+                qb.update = (...args) => database('social_ai_dzi_jobs').where({id: ALBUM_JOB}).update({status: 'removing'})
+                    .then(() => update(...args));
+                return qb;
+            };
+            Object.setPrototypeOf(racy, database);
+            models.Base.knex = racy;
+            try {
+                await rejects(api.progress.query(worker({progress: 50, worker_id: 'new'}, {id: ALBUM_JOB})), 'ConflictError');
+                await database('social_ai_dzi_jobs').where({id: ALBUM_JOB}).update({status: 'running'});
+                await rejects(api.complete.query(worker({worker_id: 'new', pages: [{pageNum: 1}]}, {id: ALBUM_JOB})), 'ConflictError');
+                await database('social_ai_dzi_jobs').where({id: ALBUM_JOB}).update({status: 'running'});
+                await rejects(api.fail.query(worker({worker_id: 'new', error: 'x'}, {id: ALBUM_JOB})), 'ConflictError');
+            } finally {
+                models.Base.knex = database;
+            }
+            const stored = await database('social_ai_dzi_jobs').where({id: ALBUM_JOB}).first();
+            assert.equal(stored.status, 'removing');
+            assert.equal(stored.pages, null);
+        });
+
         it('queued の（だれも claim していない）アルバムの DZI は、integration でも完了にできない', async function () {
             await rejects(api.complete.query(worker({worker_id: 'any', pages: []}, {id: ALBUM_JOB})), 'ConflictError');
             await rejects(api.fail.query(worker({worker_id: 'any', error: 'x'}, {id: ALBUM_JOB})), 'ConflictError');

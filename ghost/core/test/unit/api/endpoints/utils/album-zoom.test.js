@@ -38,6 +38,25 @@ describe('utils/album-zoom', function () {
         assert.equal(albumZoom.isAlbumSourcePath(null), false);
     });
 
+    it('queueAlbumZoom: 新しい行が入らなければ、前の DZI も removing にしない（1 つの transaction）', async function () {
+        const first = await albumZoom.queueAlbumZoom(db, {album: {id: ALBUM, title: '夏', owner_id: USER}, pdfKey: 'albums/x/1.pdf'});
+        await db('social_ai_dzi_jobs').where({id: first}).update({status: 'completed'});
+        // insert が落ちる（publication_name が長すぎるのではなく、id の重複で落とす）
+        const ObjectId = require('bson-objectid').default;
+        const original = ObjectId.prototype.toHexString;
+        ObjectId.prototype.toHexString = function () {
+            return first;
+        };
+        try {
+            await assert.rejects(albumZoom.queueAlbumZoom(db, {album: {id: ALBUM, title: '夏', owner_id: USER}, pdfKey: 'albums/x/2.pdf'}));
+        } finally {
+            ObjectId.prototype.toHexString = original;
+        }
+        const rows = await db('social_ai_dzi_jobs');
+        assert.equal(rows.length, 1);
+        assert.equal(rows[0].status, 'completed');
+    });
+
     it('queueAlbumZoom: 前の DZI を removing にして 1 つ作る。作った人は今いる人、いなければ 1', async function () {
         const first = await albumZoom.queueAlbumZoom(db, {album: {id: ALBUM, title: '夏', owner_id: GONE_USER}, pdfKey: 'albums/x/1.pdf', requesterId: GONE_USER});
         assert.equal((await db('social_ai_dzi_jobs').where({id: first}).first()).created_by, '1');

@@ -667,7 +667,10 @@ const controller = {
                 }
             }
             // 携帯で拡大して見る（§13）。URL（pages）は PDF を開ける人・時だけ
-            const zoom = albumZoom.formatZoom(await albumZoom.currentZoomRow(knex, row), {withPages: Boolean(pdfKey)});
+            // PDF を開けない間（作り直し中・stale）は、pages を返せないので ready とも言わない（none）
+            const zoom = pdfKey
+                ? albumZoom.formatZoom(await albumZoom.currentZoomRow(knex, row), {withPages: true})
+                : albumZoom.formatZoom(null);
             return {
                 album_id: row.id,
                 title: row.title,

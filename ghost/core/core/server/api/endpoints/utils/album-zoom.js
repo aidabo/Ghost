@@ -1,4 +1,5 @@
 const ObjectId = require('bson-objectid').default;
+const errors = require('@tryghost/errors');
 
 // 思い出アルバムの「携帯で拡大して見る」（front docs/planning/memory-album-plan.md §13・PR 8）。
 // PDF ができたら（album ジョブの complete）、今の deepzoom（social_ai_dzi_jobs）のジョブを自動で作る。
@@ -64,28 +65,31 @@ const creatorOf = async (knex, candidates) => {
  */
 const queueAlbumZoom = async (knex, {album, pdfKey, requesterId = null}) => {
     if (!album || !isId(album.id) || !pdfKey) {
-        throw new Error('album and pdfKey are required');
+        throw new errors.IncorrectUsageError({message: 'album and pdfKey are required'});
     }
-    await markAlbumZoomRemoving(knex, [album.id]);
     const createdBy = await creatorOf(knex, [requesterId, album.owner_id]);
     const id = ObjectId().toHexString();
     const now = nowSql();
-    await knex(DZI_TABLE).insert({
-        id,
-        user_id: null,
-        group_id: null,
-        album_id: album.id,
-        status: 'queued',
-        is_public: false,
-        progress: 0,
-        source_path: albumSourcePath(pdfKey),
-        source_name: 'album.pdf',
-        publication_name: String(album.title || '').trim().slice(0, 500) || 'Album',
-        edition: '',
-        created_at: now,
-        created_by: createdBy,
-        updated_at: now,
-        updated_by: createdBy
+    // 前の DZI を removing にするのと新しい行を入れるのは一緒に（insert が落ちて「前は消え、新は無い」にしない）
+    await knex.transaction(async (trx) => {
+        await markAlbumZoomRemoving(trx, [album.id]);
+        await trx(DZI_TABLE).insert({
+            id,
+            user_id: null,
+            group_id: null,
+            album_id: album.id,
+            status: 'queued',
+            is_public: false,
+            progress: 0,
+            source_path: albumSourcePath(pdfKey),
+            source_name: 'album.pdf',
+            publication_name: String(album.title || '').trim().slice(0, 500) || 'Album',
+            edition: '',
+            created_at: now,
+            created_by: createdBy,
+            updated_at: now,
+            updated_by: createdBy
+        });
     });
     return id;
 };
