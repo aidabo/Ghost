@@ -17,6 +17,8 @@ const SUPER = 'aaaaaaaaaaaaaaaaaaaaaaa5'; // Super Editor
 const EDITOR = 'aaaaaaaaaaaaaaaaaaaaaaa6'; // Editor
 const AUTHOR = 'aaaaaaaaaaaaaaaaaaaaaaa7'; // Author
 const CONTRIB = 'aaaaaaaaaaaaaaaaaaaaaaa8'; // Contributor
+const LEGACY_ADMIN = 'aaaaaaaaaaaaaaaaaaaaaaa9'; // Admin（古い名）
+const MEMBER_ONLY = 'aaaaaaaaaaaaaaaaaaaaaab0'; // staff の役割なし
 const ROLES = {
     [FAM_OWNER]: 'Author',
     [FAM_MEMBER]: 'Contributor',
@@ -25,7 +27,8 @@ const ROLES = {
     [SUPER]: 'Super Editor',
     [EDITOR]: 'Editor',
     [AUTHOR]: 'Author',
-    [CONTRIB]: 'Contributor'
+    [CONTRIB]: 'Contributor',
+    [LEGACY_ADMIN]: 'Admin'
 };
 
 const FAMILY = 'bbbbbbbbbbbbbbbbbbbbbbb1';
@@ -199,15 +202,71 @@ describe('Social photo albums endpoint', function () {
     });
 
     describe('event', function () {
-        it('作れるのは Administrator・Super Editor（Editor・Author・Contributor は 403）', async function () {
-            for (const user of [ADMIN, SUPER]) {
+        it('作れるのは Author 以上（Author・Editor・Super Editor・Administrator。Contributor・会員は 403。2026-12-13 の決め）', async function () {
+            for (const user of [ADMIN, SUPER, EDITOR, AUTHOR]) {
                 const added = await api.add.query(staff(user, body(event())));
                 assert.equal(added.event_tag_id, EVENT_TAG);
                 assert.equal(added.owner_id, user);
+                assert.equal(added.event_published, false);
             }
-            for (const user of [EDITOR, AUTHOR, CONTRIB]) {
+            for (const user of [CONTRIB, MEMBER_ONLY]) {
                 await rejects(api.add.query(staff(user, body(event()))), 'NoPermissionError');
             }
+        });
+
+        it('作るときに event_published を真にできるのは管理できる人だけ（Author・Editor は 403、行を作らない）', async function () {
+            for (const user of [AUTHOR, EDITOR]) {
+                await rejects(api.add.query(staff(user, body(event({event_published: true})))), 'NoPermissionError');
+            }
+            assert.equal((await database('social_photo_albums')).length, 0);
+            // 偽を送るのは通る
+            assert.equal((await api.add.query(staff(AUTHOR, body(event({event_published: false}))))).event_published, false);
+            for (const user of [ADMIN, SUPER, LEGACY_ADMIN]) {
+                assert.equal((await api.add.query(staff(user, body(event({event_published: true}))))).event_published, true);
+            }
+        });
+
+        it('Author のアルバム: 作った人は読む・直す・消す、ほかの Author・Editor は 404、管理できる人は読む・直す・載せる', async function () {
+            const added = await api.add.query(staff(AUTHOR, body(event())));
+            assert.equal((await api.read.query(staff(AUTHOR, {id: added.id}))).id, added.id);
+            assert.equal((await api.edit.query(staff(AUTHOR, body({title: '私の夏祭り'}), {id: added.id}))).title, '私の夏祭り');
+            await rejects(api.edit.query(staff(AUTHOR, body({event_published: true}), {id: added.id})), 'NoPermissionError');
+
+            for (const user of [FAM_OWNER, EDITOR, CONTRIB, null]) {
+                await rejects(api.read.query(staff(user, {id: added.id})), 'NotFoundError');
+            }
+            await rejects(api.edit.query(staff(EDITOR, body({title: 'x'}), {id: added.id})), 'NotFoundError');
+            await rejects(api.destroy.query(staff(FAM_OWNER, {}, {id: added.id})), 'NotFoundError');
+
+            assert.equal((await api.read.query(staff(SUPER, {id: added.id}))).id, added.id);
+            assert.equal((await api.edit.query(staff(SUPER, body({event_published: true}), {id: added.id}))).event_published, true);
+            // 載せたら読めるが、直せない
+            assert.equal((await api.read.query(staff(EDITOR, {id: added.id}))).id, added.id);
+            await rejects(api.edit.query(staff(EDITOR, body({title: 'x'}), {id: added.id})), 'NoPermissionError');
+
+            await api.destroy.query(staff(AUTHOR, {}, {id: added.id}));
+            assert.equal((await database('social_photo_albums')).length, 0);
+        });
+
+        it('管理できる人に載せてもらった Author が、同じ値（真）を送って保存しても 403 にならず、載せたまま', async function () {
+            const added = await api.add.query(staff(AUTHOR, body(event())));
+            await api.edit.query(staff(ADMIN, body({event_published: true}), {id: added.id}));
+            const saved = await api.edit.query(staff(AUTHOR, body({title: '直した題', event_published: true}), {id: added.id}));
+            assert.equal(saved.title, '直した題');
+            assert.equal(saved.event_published, true);
+            // event_published を送らない保存でも載せたまま
+            assert.equal((await api.edit.query(staff(AUTHOR, body({title: 'もう一度'}), {id: added.id}))).event_published, true);
+            // 外すのは管理できる人だけ
+            await rejects(api.edit.query(staff(AUTHOR, body({event_published: false}), {id: added.id})), 'NoPermissionError');
+        });
+
+        it('一覧: Author は自分のと載せたものだけ、管理できる人は全部', async function () {
+            const mine = await api.add.query(staff(AUTHOR, body(event({title: '自分の'}))));
+            const others = await api.add.query(staff(EDITOR, body(event({title: 'Editor の'}))));
+            const published = await api.add.query(staff(SUPER, body(event({title: '載せた', event_published: true}))));
+            const ids = async user => (await api.browse.query(staff(user, {}, {event_tag_id: EVENT_TAG}))).data.map(row => row.id).sort();
+            assert.deepEqual(await ids(AUTHOR), [mine.id, published.id].sort());
+            assert.deepEqual(await ids(ADMIN), [mine.id, others.id, published.id].sort());
         });
 
         it('タグの slug は event- で始まる（前の hash-event- は受けない）', async function () {

@@ -10,8 +10,9 @@ const albumZoom = require('./utils/album-zoom');
 // - 範囲は group_id（家族）・event_tag_id（イベントのタグ）・project_id のどれか 1 つ。作った後は変えない。
 // - 見られない人には 404（あることを知らせない）。見られるが直せない人には 403。
 //   家族: 作る・直す・消すのは作った人だけ（その家族に書ける人）。見るのは作った人と家族の人。
-//   イベント: 作るのはイベントを管理できる人（Owner / Administrator / Super Editor）。
-//     直す・消すは作った人か管理できる人。event_published を変えられるのは管理できる人だけ。
+//   イベント: 作るのは Author 以上（Author / Editor と管理できる人。staff-scope の EVENT_ALBUM_MAKER_ROLES。2026-12-13 の決め）。
+//     管理できる人は Owner / Administrator / Admin（古い名）/ Super Editor（EVENT_MANAGER_ROLES）。
+//     見る・直す・消すは作った人か管理できる人。event_published を変える（作るときに真にするのも）のは管理できる人だけ。
 //     載せた（event_published）アルバムはだれでも読める。この口は authAdminApi の後ろなので、
 //     ログインなしで読む道は front の host の route が integration の鍵で呼ぶ（PR 6）。user が無くても
 //     read・pdf は判定を通し、browse は event_tag_id を付けたときだけ載せたアルバムを返す。
@@ -49,6 +50,7 @@ const message = {
     oneScope: 'Give exactly one of group_id, event_tag_id or project_id.',
     noPermission: 'You are not allowed to change this album.',
     eventManagerRequired: 'Only people who manage events can do this.',
+    eventAlbumMakerRequired: 'Only staff (Author or above) can make an event album.',
     readOnlyField: field => `${field} cannot be set here.`,
     statusNotEditable: 'status can only be set to draft here.',
     eventPublishedOnlyEvent: 'event_published is only for event albums.',
@@ -358,8 +360,9 @@ const resolveScope = async (payload, userId, cache) => {
             throw new errors.NotFoundError({message: message.groupNotFound});
         }
     } else if (field === 'event_tag_id') {
-        if (!(await isEventManager(cache, userId))) {
-            throw new errors.NoPermissionError({message: message.eventManagerRequired});
+        // 作れるのは Author 以上（載せるのは管理できる人だけ。add の event_published で確かめる）
+        if (!(await staffScope.canMakeEventAlbum(userId))) {
+            throw new errors.NoPermissionError({message: message.eventAlbumMakerRequired});
         }
         const tag = await models.Base.knex('tags').where({id}).first('id', 'slug');
         if (!tag) {
@@ -518,6 +521,9 @@ const controller = {
                 eventPublished = eventPublishedValue(payload.event_published);
                 if (eventPublished && !scope.event_tag_id) {
                     throw new errors.ValidationError({message: message.eventPublishedOnlyEvent});
+                }
+                if (eventPublished && !(await isEventManager(cache, userId))) {
+                    throw new errors.NoPermissionError({message: message.eventManagerRequired});
                 }
             }
             const id = ObjectId().toHexString();
