@@ -1,0 +1,364 @@
+const assert = require('assert/strict');
+const Module = require('module');
+const sinon = require('sinon');
+const knex = require('knex');
+const commands = require('../../../../core/server/data/schema/commands');
+const schema = require('../../../../core/server/data/schema/schema');
+
+const endpointPath = require.resolve('../../../../core/server/api/endpoints/social-photo-albums');
+const staffScopePath = require.resolve('../../../../core/server/api/endpoints/utils/staff-scope');
+
+// 利用者（役割）
+const FAM_OWNER = 'aaaaaaaaaaaaaaaaaaaaaaa1'; // Author・家族の人
+const FAM_MEMBER = 'aaaaaaaaaaaaaaaaaaaaaaa2'; // Contributor・家族の人
+const OUTSIDER = 'aaaaaaaaaaaaaaaaaaaaaaa3'; // Editor・家族でない
+const ADMIN = 'aaaaaaaaaaaaaaaaaaaaaaa4'; // Administrator
+const SUPER = 'aaaaaaaaaaaaaaaaaaaaaaa5'; // Super Editor
+const EDITOR = 'aaaaaaaaaaaaaaaaaaaaaaa6'; // Editor
+const AUTHOR = 'aaaaaaaaaaaaaaaaaaaaaaa7'; // Author
+const CONTRIB = 'aaaaaaaaaaaaaaaaaaaaaaa8'; // Contributor
+const ROLES = {
+    [FAM_OWNER]: 'Author',
+    [FAM_MEMBER]: 'Contributor',
+    [OUTSIDER]: 'Editor',
+    [ADMIN]: 'Administrator',
+    [SUPER]: 'Super Editor',
+    [EDITOR]: 'Editor',
+    [AUTHOR]: 'Author',
+    [CONTRIB]: 'Contributor'
+};
+
+const FAMILY = 'bbbbbbbbbbbbbbbbbbbbbbb1';
+const OTHER_FAMILY = 'bbbbbbbbbbbbbbbbbbbbbbb2';
+const PUBLIC_GROUP = 'bbbbbbbbbbbbbbbbbbbbbbb3';
+const EVENT_TAG = 'eeeeeeeeeeeeeeeeeeeeeee1';
+const PLAIN_TAG = 'eeeeeeeeeeeeeeeeeeeeeee2';
+const OLD_HASH_EVENT_TAG = 'eeeeeeeeeeeeeeeeeeeeeee7';
+const PROJECT_OWN = 'ccccccccccccccccccccccc1'; // FAM_OWNER の・グループなし
+const PROJECT_FAMILY = 'ccccccccccccccccccccccc2'; // FAM_OWNER の・家族のグループ
+const PROJECT_NEWS = 'ccccccccccccccccccccccc3'; // EDITOR の・グループなし（ニュース）
+
+const staff = (user, data = {}, options = {}) => ({data, options: {...options, context: {user}}});
+const body = album => ({socialphotoalbums: [album]});
+
+const rejects = (promise, errorType) => assert.rejects(promise, error => error.errorType === errorType || assert.fail(`${error.errorType}: ${error.message}`));
+
+const family = (extra = {}) => ({group_id: FAMILY, title: '夏の旅行', kind: 'book', template: 'classic', paper: 'a4-landscape', content: {pages: []}, ...extra});
+const event = (extra = {}) => ({event_tag_id: EVENT_TAG, title: '夏祭り', kind: 'poster', template: 'collage', paper: 'a3-landscape', content: '{"pages":[]}', ...extra});
+const project = (projectId, extra = {}) => ({project_id: projectId, title: '自分史', kind: 'book', template: 'story', paper: 'a5-portrait', content: {}, ...extra});
+
+describe('Social photo albums endpoint', function () {
+    let database;
+    let models;
+    let api;
+
+    // グループ: SocialGroup.findOne / canAccessGroup は本物と同じ規則（管理者は通る・無効な人は通らない・
+    // 書くのは active なグループの active な人）を social_group_members の行で行う。
+    const groupModel = row => (row ? {id: row.id, get: key => row[key]} : null);
+    const fakeUser = id => (ROLES[id] ? {related: () => ({models: [{get: () => ROLES[id]}], some: fn => fn({get: () => ROLES[id]})})} : null);
+
+    const load = () => {
+        const originalLoad = Module._load;
+        const stub = sinon.stub(Module, '_load').callsFake(function (request, parent, isMain) {
+            if (parent && (parent.filename === endpointPath || parent.filename === staffScopePath)
+                && (request === '../../models' || request === '../../../models')) {
+                return models;
+            }
+            return originalLoad.call(this, request, parent, isMain);
+        });
+        try {
+            delete require.cache[endpointPath];
+            delete require.cache[staffScopePath];
+            return require(endpointPath);
+        } finally {
+            stub.restore();
+            delete require.cache[endpointPath];
+            delete require.cache[staffScopePath];
+        }
+    };
+
+    before(async function () {
+        database = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
+        for (const table of ['users', 'tags', 'social_groups', 'social_group_members', 'social_ai_projects', 'social_photo_albums']) {
+            await commands.createTable(table, database, schema[table]);
+        }
+        models = {
+            Base: {knex: database},
+            User: {findOne: async ({id}) => fakeUser(id)},
+            SocialGroup: {
+                findOne: async ({id}) => groupModel(await database('social_groups').where({id}).first()),
+                canAccessGroup: async (group, userId, mode = 'read') => {
+                    if (!group || !userId) {
+                        return false;
+                    }
+                    if (['Administrator', 'Owner'].includes(ROLES[userId])) {
+                        return !(group.get('status') === 'archived' && mode === 'write');
+                    }
+                    const member = await database('social_group_members').where({group_id: group.id, user_id: userId}).first();
+                    if (!member || member.status === 'disabled') {
+                        return false;
+                    }
+                    return mode === 'read' || (group.get('status') === 'active' && member.status === 'active');
+                }
+            },
+            SocialGroupMember: {
+                canEditGroupContent: async ({authorId, userId}) => Boolean(userId) && (String(authorId) === String(userId) || ['Administrator', 'Owner'].includes(ROLES[userId]))
+            }
+        };
+        api = load();
+
+        const now = '2026-01-01 00:00:00';
+        const group = (id, type) => ({id, creator_id: FAM_OWNER, group_name: id, type, status: 'active', created_at: now, updated_at: now, created_by: FAM_OWNER});
+        await database('social_groups').insert([group(FAMILY, 'family'), group(OTHER_FAMILY, 'family'), group(PUBLIC_GROUP, 'public')]);
+        const member = (n, groupId, userId) => ({id: `fffffffffffffffffffffff${n}`, group_id: groupId, user_id: userId, status: 'active', role_id: 'r', created_at: now, created_by: FAM_OWNER});
+        await database('social_group_members').insert([
+            member(1, FAMILY, FAM_OWNER),
+            member(2, FAMILY, FAM_MEMBER),
+            member(3, PUBLIC_GROUP, FAM_OWNER)
+        ]);
+        await database('tags').insert([
+            // イベントのタグの形（front の eventTags.ts）: 名前は自由・# は付けない、slug は event-
+            {id: EVENT_TAG, name: '夏祭り', slug: 'event-summer-2026', visibility: 'public', created_at: now, created_by: ADMIN},
+            // 前の形（#event- の名前・hash-event- の slug）。2026-12-07 の決めで互換で残さない
+            {id: OLD_HASH_EVENT_TAG, name: '#event-cruise', slug: 'hash-event-cruise-2026-12', visibility: 'internal', created_at: now, created_by: ADMIN},
+            {id: PLAIN_TAG, name: '旅行', slug: 'travel', visibility: 'public', created_at: now, created_by: ADMIN}
+        ]);
+        const proj = (id, userId, groupId) => ({id, name: id, user_id: userId, group_id: groupId, status: 'draft', created_at: now, created_by: userId, updated_at: now, updated_by: userId});
+        await database('social_ai_projects').insert([
+            proj(PROJECT_OWN, FAM_OWNER, null),
+            proj(PROJECT_FAMILY, FAM_OWNER, FAMILY),
+            proj(PROJECT_NEWS, EDITOR, null)
+        ]);
+    });
+
+    beforeEach(async function () {
+        await database('social_photo_albums').del();
+    });
+
+    after(async function () {
+        await database.destroy();
+    });
+
+    describe('family', function () {
+        it('作った人は作る・直す・消すができる', async function () {
+            const added = await api.add.query(staff(FAM_OWNER, body(family())));
+            assert.equal(added.owner_id, FAM_OWNER);
+            assert.equal(added.group_id, FAMILY);
+            assert.equal(added.status, 'draft');
+            assert.equal(added.event_published, false);
+            assert.equal(added.content, '{"pages":[]}');
+
+            const edited = await api.edit.query(staff(FAM_OWNER, body({title: '夏の旅行 2026', paper: 'a4-portrait'}), {id: added.id}));
+            assert.equal(edited.title, '夏の旅行 2026');
+            assert.equal(edited.paper, 'a4-portrait');
+
+            await api.destroy.query(staff(FAM_OWNER, {}, {id: added.id}));
+            assert.equal((await database('social_photo_albums')).length, 0);
+        });
+
+        it('家族の人は読めるが直せない・消せない', async function () {
+            const added = await api.add.query(staff(FAM_OWNER, body(family())));
+            const read = await api.read.query(staff(FAM_MEMBER, {id: added.id}));
+            assert.equal(read.id, added.id);
+            await rejects(api.edit.query(staff(FAM_MEMBER, body({title: 'x'}), {id: added.id})), 'NoPermissionError');
+            await rejects(api.destroy.query(staff(FAM_MEMBER, {}, {id: added.id})), 'NoPermissionError');
+        });
+
+        it('家族でない人は 404（読む・直す・消す）', async function () {
+            const added = await api.add.query(staff(FAM_OWNER, body(family())));
+            await rejects(api.read.query(staff(OUTSIDER, {id: added.id})), 'NotFoundError');
+            await rejects(api.edit.query(staff(OUTSIDER, body({title: 'x'}), {id: added.id})), 'NotFoundError');
+            await rejects(api.destroy.query(staff(OUTSIDER, {}, {id: added.id})), 'NotFoundError');
+            await rejects(api.read.query(staff(null, {id: added.id})), 'NotFoundError');
+        });
+
+        it('入っていない家族・家族でないグループには作れない（404）', async function () {
+            await rejects(api.add.query(staff(OUTSIDER, body(family()))), 'NotFoundError');
+            await rejects(api.add.query(staff(FAM_OWNER, body(family({group_id: OTHER_FAMILY})))), 'NotFoundError');
+            await rejects(api.add.query(staff(FAM_OWNER, body(family({group_id: PUBLIC_GROUP})))), 'NotFoundError');
+        });
+    });
+
+    it('範囲はちょうど 1 つ（0 も 2 も ValidationError）', async function () {
+        await rejects(api.add.query(staff(FAM_OWNER, body(family({group_id: null})))), 'ValidationError');
+        await rejects(api.add.query(staff(ADMIN, body(family({event_tag_id: EVENT_TAG})))), 'ValidationError');
+        await rejects(api.add.query(staff(FAM_OWNER, body(family({project_id: PROJECT_OWN})))), 'ValidationError');
+    });
+
+    it('範囲・作った人は後から変えられない', async function () {
+        const added = await api.add.query(staff(FAM_OWNER, body(family())));
+        await rejects(api.edit.query(staff(FAM_OWNER, body({group_id: OTHER_FAMILY}), {id: added.id})), 'ValidationError');
+        await rejects(api.edit.query(staff(FAM_OWNER, body({owner_id: FAM_MEMBER}), {id: added.id})), 'ValidationError');
+        // 同じ値を送り返すのは通る
+        const same = await api.edit.query(staff(FAM_OWNER, body({...added, title: '直した'}), {id: added.id}));
+        assert.equal(same.title, '直した');
+    });
+
+    describe('event', function () {
+        it('作れるのは Administrator・Super Editor（Editor・Author・Contributor は 403）', async function () {
+            for (const user of [ADMIN, SUPER]) {
+                const added = await api.add.query(staff(user, body(event())));
+                assert.equal(added.event_tag_id, EVENT_TAG);
+                assert.equal(added.owner_id, user);
+            }
+            for (const user of [EDITOR, AUTHOR, CONTRIB]) {
+                await rejects(api.add.query(staff(user, body(event()))), 'NoPermissionError');
+            }
+        });
+
+        it('タグの slug は event- で始まる（前の hash-event- は受けない）', async function () {
+            await rejects(api.add.query(staff(ADMIN, body(event({event_tag_id: PLAIN_TAG})))), 'ValidationError');
+            await rejects(api.add.query(staff(ADMIN, body(event({event_tag_id: OLD_HASH_EVENT_TAG})))), 'ValidationError');
+            await rejects(api.add.query(staff(ADMIN, body(event({event_tag_id: 'eeeeeeeeeeeeeeeeeeeeeee9'})))), 'NotFoundError');
+        });
+
+        it('載せていないアルバムは作った人と管理できる人だけ・載せたらだれでも読める', async function () {
+            const added = await api.add.query(staff(SUPER, body(event())));
+            await rejects(api.read.query(staff(EDITOR, {id: added.id})), 'NotFoundError');
+            await rejects(api.read.query(staff(null, {id: added.id})), 'NotFoundError');
+            assert.equal((await api.read.query(staff(ADMIN, {id: added.id}))).id, added.id);
+
+            await api.edit.query(staff(SUPER, body({event_published: true}), {id: added.id}));
+            for (const user of [EDITOR, CONTRIB, FAM_MEMBER, null]) {
+                const read = await api.read.query(staff(user, {id: added.id}));
+                assert.equal(read.event_published, true);
+            }
+            // 読めても直せない
+            await rejects(api.edit.query(staff(EDITOR, body({title: 'x'}), {id: added.id})), 'NoPermissionError');
+        });
+
+        it('直す・消すのは作った人か管理できる人', async function () {
+            const added = await api.add.query(staff(SUPER, body(event())));
+            const edited = await api.edit.query(staff(ADMIN, body({title: '夏祭りの記念'}), {id: added.id}));
+            assert.equal(edited.title, '夏祭りの記念');
+            await api.destroy.query(staff(ADMIN, {}, {id: added.id}));
+            assert.equal((await database('social_photo_albums')).length, 0);
+        });
+
+        it('event_published を変えられるのは管理できる人だけ', async function () {
+            // 作った人が後で管理の役割を失った（Editor）場合を行で作る
+            const added = await api.add.query(staff(ADMIN, body(event())));
+            await database('social_photo_albums').where({id: added.id}).update({owner_id: EDITOR});
+            const renamed = await api.edit.query(staff(EDITOR, body({title: '題名だけ'}), {id: added.id}));
+            assert.equal(renamed.title, '題名だけ');
+            await rejects(api.edit.query(staff(EDITOR, body({event_published: true}), {id: added.id})), 'NoPermissionError');
+            // 同じ値を送り返すのは通る
+            await api.edit.query(staff(EDITOR, body({event_published: false}), {id: added.id}));
+            const published = await api.edit.query(staff(SUPER, body({event_published: true}), {id: added.id}));
+            assert.equal(published.event_published, true);
+        });
+
+        it('家族・プロジェクトのアルバムには event_published を使わない', async function () {
+            await rejects(api.add.query(staff(FAM_OWNER, body(family({event_published: true})))), 'ValidationError');
+            const added = await api.add.query(staff(FAM_OWNER, body(family())));
+            await rejects(api.edit.query(staff(FAM_OWNER, body({event_published: true}), {id: added.id})), 'ValidationError');
+        });
+    });
+
+    describe('project', function () {
+        it('プロジェクトを直せる人が作る・見られる人が読む・見られない人は 404', async function () {
+            const added = await api.add.query(staff(FAM_OWNER, body(project(PROJECT_FAMILY))));
+            assert.equal(added.project_id, PROJECT_FAMILY);
+            // 家族の人はプロジェクトを読める（グループ）が直せない
+            assert.equal((await api.read.query(staff(FAM_MEMBER, {id: added.id}))).id, added.id);
+            await rejects(api.edit.query(staff(FAM_MEMBER, body({title: 'x'}), {id: added.id})), 'NoPermissionError');
+            await rejects(api.add.query(staff(FAM_MEMBER, body(project(PROJECT_FAMILY)))), 'NoPermissionError');
+            // 家族でない人はプロジェクトを読めない
+            await rejects(api.read.query(staff(OUTSIDER, {id: added.id})), 'NotFoundError');
+            await rejects(api.add.query(staff(OUTSIDER, body(project(PROJECT_FAMILY)))), 'NotFoundError');
+            await rejects(api.add.query(staff(OUTSIDER, body(project(PROJECT_OWN)))), 'NotFoundError');
+            // 管理者は直せる
+            const edited = await api.edit.query(staff(ADMIN, body({title: '自分史 第 1 巻'}), {id: added.id}));
+            assert.equal(edited.title, '自分史 第 1 巻');
+        });
+
+        it('Super Editor はニュースのプロジェクトに作れる（プロジェクトの書く判定と同じ）', async function () {
+            const added = await api.add.query(staff(SUPER, body(project(PROJECT_NEWS))));
+            assert.equal(added.owner_id, SUPER);
+            // 作った EDITOR（プロジェクトの持ち主）も直せる
+            const edited = await api.edit.query(staff(EDITOR, body({title: 'ニュースの記録'}), {id: added.id}));
+            assert.equal(edited.title, 'ニュースの記録');
+            await rejects(api.add.query(staff(AUTHOR, body(project(PROJECT_NEWS)))), 'NotFoundError');
+        });
+    });
+
+    describe('ジョブが書く欄', function () {
+        it('pdf_key・video_key・rendering / ready / stale は作るときも直すときも送れない', async function () {
+            for (const extra of [{pdf_key: 'albums/x.pdf'}, {video_key: 'albums/x.mp4'}, {status: 'ready'}, {status: 'rendering'}, {status: 'stale'}]) {
+                await rejects(api.add.query(staff(FAM_OWNER, body(family(extra)))), 'ValidationError');
+            }
+            const added = await api.add.query(staff(FAM_OWNER, body(family({status: 'draft', pdf_key: null}))));
+            for (const extra of [{pdf_key: 'albums/x.pdf'}, {video_key: 'albums/x.mp4'}, {status: 'ready'}, {status: 'rendering'}, {status: 'stale'}]) {
+                await rejects(api.edit.query(staff(FAM_OWNER, body(extra), {id: added.id})), 'ValidationError');
+            }
+            const row = await database('social_photo_albums').where({id: added.id}).first();
+            assert.equal(row.pdf_key, null);
+            assert.equal(row.video_key, null);
+            assert.equal(row.status, 'draft');
+        });
+
+        it('ジョブが書いた値は出力に出て、読んだ行を送り返しても消えない', async function () {
+            const added = await api.add.query(staff(FAM_OWNER, body(family())));
+            await database('social_photo_albums').where({id: added.id}).update({pdf_key: 'albums/a/1.pdf', status: 'ready'});
+            const read = await api.read.query(staff(FAM_OWNER, {id: added.id}));
+            assert.equal(read.pdf_key, 'albums/a/1.pdf');
+            assert.equal(read.status, 'ready');
+            const edited = await api.edit.query(staff(FAM_OWNER, body({...read, title: '直した'}), {id: added.id}));
+            assert.equal(edited.pdf_key, 'albums/a/1.pdf');
+            assert.equal(edited.status, 'ready');
+            // 下書きに戻すのは通る
+            const draft = await api.edit.query(staff(FAM_OWNER, body({status: 'draft'}), {id: added.id}));
+            assert.equal(draft.status, 'draft');
+        });
+    });
+
+    it('content は JSON の object で 512 KB まで', async function () {
+        await rejects(api.add.query(staff(FAM_OWNER, body(family({content: '{not json'})))), 'ValidationError');
+        await rejects(api.add.query(staff(FAM_OWNER, body(family({content: '[1,2]'})))), 'ValidationError');
+        await rejects(api.add.query(staff(FAM_OWNER, body(family({content: 'null'})))), 'ValidationError');
+        const big = JSON.stringify({text: 'あ'.repeat(180 * 1024)}); // 3 バイト × 180K > 512 KB
+        await rejects(api.add.query(staff(FAM_OWNER, body(family({content: big})))), 'ValidationError');
+        const ok = JSON.stringify({text: 'a'.repeat(500 * 1024)});
+        const added = await api.add.query(staff(FAM_OWNER, body(family({content: ok}))));
+        assert.equal(added.content.length, ok.length);
+        await rejects(api.edit.query(staff(FAM_OWNER, body({content: '{'}), {id: added.id})), 'ValidationError');
+    });
+
+    it('欄の形（kind・paper・template・title）', async function () {
+        await rejects(api.add.query(staff(FAM_OWNER, body(family({kind: 'album'})))), 'ValidationError');
+        await rejects(api.add.query(staff(FAM_OWNER, body(family({paper: 'letter'})))), 'ValidationError');
+        await rejects(api.add.query(staff(FAM_OWNER, body(family({template: 'x'.repeat(65)})))), 'ValidationError');
+        await rejects(api.add.query(staff(FAM_OWNER, body(family({template: '../x'})))), 'ValidationError');
+        await rejects(api.add.query(staff(FAM_OWNER, body(family({title: ' '})))), 'ValidationError');
+        await rejects(api.add.query(staff(null, body(family()))), 'NoPermissionError');
+    });
+
+    it('browse: 読めるものだけを新しい順に・範囲で絞る・limit', async function () {
+        const famAlbum = await api.add.query(staff(FAM_OWNER, body(family())));
+        const hiddenEvent = await api.add.query(staff(SUPER, body(event())));
+        const shownEvent = await api.add.query(staff(SUPER, body(event({event_published: true}))));
+        const projAlbum = await api.add.query(staff(FAM_OWNER, body(project(PROJECT_FAMILY))));
+        const ownProject = await api.add.query(staff(FAM_OWNER, body(project(PROJECT_OWN))));
+        const times = [[famAlbum, 1], [hiddenEvent, 2], [shownEvent, 3], [projAlbum, 4], [ownProject, 5]];
+        for (const [album, n] of times) {
+            await database('social_photo_albums').where({id: album.id}).update({created_at: `2026-12-0${n} 00:00:00`});
+        }
+        const ids = async (user, options = {}) => (await api.browse.query(staff(user, {}, options))).data.map(row => row.id);
+
+        assert.deepEqual(await ids(FAM_MEMBER), [projAlbum.id, shownEvent.id, famAlbum.id]);
+        assert.deepEqual(await ids(OUTSIDER), [shownEvent.id]);
+        // Super Editor はグループの無いプロジェクト（ニュース）を読める（プロジェクトの規則のまま）。家族のは読めない
+        assert.deepEqual(await ids(SUPER), [ownProject.id, shownEvent.id, hiddenEvent.id]);
+        assert.deepEqual(await ids(FAM_OWNER), [ownProject.id, projAlbum.id, shownEvent.id, famAlbum.id]);
+        assert.deepEqual(await ids(FAM_OWNER, {group_id: FAMILY}), [famAlbum.id]);
+        assert.deepEqual(await ids(FAM_OWNER, {project_id: PROJECT_FAMILY}), [projAlbum.id]);
+        assert.deepEqual(await ids(EDITOR, {event_tag_id: EVENT_TAG}), [shownEvent.id]);
+        assert.deepEqual(await ids(FAM_OWNER, {limit: '2'}), [ownProject.id, projAlbum.id]);
+        await rejects(api.browse.query(staff(null)), 'NoPermissionError');
+    });
+
+    it('PUT（本文あり）の :id は options で受ける', function () {
+        assert.ok(api.edit.options.includes('id'));
+        assert.ok(api.destroy.options.includes('id'));
+    });
+});

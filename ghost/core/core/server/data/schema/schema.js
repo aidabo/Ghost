@@ -3009,6 +3009,36 @@ module.exports = {
             ['user_id', 'group_id', 'created_at'],
             ['reminder_id', 'answered_at']
         ]
+    },
+
+    // 思い出のアルバム（冊子・1 枚もの）。front docs/planning/memory-album-plan.md §8・§9。
+    // 範囲は group_id（家族）・event_tag_id（イベントのタグ。slug は event-）・project_id のどれか 1 つ。
+    // 写真は参照だけ（content の JSON に Post の id と画像の URL）。PDF・動画は S3 の公開しない key（ギャラリーの行にしない）。
+    // migration: 2026-12-13-00-00-01-add-social-photo-albums-table.js
+    social_photo_albums: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        // 作った人（記録。人を消してもイベントのアルバムは残すので外部キーにしない）
+        owner_id: {type: 'string', maxlength: 24, nullable: false, index: true},
+        // 家族のグループを消したら、そのアルバムも消える
+        group_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'social_groups.id', cascadeDelete: true},
+        event_tag_id: {type: 'string', maxlength: 24, nullable: true, index: true},
+        project_id: {type: 'string', maxlength: 24, nullable: true, index: true},
+        title: {type: 'string', maxlength: 191, nullable: false},
+        // book | poster
+        kind: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'book'},
+        template: {type: 'string', maxlength: 64, nullable: false},
+        // a4-landscape など
+        paper: {type: 'string', maxlength: 32, nullable: false},
+        // ページ・写真の参照・文字・色・字体（JSON の文字列。API は 512 KB まで）
+        content: {type: 'text', maxlength: 1000000, fieldtype: 'medium', nullable: false},
+        pdf_key: {type: 'string', maxlength: 500, nullable: true},
+        video_key: {type: 'string', maxlength: 500, nullable: true},
+        // draft | rendering | ready | stale
+        status: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'draft'},
+        // イベントのページに載せるか（イベントのアルバムだけ）
+        event_published: {type: 'boolean', nullable: false, defaultTo: false},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false}
     }
 
 };
