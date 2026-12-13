@@ -137,7 +137,29 @@ const enqueueAlbumCleanup = async (knex, albums) => {
     return cleanups.length;
 };
 
+/** 印刷の依頼の表（social-album-print-orders.js） */
+const PRINT_ORDERS_TABLE = 'social_album_print_orders';
+
+/**
+ * 終わっていない（received / printing）印刷の依頼が持つ、そのアルバムの PDF の key。
+ * worker は PDF を作り直した後・アルバムを消した後に albums/<id>/ を消すが、これらは残す（印刷する物が変わらないように）。
+ * 依頼が終わった（sent / cancelled）PDF は、次に作り直す・消すときに消える。
+ */
+const openOrderPdfKeys = async (knex, albumId) => {
+    if (!isId(albumId)) {
+        return [];
+    }
+    const rows = await knex(PRINT_ORDERS_TABLE)
+        .where({album_id: albumId})
+        .whereIn('status', ['received', 'printing'])
+        .whereNotNull('pdf_key')
+        .distinct('pdf_key');
+    return rows.map(row => row.pdf_key).filter(Boolean).sort();
+};
+
 module.exports = {
+    PRINT_ORDERS_TABLE,
+    openOrderPdfKeys,
     JOBS_TABLE,
     ALBUMS_TABLE,
     ALBUM_PHOTO_LIMITS,

@@ -3073,6 +3073,35 @@ module.exports = {
         finished_at: {type: 'dateTime', nullable: true},
         created_at: {type: 'dateTime', nullable: false},
         updated_at: {type: 'dateTime', nullable: false}
+    },
+
+    // 思い出アルバムの印刷の依頼（郵送）。front docs/planning/memory-album-plan.md §8・§11 の 2・9（PR 5）。
+    // 頼めるのはアルバムを作った人だけ。見る・状態を変えるのは管理者（頼んだ人は自分の依頼を読むだけ）。
+    // migration: 2026-12-13-00-00-03-add-social-album-print-orders-table.js
+    social_album_print_orders: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        // アルバム（外部キーにしない。アルバムを消しても依頼は残す。題名は album_title に写す）
+        album_id: {type: 'string', maxlength: 24, nullable: false, index: true},
+        album_title: {type: 'string', maxlength: 191, nullable: false},
+        // 頼んだ人（アルバムを作った人）
+        requester_id: {type: 'string', maxlength: 24, nullable: false, index: true},
+        // 依頼のときの PDF（S3 の公開しない albums/<album_id>/<job id>.pdf）。依頼が終わるまで worker は消さない
+        pdf_key: {type: 'string', maxlength: 500, nullable: true},
+        // お届け先（個人の情報。依頼した人と管理者だけが見る。終わってから 90 日で消す）
+        recipient_name: {type: 'string', maxlength: 191, nullable: true},
+        postal_code: {type: 'string', maxlength: 16, nullable: true},
+        address: {type: 'string', maxlength: 500, nullable: true},
+        phone: {type: 'string', maxlength: 32, nullable: true},
+        copies: {type: 'integer', nullable: false, unsigned: true, defaultTo: 1},
+        // received | printing | sent | cancelled
+        status: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'received', index: true},
+        // 頼んだ人の画面の言葉（ja・en・zh。受け付けのメール）
+        locale: {type: 'string', maxlength: 8, nullable: true},
+        // sent / cancelled にした日（ここから 90 日でお届け先を消す）
+        finished_at: {type: 'dateTime', nullable: true},
+        address_deleted_at: {type: 'dateTime', nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false}
     }
 
 };

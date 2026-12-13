@@ -56,7 +56,7 @@ describe('Social AI album jobs endpoint (worker)', function () {
 
     before(async function () {
         database = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
-        for (const table of ['users', 'posts', 'posts_meta', 'posts_authors', 'social_photo_albums', 'social_ai_album_jobs']) {
+        for (const table of ['users', 'posts', 'posts_meta', 'posts_authors', 'social_photo_albums', 'social_ai_album_jobs', 'social_album_print_orders']) {
             const columns = Object.fromEntries(Object.entries(schema[table])
                 .map(([key, value]) => [key, value && value.references ? {...value, references: undefined, cascadeDelete: undefined} : value]));
             await commands.createTable(table, database, columns);
@@ -65,7 +65,7 @@ describe('Social AI album jobs endpoint (worker)', function () {
     });
 
     beforeEach(async function () {
-        for (const table of ['social_ai_album_jobs', 'social_photo_albums', 'posts', 'posts_meta', 'posts_authors', 'users']) {
+        for (const table of ['social_album_print_orders', 'social_ai_album_jobs', 'social_photo_albums', 'posts', 'posts_meta', 'posts_authors', 'users']) {
             await database(table).del();
         }
         const now = '2026-12-13 00:00:00';
@@ -256,6 +256,30 @@ describe('Social AI album jobs endpoint (worker)', function () {
         const other = await claim(WORKER);
         const second = await api.complete.query(worker({worker_id: WORKER, pdf_key: `albums/${OTHER_ALBUM}/${other.id}.pdf`, page_count: 1}, {id: other.id}));
         assert.equal(second.previous_pdf_key, null);
+    });
+
+    it('complete・claim: 終わっていない印刷の依頼の PDF は keep_pdf_keys で残させる（PR 5）', async function () {
+        const old = `albums/${ALBUM}/old.pdf`;
+        const done = `albums/${ALBUM}/done.pdf`;
+        await database('social_photo_albums').where({id: ALBUM}).update({pdf_key: old});
+        const order = (id, pdfKey, status) => ({id, album_id: ALBUM, album_title: 't', requester_id: USER, pdf_key: pdfKey, copies: 1, status, created_at: '2026-12-13 00:00:00', updated_at: '2026-12-13 00:00:00'});
+        await database('social_album_print_orders').insert([
+            order('ddddddddddddddddddddddd1', old, 'received'),
+            order('ddddddddddddddddddddddd2', done, 'sent')
+        ]);
+        const job = await claim(WORKER);
+        assert.deepEqual(job.keep_pdf_keys, [old]);
+        const result = await api.complete.query(worker({worker_id: WORKER, pdf_key: `albums/${ALBUM}/${job.id}.pdf`, page_count: 2}, {id: job.id}));
+        // 依頼の PDF なので前の PDF としては返さない（worker は keep_pdf_keys を消さない）
+        assert.equal(result.previous_pdf_key, null);
+        assert.deepEqual(result.keep_pdf_keys, [old]);
+
+        // 片付け（アルバムを消した後）も同じ
+        await database('social_ai_album_jobs').insert({id: 'ddddddddddddddddddddddd9', album_id: ALBUM, action: 'cleanup', status: 'queued', progress: 0, attempts: 0, created_at: '2026-12-13 00:00:00', updated_at: '2026-12-13 00:00:00'});
+        await database('social_ai_album_jobs').where({id: OTHER_JOB}).update({status: 'completed'});
+        const cleanup = await claim(WORKER);
+        assert.equal(cleanup.action, 'cleanup');
+        assert.deepEqual(cleanup.keep_pdf_keys, [old]);
     });
 
     it('complete: 作っている間にアルバムが消されたら 404（worker は上げた PDF を消す）', async function () {
