@@ -42,22 +42,28 @@ const parsePostIds = (value) => {
 };
 
 /**
- * アルバムの範囲で、今も見られる Post の id。
- * 家族: 同じ家族（posts.group_id）の公開済み。イベント: 公開済みで visibility が public。
- * プロジェクト: 公開済み（プロジェクトの写真は PR 6c で決める。今は公開済みだけを見る）。
+ * アルバムの範囲で、今も見られる Post の id（content に書かれた id を信じない。範囲の外は返さない）。
+ * 家族: 同じ家族（posts.group_id）の公開済み。
+ * イベント: そのイベントのタグ（posts_tags）が付いた公開済みで、visibility が public。
+ * それ以外（プロジェクト・範囲の無い行）: 何も返さない（閉じて失敗する。プロジェクトの決まりは PR 6c）。
  */
 const viewablePostIds = async (knex, album, postIds) => {
     const ids = [...new Set((postIds || []).map(String).filter(isId))];
-    if (!ids.length) {
+    if (!ids.length || !album) {
         return new Set();
     }
-    const query = knex('posts').whereIn('id', ids).whereIn('status', VIEWABLE_POST_STATUSES);
-    if (album.group_id) {
-        query.where('group_id', album.group_id);
-    } else if (album.event_tag_id) {
-        query.where('visibility', 'public');
+    const query = knex('posts').whereIn('posts.id', ids).whereIn('posts.status', VIEWABLE_POST_STATUSES);
+    if (album.group_id && isId(album.group_id)) {
+        query.where('posts.group_id', album.group_id);
+    } else if (album.event_tag_id && isId(album.event_tag_id)) {
+        query.where('posts.visibility', 'public')
+            .whereIn('posts.id', function postsWithEventTag() {
+                this.select('post_id').from('posts_tags').where('tag_id', album.event_tag_id);
+            });
+    } else {
+        return new Set();
     }
-    return new Set((await query.pluck('id')).map(String));
+    return new Set((await query.distinct().pluck('posts.id')).map(String));
 };
 
 /**
