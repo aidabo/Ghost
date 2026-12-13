@@ -2187,6 +2187,10 @@ module.exports = {
         updated_by: {type: 'string', maxlength: 24, nullable: false, references: 'users.id', cascadeDelete: true},
         started_at: {type: 'dateTime', nullable: true},
         completed_at: {type: 'dateTime', nullable: true},
+        // 思い出アルバムの PDF から自動で作った DZI（front docs/planning/memory-album-plan.md §13・PR 8）。
+        // source_path は album-pdf:<pdf_key>。外部キーにしない（アルバムを消した後もタイルを消す行が残る）。
+        // 人の一覧・公開には出さない。migration: 2026-12-13-00-00-04-add-social-ai-dzi-jobs-album-id.js
+        album_id: {type: 'string', maxlength: 24, nullable: true, index: true},
         '@@INDEXES@@': [
             ['status'],
             ['user_id', 'status'],

@@ -634,6 +634,75 @@ describe('Social photo albums endpoint', function () {
             assert.equal((await pdf(FAM_OWNER, album.id)).status, 'stale');
         });
 
+        describe('携帯で拡大して見る（§13・PR 8）', function () {
+            let dziSeq = 0;
+            const dziRow = (albumId, sourcePath, extra = {}) => ({id: `ffffffffffffffffffff${String(dziSeq += 1).padStart(4, '0')}`, album_id: albumId, status: 'completed',
+                is_public: false, progress: 100, source_path: sourcePath, publication_name: 'a', edition: '', created_at: '2026-12-13 00:00:00', created_by: FAM_OWNER,
+                updated_at: '2026-12-13 00:00:00', updated_by: FAM_OWNER, pages: JSON.stringify([{pageNum: 1, width: 10, height: 20, dziUrl: 'https://cdn.example/deepzoom-jobs/x/dzi/page-1.dzi'}]), ...extra});
+            const readyAlbum = async () => {
+                const album = await api.add.query(staff(FAM_OWNER, body(family({content: photos(POST_A, POST_B)}))));
+                const job = await pdfJob(FAM_OWNER, album.id);
+                const key = `albums/${album.id}/${job.id}.pdf`;
+                await database('social_ai_album_jobs').where({id: job.id}).update({status: 'completed', pdf_key: key, page_count: 1});
+                await database('social_photo_albums').where({id: album.id}).update({status: 'ready', pdf_key: key});
+                return {album, key};
+            };
+
+            beforeEach(async function () {
+                await database('social_ai_dzi_jobs').del();
+            });
+
+            it('今の PDF の DZI ができていれば、見られる人に zoom.pages を返す。ほかの人は 404', async function () {
+                const {album, key} = await readyAlbum();
+                assert.deepEqual((await pdf(FAM_MEMBER, album.id)).zoom, {status: 'none', progress: 0, job_id: null, page_count: 0});
+                await database('social_ai_dzi_jobs').insert(dziRow(album.id, `album-pdf:${key}`, {status: 'running', progress: 40, pages: null}));
+                const running = (await pdf(FAM_MEMBER, album.id)).zoom;
+                assert.equal(running.status, 'running');
+                assert.equal(running.pages, undefined);
+                await database('social_ai_dzi_jobs').where({album_id: album.id}).update({status: 'completed', progress: 100, pages: dziRow('', '').pages});
+                const zoom = (await pdf(FAM_MEMBER, album.id)).zoom;
+                assert.equal(zoom.status, 'ready');
+                assert.equal(zoom.page_count, 1);
+                assert.equal(zoom.pages[0].dziUrl, 'https://cdn.example/deepzoom-jobs/x/dzi/page-1.dzi');
+                await rejects(pdf(OUTSIDER, album.id), 'NotFoundError');
+                await rejects(pdf(null, album.id), 'NotFoundError');
+            });
+
+            it('前の PDF の DZI・removing の DZI は今のものにしない', async function () {
+                const {album} = await readyAlbum();
+                await database('social_ai_dzi_jobs').insert(dziRow(album.id, `album-pdf:albums/${album.id}/old.pdf`));
+                assert.equal((await pdf(FAM_OWNER, album.id)).zoom.status, 'none');
+            });
+
+            it('元の Post が見られなくなったら（stale）pages を返さず、DZI を removing にする', async function () {
+                const {album, key} = await readyAlbum();
+                await database('social_ai_dzi_jobs').insert(dziRow(album.id, `album-pdf:${key}`));
+                await database('posts').where({id: POST_B}).update({status: 'draft'});
+                const result = await pdf(FAM_MEMBER, album.id);
+                assert.equal(result.status, 'stale');
+                assert.equal(result.zoom.pages, undefined);
+                assert.equal(result.zoom.status, 'none');
+                assert.equal((await database('social_ai_dzi_jobs').where({album_id: album.id}).first()).status, 'removing');
+            });
+
+            it('browse の zoom_ready: 今の PDF の DZI ができたアルバムだけ真', async function () {
+                const {album, key} = await readyAlbum();
+                const other = await readyAlbum();
+                await database('social_ai_dzi_jobs').insert([dziRow(album.id, `album-pdf:${key}`), dziRow(other.album.id, `album-pdf:albums/${other.album.id}/old.pdf`)]);
+                const rows = (await api.browse.query(staff(FAM_MEMBER, {}, {group_id: FAMILY}))).data;
+                const ready = Object.fromEntries(rows.map(row => [row.id, row.zoom_ready]));
+                assert.equal(ready[album.id], true);
+                assert.equal(ready[other.album.id], false);
+            });
+
+            it('アルバムを消すと DZI を removing にする（deepzoom worker がタイルを消す）', async function () {
+                const {album, key} = await readyAlbum();
+                await database('social_ai_dzi_jobs').insert(dziRow(album.id, `album-pdf:${key}`));
+                await api.destroy.query(staff(FAM_OWNER, {}, {id: album.id}));
+                assert.deepEqual((await database('social_ai_dzi_jobs').where({album_id: album.id})).map(row => row.status), ['removing']);
+            });
+        });
+
         it('pdf: 作っている途中は pdf_key を返さない', async function () {
             const album = await api.add.query(staff(FAM_OWNER, body(family({content: photos(POST_A)}))));
             await pdfJob(FAM_OWNER, album.id);

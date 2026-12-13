@@ -591,8 +591,9 @@ describe('Super Editor scope on knex-backed listings', function () {
             // Upper-case id is accepted and lower-cased (R5).
             const {options} = await browse(chartJobs, 'editor', {group_id: FAM.toUpperCase()});
             assert.equal(matches(options.filter, famRow), true);
-            // Without group_id, DZI / media listings are left as they are today.
-            assert.equal((await browse(dzi, 'editor')).options.filter, undefined);
+            // Without group_id, DZI / media listings are left as they are today
+            // (DZI only hides the album zoom jobs: memory-album-plan §13).
+            assert.equal((await browse(dzi, 'editor')).options.filter, 'album_id:null');
             assert.equal((await browse(media, 'editor')).options.filter, undefined);
         });
 

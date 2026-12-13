@@ -1,8 +1,10 @@
 const crypto = require('crypto');
 const errors = require('@tryghost/errors');
+const logging = require('@tryghost/logging');
 const models = require('../../models');
 const {getIntegrationId} = require('./utils/integration-context');
 const albumJobs = require('./utils/photo-album-jobs');
+const albumZoom = require('./utils/album-zoom');
 
 // 思い出アルバムの PDF のジョブの worker の口（front docs/planning/memory-album-plan.md §7 のやり方 B・PR 4）。
 // ジョブを作る・状態を見るのはアルバムの口（social-photo-albums.js の pdfJob・pdf）。
@@ -17,6 +19,7 @@ const albumJobs = require('./utils/photo-album-jobs');
 // - プロジェクトのアルバム（PR 6c）: 写真の元はプロジェクトに入れた記事と、プロジェクトのギャラリーの画像
 //   （content の postId が `gallery:<asset id>`）。content の答えの gallery に、見られる画像の名前（表示名）と日付を返す。
 // - action=cleanup はアルバムを消した後の片付け（worker が S3 の albums/<album_id>/ を消す）。
+// - PDF ができたら（complete）、携帯で拡大して見る DZI のジョブを自動で作る（§13・utils/album-zoom.js。前の DZI は removing）。
 
 const TABLE = albumJobs.JOBS_TABLE;
 const CLAIM_TTL_SECONDS = 300;
@@ -271,8 +274,9 @@ const controller = {
                 throw new errors.ValidationError({message: message.pageCountInvalid});
             }
             let previousPdfKey = null;
+            let madeAlbum = null;
             await knex().transaction(async (trx) => {
-                const album = await trx(albumJobs.ALBUMS_TABLE).where({id: row.album_id}).first('id', 'pdf_key');
+                const album = await trx(albumJobs.ALBUMS_TABLE).where({id: row.album_id}).first('id', 'pdf_key', 'title', 'owner_id');
                 if (!album) {
                     // 作っている間にアルバムが消された。worker は上げた PDF を消す
                     throw new errors.NotFoundError({message: message.albumGone});
@@ -284,7 +288,15 @@ const controller = {
                 }
                 await trx(albumJobs.ALBUMS_TABLE).where({id: row.album_id}).update({pdf_key: pdfKey, status: 'ready', updated_at: now});
                 previousPdfKey = album.pdf_key && album.pdf_key !== pdfKey ? album.pdf_key : null;
+                madeAlbum = album;
             });
+            // 携帯で拡大して見る（§13）: 今の PDF の DZI を作り、前の DZI は removing にする。
+            // 作れなくても PDF はできているので complete は失敗にしない（PDF を作り直すと、もう一度作る）
+            try {
+                await albumZoom.queueAlbumZoom(knex(), {album: madeAlbum, pdfKey, requesterId: row.user_id});
+            } catch (err) {
+                logging.warn(`[social-ai-album-jobs] zoom job was not queued for album ${row.album_id}: ${err?.message || err}`);
+            }
             // 前の PDF の key（worker が消す。worker は albums/<id>/ の今の PDF 以外も消す）。
             // ただし終わっていない印刷の依頼の PDF（keep_pdf_keys）は残す。transaction の後に読むので、
             // アルバムの行を押さえて頼んだ依頼（social-album-print-orders.js の add）は必ず入る
