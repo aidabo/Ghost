@@ -12,7 +12,8 @@ const albumJobs = require('./utils/photo-album-jobs');
 //   イベント: 作るのはイベントを管理できる人（Owner / Administrator / Super Editor）。
 //     直す・消すは作った人か管理できる人。event_published を変えられるのは管理できる人だけ。
 //     載せた（event_published）アルバムはだれでも読める。この口は authAdminApi の後ろなので、
-//     ログインなしで読む道は front の host の route が作る（後の PR）。ここは user が無くても判定だけは通す。
+//     ログインなしで読む道は front の host の route が integration の鍵で呼ぶ（PR 6）。user が無くても
+//     read・pdf は判定を通し、browse は event_tag_id を付けたときだけ載せたアルバムを返す。
 //   プロジェクト: プロジェクトを見られる人が読む・直せる人が作る・直す・消す（social-ai-projects と同じ判定）。
 // - pdf_key・video_key・状態 rendering / ready / stale は後のジョブが書く。ここからは変えられない。
 // - PDF のジョブ（§7 のやり方 B・PR 4）: 作る（pdfJob）は直せる人。PDF を開く前の確かめ（pdf）は見られる人。
@@ -197,9 +198,33 @@ const latestRenderJob = album => models.Base.knex(albumJobs.JOBS_TABLE)
  * 読む人に返す行。直せる人には content を元のまま（直す画面のため）、直せない人（見るだけの家族の人・
  * 載せたイベントのアルバムを読む人）には、見られる Post の写真だけに絞った content（PDF の worker と同じ決まり）。
  */
+/**
+ * ログインなし（user なし。host の server が integration の鍵で呼ぶ）に返す形。
+ * 匿名の約束: 返すのは載せた（event_published）イベントのアルバムだけで、欄は下のものだけ。
+ * pdf_key・video_key（S3 の公開しない key）・owner_id・group_id・project_id は返さない。
+ * content は、だれでも読める Post（viewable）の写真だけに絞ったもの。PDF は /pdf の口が確かめてから渡す。
+ */
+const formatPublicAlbum = (row, viewable) => ({
+    id: row.id,
+    event_tag_id: row.event_tag_id || null,
+    event_published: Boolean(row.event_published),
+    title: row.title,
+    kind: row.kind,
+    template: row.template,
+    paper: row.paper,
+    content: albumJobs.filterContentForPosts(row.content, viewable),
+    status: row.status,
+    created_at: row.created_at,
+    updated_at: row.updated_at
+});
+
 const formatAlbumFor = async (cache, row, userId) => {
+    if (!userId) {
+        const {postIds} = albumJobs.photosOfContent(row.content);
+        return formatPublicAlbum(row, await albumJobs.viewablePostIds(models.Base.knex, row, postIds));
+    }
     const album = formatAlbum(row);
-    if (userId && await canWrite(cache, row, userId)) {
+    if (await canWrite(cache, row, userId)) {
         return album;
     }
     const {postIds} = albumJobs.photosOfContent(row.content);
@@ -350,6 +375,37 @@ const resolveScope = async (payload, userId, cache) => {
     return {group_id: null, event_tag_id: null, project_id: null, [field]: id};
 };
 
+const browseLimit = (value) => {
+    const parsed = Number.parseInt(value, 10);
+    return Number.isNaN(parsed) || parsed <= 0 ? 50 : Math.min(parsed, 200);
+};
+
+/**
+ * ログインなし（host の server が integration の鍵で呼ぶ。イベントのページの EventAlbumCard）の一覧。
+ * event_tag_id だけを付けたときに、そのイベントの載せた（event_published）アルバムだけ。ほかは今までどおり NoPermission。
+ * 返す形は formatPublicAlbum（匿名の約束。内部の key・作った人は返さない）。
+ */
+const browsePublishedEvent = async (frame) => {
+    const options = frame.options || {};
+    const eventTagId = String(options.event_tag_id || '').trim();
+    if (!eventTagId || SCOPE_FIELDS.some(field => field !== 'event_tag_id' && String(options[field] || '').trim())) {
+        throw new errors.NoPermissionError({message: message.userRequired});
+    }
+    if (!isId(eventTagId)) {
+        throw new errors.ValidationError({message: 'event_tag_id must be an id.'});
+    }
+    const rows = await models.Base.knex(TABLE)
+        .where({event_tag_id: eventTagId, event_published: true})
+        .orderBy('created_at', 'desc')
+        .orderBy('id', 'desc')
+        .limit(browseLimit(options.limit));
+    // どの行も同じイベントのタグなので、だれでも読める Post は 1 回で引く
+    const allPostIds = [...new Set(rows.flatMap(row => albumJobs.photosOfContent(row.content).postIds))];
+    const viewable = await albumJobs.viewablePostIds(models.Base.knex, {event_tag_id: eventTagId}, allPostIds);
+    const data = rows.map(row => formatPublicAlbum(row, viewable));
+    return {data, meta: {count: data.length}};
+};
+
 /** @type {import('@tryghost/api-framework').Controller} */
 const controller = {
     docName: 'socialphotoalbums',
@@ -359,7 +415,10 @@ const controller = {
         options: ['group_id', 'event_tag_id', 'project_id', 'limit'],
         permissions: false,
         async query(frame) {
-            const userId = requireUser(frame);
+            const userId = currentUserId(frame);
+            if (!userId) {
+                return browsePublishedEvent(frame);
+            }
             const knex = models.Base.knex;
             const cache = newCache();
             const query = knex(TABLE);
@@ -398,8 +457,7 @@ const controller = {
                 }
             });
 
-            const parsedLimit = Number.parseInt(frame.options?.limit, 10);
-            const limit = Number.isNaN(parsedLimit) || parsedLimit <= 0 ? 50 : Math.min(parsedLimit, 200);
+            const limit = browseLimit(frame.options?.limit);
 
             const rows = await query.orderBy('created_at', 'desc').orderBy('id', 'desc');
             const data = [];
