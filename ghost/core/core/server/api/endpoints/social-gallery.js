@@ -1593,11 +1593,27 @@ const resolveUploadContext = async (frame) => {
         }
         const project = await models.Base.knex('social_ai_projects')
             .where({id: pid})
-            .first('id', 'user_id', 'group_id');
+            .first('id', 'user_id', 'group_id', 'name');
         if (!project) {
             throw new errors.NotFoundError({
                 message: tpl(messages.projectNotFound, {projectId: pid})
             });
+        }
+        // 自治会の領収書・花代はシステムの置き場。読めるだけの人が別の project に
+        // 書き込めないよう、Editor 以上かつ「決まった名前の project」のときだけ許す。
+        const jichikaiTarget = ['jichikai_receipt', 'jichikai_donation'].includes(resolvedScope.ownerScope);
+        if (jichikaiTarget) {
+            if (!userId || !(await staffScope.isEditorOrAbove(userId))) {
+                throw new errors.NoPermissionError({
+                    message: 'Only Editors or above can upload receipt or donation photos.'
+                });
+            }
+            const expectedName = resolvedScope.ownerScope === 'jichikai_receipt' ? '領収書' : '花代';
+            if (String(project.name || '') !== expectedName) {
+                throw new errors.ValidationError({
+                    message: `target ${resolvedScope.ownerScope} requires the project named ${expectedName}.`
+                });
+            }
         }
         await assertCanReadRow({frame, row: project});
         const contentBundleJobId = String(getFrameValue(frame, 'content_bundle_job_id') || '').trim() || null;
