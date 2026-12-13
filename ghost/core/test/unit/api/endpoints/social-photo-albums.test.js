@@ -605,6 +605,9 @@ describe('Social photo albums endpoint', function () {
             assert.equal(forMember.status, 'ready');
             assert.equal(forMember.pdf_key, key);
             assert.equal(forMember.can_make, false);
+            // 印刷の依頼は作った人だけ（PR 5）
+            assert.equal(forMember.can_order, false);
+            assert.equal((await pdf(FAM_OWNER, album.id)).can_order, true);
             assert.equal(forMember.job.page_count, 3);
             assert.equal((await pdf(FAM_OWNER, album.id)).can_make, true);
             // 家族の外の人・ログインしていない人には「無い」

@@ -185,7 +185,11 @@ const controller = {
                         updated_at: now
                     });
                 if (updated) {
-                    const claimed = serializeJob(await loadRowOrThrow(row.id));
+                    // 消さずに残す PDF（終わっていない印刷の依頼のもの。cleanup で albums/<id>/ を消すとき）
+                    const claimed = {
+                        ...serializeJob(await loadRowOrThrow(row.id)),
+                        keep_pdf_keys: await albumJobs.openOrderPdfKeys(knex(), row.album_id)
+                    };
                     // 鍵はこの答えにだけ載る（行にはハッシュだけ）。worker はログに出さない
                     return key ? {...claimed, access_key: key} : claimed;
                 }
@@ -281,8 +285,15 @@ const controller = {
                 await trx(albumJobs.ALBUMS_TABLE).where({id: row.album_id}).update({pdf_key: pdfKey, status: 'ready', updated_at: now});
                 previousPdfKey = album.pdf_key && album.pdf_key !== pdfKey ? album.pdf_key : null;
             });
-            // 前の PDF の key（worker が消す。worker は albums/<id>/ の今の PDF 以外も消す）
-            return {...serializeJob(await loadRowOrThrow(row.id)), previous_pdf_key: previousPdfKey};
+            // 前の PDF の key（worker が消す。worker は albums/<id>/ の今の PDF 以外も消す）。
+            // ただし終わっていない印刷の依頼の PDF（keep_pdf_keys）は残す。transaction の後に読むので、
+            // アルバムの行を押さえて頼んだ依頼（social-album-print-orders.js の add）は必ず入る
+            const keepPdfKeys = await albumJobs.openOrderPdfKeys(knex(), row.album_id);
+            return {
+                ...serializeJob(await loadRowOrThrow(row.id)),
+                previous_pdf_key: previousPdfKey && !keepPdfKeys.includes(previousPdfKey) ? previousPdfKey : null,
+                keep_pdf_keys: keepPdfKeys
+            };
         }
     },
 
