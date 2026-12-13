@@ -1,0 +1,475 @@
+const errors = require('@tryghost/errors');
+const ObjectId = require('bson-objectid').default;
+const models = require('../../models');
+const staffScope = require('./utils/staff-scope');
+
+// 思い出のアルバム（冊子・1 枚もの）の口。plan: front docs/planning/memory-album-plan.md §8・§9（PR 2）。
+// - staff のセッション（context.user）だけ。家族の人も staff の利用者（social-family と同じ）。
+// - 範囲は group_id（家族）・event_tag_id（イベントのタグ）・project_id のどれか 1 つ。作った後は変えない。
+// - 見られない人には 404（あることを知らせない）。見られるが直せない人には 403。
+//   家族: 作る・直す・消すのは作った人だけ（その家族に書ける人）。見るのは作った人と家族の人。
+//   イベント: 作るのはイベントを管理できる人（Owner / Administrator / Super Editor）。
+//     直す・消すは作った人か管理できる人。event_published を変えられるのは管理できる人だけ。
+//     載せた（event_published）アルバムはだれでも読める。この口は authAdminApi の後ろなので、
+//     ログインなしで読む道は front の host の route が作る（後の PR）。ここは user が無くても判定だけは通す。
+//   プロジェクト: プロジェクトを見られる人が読む・直せる人が作る・直す・消す（social-ai-projects と同じ判定）。
+// - pdf_key・video_key・状態 rendering / ready / stale は後のジョブが書く。ここからは変えられない。
+
+const TABLE = 'social_photo_albums';
+const KINDS = new Set(['book', 'poster']);
+const PAPERS = new Set(['a4-landscape', 'a4-portrait', 'a5-landscape', 'a5-portrait', 'a3-landscape', 'a3-portrait']);
+const CLIENT_STATUS = 'draft';
+const EVENT_TAG_PREFIX = 'event-';
+const CONTENT_MAX_BYTES = 512 * 1024;
+const TEMPLATE_REGEX = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+const SCOPE_FIELDS = ['group_id', 'event_tag_id', 'project_id'];
+
+const message = {
+    userRequired: 'No login user authentication.',
+    notFound: 'Album not found.',
+    groupNotFound: 'Family group not found.',
+    tagNotFound: 'Event tag not found.',
+    projectNotFound: 'Project not found.',
+    notEventTag: 'event_tag_id must be a tag whose slug starts with event-.',
+    oneScope: 'Give exactly one of group_id, event_tag_id or project_id.',
+    noPermission: 'You are not allowed to change this album.',
+    eventManagerRequired: 'Only people who manage events can do this.',
+    readOnlyField: field => `${field} cannot be set here.`,
+    statusNotEditable: 'status can only be set to draft here.',
+    eventPublishedOnlyEvent: 'event_published is only for event albums.'
+};
+
+const nowSql = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
+const currentUserId = frame => frame.options?.context?.user || null;
+const isId = value => /^[0-9a-f]{24}$/i.test(String(value || ''));
+
+const requireUser = (frame) => {
+    const userId = currentUserId(frame);
+    if (!userId) {
+        throw new errors.NoPermissionError({message: message.userRequired});
+    }
+    return userId;
+};
+
+const formatAlbum = row => ({
+    id: row.id,
+    owner_id: row.owner_id,
+    group_id: row.group_id || null,
+    event_tag_id: row.event_tag_id || null,
+    project_id: row.project_id || null,
+    title: row.title,
+    kind: row.kind,
+    template: row.template,
+    paper: row.paper,
+    content: row.content,
+    pdf_key: row.pdf_key || null,
+    video_key: row.video_key || null,
+    status: row.status,
+    event_published: Boolean(row.event_published),
+    created_at: row.created_at,
+    updated_at: row.updated_at
+});
+
+const findAlbum = async (id) => {
+    if (!isId(id)) {
+        return null;
+    }
+    return models.Base.knex(TABLE).where({id}).first();
+};
+
+// 1 回の要求の中で、同じ人・同じグループ・同じプロジェクトを何度も読まない（一覧で使う）。
+const newCache = () => ({groups: new Map(), projects: new Map(), eventManager: null});
+
+const loadGroup = async (cache, groupId) => {
+    if (!cache.groups.has(groupId)) {
+        // @ts-ignore
+        cache.groups.set(groupId, await models.SocialGroup.findOne({id: groupId}));
+    }
+    return cache.groups.get(groupId);
+};
+
+const canAccessGroup = async (cache, groupId, userId, mode) => {
+    if (!userId || !groupId) {
+        return false;
+    }
+    const group = await loadGroup(cache, groupId);
+    // @ts-ignore
+    return Boolean(group && await models.SocialGroup.canAccessGroup(group, userId, mode));
+};
+
+const loadProject = async (cache, projectId) => {
+    if (!cache.projects.has(projectId)) {
+        const row = isId(projectId)
+            ? await models.Base.knex('social_ai_projects').where({id: projectId}).first('id', 'user_id', 'group_id', 'status')
+            : null;
+        cache.projects.set(projectId, row || null);
+    }
+    return cache.projects.get(projectId);
+};
+
+const isEventManager = async (cache, userId) => {
+    if (cache.eventManager === null) {
+        cache.eventManager = await staffScope.isEventManager(userId);
+    }
+    return cache.eventManager;
+};
+
+// プロジェクトを見られるか（プロジェクトの一覧に出る人。social-ai-projects の読む判定）。
+const canReadProject = async (userId, project) => Boolean(userId && project && await staffScope.getProjectVisibility(userId, project));
+
+// プロジェクトを直せるか（social-ai-projects の assertCanWriteRow と同じ: 作った人・システム管理者・
+// ニュースのプロジェクトなら Super Editor）。
+const canWriteProject = async (userId, project) => {
+    if (!userId || !project) {
+        return false;
+    }
+    const scope = await staffScope.getStaffScope(userId);
+    if (staffScope.canManageAsNewsroomEditor(scope, project)) {
+        return true;
+    }
+    // @ts-ignore
+    return Boolean(await models.SocialGroupMember.canEditGroupContent({
+        groupId: project.group_id,
+        authorId: project.user_id,
+        userId
+    }));
+};
+
+const isOwner = (row, userId) => Boolean(userId) && String(row.owner_id) === String(userId);
+
+const canRead = async (cache, row, userId) => {
+    if (row.group_id) {
+        return isOwner(row, userId) || canAccessGroup(cache, row.group_id, userId, 'read');
+    }
+    if (row.event_tag_id) {
+        return Boolean(row.event_published) || isOwner(row, userId) || isEventManager(cache, userId);
+    }
+    if (row.project_id) {
+        return canReadProject(userId, await loadProject(cache, row.project_id));
+    }
+    return false;
+};
+
+const canWrite = async (cache, row, userId) => {
+    if (row.group_id) {
+        return isOwner(row, userId) && canAccessGroup(cache, row.group_id, userId, 'write');
+    }
+    if (row.event_tag_id) {
+        return isOwner(row, userId) || isEventManager(cache, userId);
+    }
+    if (row.project_id) {
+        return canWriteProject(userId, await loadProject(cache, row.project_id));
+    }
+    return false;
+};
+
+/** 直せる行を返す。見られなければ 404・見られるが直せなければ 403。 */
+const loadForChange = async (frame) => {
+    const userId = requireUser(frame);
+    const row = await findAlbum(frame.options.id);
+    const cache = newCache();
+    if (!row || !(await canRead(cache, row, userId))) {
+        throw new errors.NotFoundError({message: message.notFound});
+    }
+    if (!(await canWrite(cache, row, userId))) {
+        throw new errors.NoPermissionError({message: message.noPermission});
+    }
+    return {row, userId, cache};
+};
+
+const requiredText = (value, max, field) => {
+    const text = String(value ?? '').trim();
+    if (!text) {
+        throw new errors.ValidationError({message: `${field} is required.`});
+    }
+    if (text.length > max) {
+        throw new errors.ValidationError({message: `${field} is too long.`});
+    }
+    return text;
+};
+
+const contentText = (value) => {
+    const text = typeof value === 'string' ? value : JSON.stringify(value);
+    if (Buffer.byteLength(String(text || ''), 'utf8') > CONTENT_MAX_BYTES) {
+        throw new errors.ValidationError({message: 'content is too large (512 KB max).'});
+    }
+    let parsed;
+    try {
+        parsed = JSON.parse(text);
+    } catch (err) {
+        throw new errors.ValidationError({message: 'content must be JSON.'});
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new errors.ValidationError({message: 'content must be a JSON object.'});
+    }
+    return text;
+};
+
+/** 本文の欄を確かめる。`current` は直すときの今の行（作るときは null）。 */
+const albumFields = (payload, current) => {
+    const fields = {};
+    if (!current || 'title' in payload) {
+        fields.title = requiredText(payload.title, 191, 'title');
+    }
+    if (!current || 'kind' in payload) {
+        const kind = String(payload.kind ?? (current ? '' : 'book'));
+        if (!KINDS.has(kind)) {
+            throw new errors.ValidationError({message: 'kind must be book or poster.'});
+        }
+        fields.kind = kind;
+    }
+    if (!current || 'template' in payload) {
+        const template = String(payload.template ?? '').trim();
+        if (!TEMPLATE_REGEX.test(template)) {
+            throw new errors.ValidationError({message: 'template must be an id (letters, numbers, - and _, up to 64).'});
+        }
+        fields.template = template;
+    }
+    if (!current || 'paper' in payload) {
+        const paper = String(payload.paper ?? '');
+        if (!PAPERS.has(paper)) {
+            throw new errors.ValidationError({message: `paper must be one of ${[...PAPERS].join(', ')}.`});
+        }
+        fields.paper = paper;
+    }
+    if (!current || 'content' in payload) {
+        fields.content = contentText(payload.content ?? '{}');
+    }
+    // ジョブが書く欄。送り返された同じ値（読んだ行をそのまま送る）は黙って無視する。
+    for (const field of ['pdf_key', 'video_key']) {
+        if (field in payload && (payload[field] ?? null) !== (current ? (current[field] ?? null) : null)) {
+            throw new errors.ValidationError({message: message.readOnlyField(field)});
+        }
+    }
+    if ('status' in payload && payload.status !== (current ? current.status : undefined)) {
+        if (payload.status !== CLIENT_STATUS) {
+            throw new errors.ValidationError({message: message.statusNotEditable});
+        }
+        fields.status = CLIENT_STATUS;
+    }
+    // 作った後に範囲・作った人は変えない
+    if (current) {
+        for (const field of ['owner_id', ...SCOPE_FIELDS]) {
+            if (field in payload && (payload[field] ?? null) !== (current[field] ?? null)) {
+                throw new errors.ValidationError({message: message.readOnlyField(field)});
+            }
+        }
+    }
+    return fields;
+};
+
+/** event_published の値（真偽だけ）。 */
+const eventPublishedValue = (value) => {
+    if (typeof value !== 'boolean') {
+        throw new errors.ValidationError({message: 'event_published must be true or false.'});
+    }
+    return value;
+};
+
+/** 作るときの範囲（ちょうど 1 つ）を確かめる。 */
+const resolveScope = async (payload, userId, cache) => {
+    const given = SCOPE_FIELDS.filter(field => payload[field] !== undefined && payload[field] !== null && payload[field] !== '');
+    if (given.length !== 1) {
+        throw new errors.ValidationError({message: message.oneScope});
+    }
+    const field = given[0];
+    const id = String(payload[field]).trim();
+    if (!isId(id)) {
+        throw new errors.ValidationError({message: `${field} must be an id.`});
+    }
+    if (field === 'group_id') {
+        const group = await loadGroup(cache, id);
+        // 家族のグループで、その家族に書ける人だけ。ほかは 404（あることを知らせない）
+        if (!group || group.get('type') !== 'family' || !(await canAccessGroup(cache, id, userId, 'write'))) {
+            throw new errors.NotFoundError({message: message.groupNotFound});
+        }
+    } else if (field === 'event_tag_id') {
+        if (!(await isEventManager(cache, userId))) {
+            throw new errors.NoPermissionError({message: message.eventManagerRequired});
+        }
+        const tag = await models.Base.knex('tags').where({id}).first('id', 'slug');
+        if (!tag) {
+            throw new errors.NotFoundError({message: message.tagNotFound});
+        }
+        if (!String(tag.slug || '').startsWith(EVENT_TAG_PREFIX)) {
+            throw new errors.ValidationError({message: message.notEventTag});
+        }
+    } else {
+        const project = await loadProject(cache, id);
+        if (!project || !(await canReadProject(userId, project))) {
+            throw new errors.NotFoundError({message: message.projectNotFound});
+        }
+        if (!(await canWriteProject(userId, project))) {
+            throw new errors.NoPermissionError({message: message.noPermission});
+        }
+    }
+    return {group_id: null, event_tag_id: null, project_id: null, [field]: id};
+};
+
+/** @type {import('@tryghost/api-framework').Controller} */
+const controller = {
+    docName: 'socialphotoalbums',
+
+    browse: {
+        headers: {cacheInvalidate: false},
+        options: ['group_id', 'event_tag_id', 'project_id', 'limit'],
+        permissions: false,
+        async query(frame) {
+            const userId = requireUser(frame);
+            const knex = models.Base.knex;
+            const cache = newCache();
+            const query = knex(TABLE);
+            for (const field of SCOPE_FIELDS) {
+                const value = String(frame.options?.[field] || '').trim();
+                if (value) {
+                    if (!isId(value)) {
+                        throw new errors.ValidationError({message: `${field} must be an id.`});
+                    }
+                    query.where(field, value);
+                }
+            }
+
+            // 先に SQL で候補を絞り（自分の・入っている家族の・載せたイベントの・プロジェクトの）、
+            // 1 行ずつ read と同じ判定で確かめる。判定は canRead の 1 か所だけ。
+            const isAdmin = await staffScope.isOwnerOrAdmin(userId);
+            const manager = await isEventManager(cache, userId);
+            const memberGroupIds = isAdmin ? [] : await knex('social_group_members')
+                .where({user_id: userId})
+                .whereNot('status', 'disabled')
+                .pluck('group_id');
+            query.where(function whereCandidates() {
+                this.where('owner_id', userId)
+                    .orWhereNotNull('project_id');
+                if (isAdmin) {
+                    this.orWhereNotNull('group_id');
+                } else if (memberGroupIds.length) {
+                    this.orWhereIn('group_id', memberGroupIds);
+                }
+                if (manager) {
+                    this.orWhereNotNull('event_tag_id');
+                } else {
+                    this.orWhere(function wherePublishedEvent() {
+                        this.whereNotNull('event_tag_id').where('event_published', true);
+                    });
+                }
+            });
+
+            const parsedLimit = Number.parseInt(frame.options?.limit, 10);
+            const limit = Number.isNaN(parsedLimit) || parsedLimit <= 0 ? 50 : Math.min(parsedLimit, 200);
+
+            const rows = await query.orderBy('created_at', 'desc').orderBy('id', 'desc');
+            const data = [];
+            for (const row of rows) {
+                if (data.length >= limit) {
+                    break;
+                }
+                if (await canRead(cache, row, userId)) {
+                    data.push(formatAlbum(row));
+                }
+            }
+            return {data, meta: {count: data.length}};
+        }
+    },
+
+    read: {
+        headers: {cacheInvalidate: false},
+        options: [],
+        data: ['id'],
+        permissions: false,
+        async query(frame) {
+            // 載せたイベントのアルバムは user が無くても読める（ログインなしの道は host の route。上の説明）
+            const userId = currentUserId(frame);
+            const row = await findAlbum(frame.data.id);
+            if (!row || !(await canRead(newCache(), row, userId))) {
+                throw new errors.NotFoundError({message: message.notFound});
+            }
+            return formatAlbum(row);
+        }
+    },
+
+    add: {
+        statusCode: 201,
+        headers: {cacheInvalidate: false},
+        options: [],
+        permissions: false,
+        async query(frame) {
+            const userId = requireUser(frame);
+            const knex = models.Base.knex;
+            const payload = frame.data.socialphotoalbums?.[0] || {};
+            const cache = newCache();
+            const scope = await resolveScope(payload, userId, cache);
+            const fields = albumFields(payload, null);
+            let eventPublished = false;
+            if ('event_published' in payload) {
+                eventPublished = eventPublishedValue(payload.event_published);
+                if (eventPublished && !scope.event_tag_id) {
+                    throw new errors.ValidationError({message: message.eventPublishedOnlyEvent});
+                }
+            }
+            const id = ObjectId().toHexString();
+            const now = nowSql();
+            await knex(TABLE).insert({
+                id,
+                owner_id: userId,
+                ...scope,
+                ...fields,
+                status: CLIENT_STATUS,
+                event_published: eventPublished,
+                pdf_key: null,
+                video_key: null,
+                created_at: now,
+                updated_at: now
+            });
+            return formatAlbum(await knex(TABLE).where({id}).first());
+        }
+    },
+
+    edit: {
+        headers: {cacheInvalidate: false},
+        // PUT は本文があるので、URL の :id は options で受ける（frame.data は本文に置き換わる）
+        options: ['id'],
+        permissions: false,
+        async query(frame) {
+            const {row, userId, cache} = await loadForChange(frame);
+            const knex = models.Base.knex;
+            const payload = frame.data.socialphotoalbums?.[0] || {};
+            const update = albumFields(payload, row);
+            if ('event_published' in payload) {
+                const value = eventPublishedValue(payload.event_published);
+                if (value !== Boolean(row.event_published)) {
+                    if (!row.event_tag_id) {
+                        throw new errors.ValidationError({message: message.eventPublishedOnlyEvent});
+                    }
+                    if (!(await isEventManager(cache, userId))) {
+                        throw new errors.NoPermissionError({message: message.eventManagerRequired});
+                    }
+                    update.event_published = value;
+                }
+            }
+            if (Object.keys(update).length === 0) {
+                return formatAlbum(row);
+            }
+            update.updated_at = nowSql();
+            await knex(TABLE).where({id: row.id}).update(update);
+            const latest = await knex(TABLE).where({id: row.id}).first();
+            if (!latest) {
+                throw new errors.NotFoundError({message: message.notFound});
+            }
+            return formatAlbum(latest);
+        }
+    },
+
+    destroy: {
+        statusCode: 204,
+        headers: {cacheInvalidate: false},
+        options: ['id'],
+        permissions: false,
+        async query(frame) {
+            const {row} = await loadForChange(frame);
+            // PDF・動画（pdf_key・video_key）の S3 のファイルを消すのは、それを作るジョブの PR で足す。
+            await models.Base.knex(TABLE).where({id: row.id}).del();
+        }
+    }
+};
+
+module.exports = controller;

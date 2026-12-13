@@ -334,6 +334,10 @@ module.exports = {
         return apiFramework.pipeline(require('./social-bgm'), localUtils);
     },
 
+    get socialPhotoAlbums() {
+        return apiFramework.pipeline(require('./social-photo-albums'), localUtils);
+    },
+
     get socialReceipts() {
         return apiFramework.pipeline(require('./social-receipts'), localUtils);
     },

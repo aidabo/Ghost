@@ -273,6 +273,18 @@ module.exports = function customApiRoutes(router) {
     router.put('/social/gallery/tag', mw.authAdminApi, http(api.socialGallery.updateTag));
     router.put('/social/gallery/tag/', mw.authAdminApi, http(api.socialGallery.updateTag));
 
+    // ## photo albums（思い出のアルバム。memory-album-plan §8・§9）
+    router.get('/social/photo-albums', mw.authAdminApi, http(api.socialPhotoAlbums.browse));
+    router.get('/social/photo-albums/', mw.authAdminApi, http(api.socialPhotoAlbums.browse));
+    router.post('/social/photo-albums', mw.authAdminApi, http(api.socialPhotoAlbums.add));
+    router.post('/social/photo-albums/', mw.authAdminApi, http(api.socialPhotoAlbums.add));
+    router.get('/social/photo-albums/:id', mw.authAdminApi, http(api.socialPhotoAlbums.read));
+    router.get('/social/photo-albums/:id/', mw.authAdminApi, http(api.socialPhotoAlbums.read));
+    router.put('/social/photo-albums/:id', mw.authAdminApi, http(api.socialPhotoAlbums.edit));
+    router.put('/social/photo-albums/:id/', mw.authAdminApi, http(api.socialPhotoAlbums.edit));
+    router.del('/social/photo-albums/:id', mw.authAdminApi, http(api.socialPhotoAlbums.destroy));
+    router.del('/social/photo-albums/:id/', mw.authAdminApi, http(api.socialPhotoAlbums.destroy));
+
     // ## receipts（領収書。システム共通。1 行 = 1 枚）
     // 固定の語（confirm）は /:id より前に置く。
     // 図解動画の BGM（テナント共通）。front docs/planning/explainer-bgm-assets-plan.md

@@ -18,6 +18,8 @@ const models = require('../../../models');
 const SYSTEM_ADMIN_ROLES = new Set(['Owner', 'Administrator', 'Admin']);
 // 領収書のひな型は Super Editor も変えられる（2026-12-05 の決定）
 const RECEIPT_TEMPLATE_ADMIN_ROLES = new Set([...SYSTEM_ADMIN_ROLES, 'Super Editor']);
+// イベント（event- のタグ）を管理できる人。アルバムの作成・載せる（memory-album-plan §9・§11 の 5）
+const EVENT_MANAGER_ROLES = new Set([...SYSTEM_ADMIN_ROLES, 'Super Editor']);
 const NO_GROUP_READER_ROLES = new Set(['Super Editor']);
 const EDITOR_OR_ABOVE_ROLES = new Set(['Editor', 'Super Editor', 'Owner', 'Administrator', 'Admin']);
 const PUBLIC_GROUP_TYPE = 'public';
@@ -203,6 +205,16 @@ const isReceiptTemplateAdmin = async (userId) => {
     // @ts-ignore
     const user = await models.User.findOne({id: userId}, {withRelated: ['roles']});
     return Boolean(user && (user.related('roles')?.models || []).some(role => RECEIPT_TEMPLATE_ADMIN_ROLES.has(role.get('name'))));
+};
+
+// イベントを管理できる人（Owner / Administrator / Super Editor）。
+const isEventManager = async (userId) => {
+    if (!userId) {
+        return false;
+    }
+    // @ts-ignore
+    const user = await models.User.findOne({id: userId}, {withRelated: ['roles']});
+    return Boolean(user && (user.related('roles')?.models || []).some(role => EVENT_MANAGER_ROLES.has(role.get('name'))));
 };
 
 // Projects whose jobs a Super Editor must not list (non-public groups).
@@ -416,6 +428,7 @@ module.exports = {
     isEditorOrAbove,
     isOwnerOrAdmin,
     isReceiptTemplateAdmin,
+    isEventManager,
     isNewsroomJob,
     loadProject,
     loadNonNewsroomProjectIds,
