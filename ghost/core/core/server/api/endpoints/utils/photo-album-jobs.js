@@ -251,6 +251,7 @@ const enqueueAlbumCleanup = async (knex, albums) => {
  */
 const groupLockQuery = (knex, groupId) => {
     const query = knex('social_groups').where({id: groupId}).first('id');
+    // SQLite は書き込みが 1 つずつで、同時作成の取りこぼしは受け入れる（開発用。ユーザー方針 2026-12-13）
     return /sqlite/i.test(String(knex.client?.config?.client || '')) ? query : query.forUpdate();
 };
 
