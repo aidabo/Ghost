@@ -282,6 +282,8 @@ const removeGroupAlbums = async (knex, groupId) => {
     // 最初の書き込みでトランザクションが書き込みロックを持つので、その後の読み直しの間に別の書き込みは入れない）
     let removed = 0;
     // 片付けは GROUP_ALBUM_ROUNDS 回まで。その後にもう 1 回読み、空なら進む
+    // 最初の読みで 0 件なら、書き込みロックを持たないまま返る。SQLite では、ここから呼び出し側がグループを消す
+    // （最初の書き込み）までの隙間に作られたアルバムは拾えない（MySQL は上の FOR UPDATE で閉じる）。この隙間は受け入れる
     for (let round = 0; round <= GROUP_ALBUM_ROUNDS; round += 1) {
         const albums = await knex(ALBUMS_TABLE).where({group_id: groupId}).select('id', 'pdf_key');
         if (!albums.length) {

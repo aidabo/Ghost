@@ -199,16 +199,21 @@ describe('social-groups destroy: 家族のアルバムの PDF・DZI のタイル
 
     it('上限の回の片付けで空になったら、そのまま進む（もう 1 回読んで確かめる）', async function () {
         const rounds = albumJobs.GROUP_ALBUM_ROUNDS;
-        await database.transaction(trx => removeWhileAdding(trx, rounds));
+        // 1〜rounds 回目の読みはどれもアルバムがあり（rounds 回片付ける）、rounds+1 回目の読みで空
+        await database.transaction(trx => removeWhileAdding(trx, rounds - 1));
         assert.deepEqual(await database('social_photo_albums').where({group_id: GROUP}).pluck('id'), []);
-        assert.equal((await database('social_ai_album_jobs').where({action: 'cleanup'}).pluck('album_id')).length, 2 + rounds);
+        assert.equal((await database('social_ai_album_jobs').where({action: 'cleanup'}).pluck('album_id')).length, 2 + rounds - 1);
     });
 
     it('上限を超えても増え続けたら 409（グループを消さない・片付けも戻る）', async function () {
         const rounds = albumJobs.GROUP_ALBUM_ROUNDS;
-        await assert.rejects(database.transaction(trx => removeWhileAdding(trx, rounds + 1)), error => error.errorType === 'ConflictError');
+        // 毎回新しいアルバムが入り、rounds+1 回目の読みでもまだある
+        await assert.rejects(database.transaction(trx => removeWhileAdding(trx, rounds)), error => error.errorType === 'ConflictError');
         assert.deepEqual((await database('social_photo_albums').where({group_id: GROUP}).orderBy('id').pluck('id')), [A_PDF, A_DRAFT, A_RENDERING]);
+        // ロールバックで、片付けもアルバムも増えない（入ったアルバムも戻る）・DZI も removing にならない
         assert.equal(await database('social_ai_album_jobs').where({action: 'cleanup'}).first(), undefined);
+        assert.equal((await database('social_photo_albums').pluck('id')).length, 4);
+        assert.deepEqual(await database('social_ai_dzi_jobs').orderBy('id').pluck('status'), ['completed', 'completed']);
     });
 
     it('アルバムの無いグループもこれまでどおり消せる', async function () {
