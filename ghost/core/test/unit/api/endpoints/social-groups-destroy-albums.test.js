@@ -138,8 +138,8 @@ describe('social-groups destroy: 家族のアルバムの PDF・DZI のタイル
         // MySQL では FOR UPDATE（アルバムを作る insert は外部キーの確かめでこの行を待ち、グループが消えたら失敗する）。
         // SQLite は書き込みが 1 つずつなので付けない（knex が警告を出すだけ）
         const mysql = knex({client: 'mysql2'});
-        assert.match(albumJobs.groupLockQuery(mysql, GROUP).toSQL().sql, /for update$/i);
-        assert.doesNotMatch(albumJobs.groupLockQuery(database, GROUP).toSQL().sql, /for update/i);
+        assert.match(albumJobs.lockGroupRow(mysql, GROUP).toSQL().sql, /for update$/i);
+        assert.doesNotMatch(albumJobs.lockGroupRow(database, GROUP).toSQL().sql, /for update/i);
         await mysql.destroy();
     });
 

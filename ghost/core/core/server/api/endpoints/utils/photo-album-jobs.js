@@ -245,13 +245,16 @@ const enqueueAlbumCleanup = async (knex, albums) => {
 };
 
 /**
- * グループの行を握る問い合わせ（MySQL は FOR UPDATE。SQLite は書き込みが 1 つずつなので付けない＝knex の警告を出さない）。
+ * グループの行を握る問い合わせを作る（await したときに走る）。MySQL は FOR UPDATE。
+ * SQLite には付けない（knex の sqlite3 は FOR UPDATE を知らず警告を出すだけ）。
  * @param {import('knex').Knex} knex  トランザクション
  * @param {string} groupId
+ * @returns {import('knex').Knex.QueryBuilder} グループの行の id を読む builder（MySQL では FOR UPDATE 付き）
  */
-const groupLockQuery = (knex, groupId) => {
+const lockGroupRow = (knex, groupId) => {
     const query = knex('social_groups').where({id: groupId}).first('id');
-    // SQLite は書き込みが 1 つずつで、同時作成の取りこぼしは受け入れる（開発用。ユーザー方針 2026-12-13）
+    // SQLite は書き込みが 1 つずつ（knex の sqlite3 の既定の pool は接続 1 つ・ファイルの書き込みロックも 1 つで、ほかは SQLITE_BUSY）。
+    // 同時作成の取りこぼしは受け入れる（開発用。ユーザー方針 2026-12-13）
     return /sqlite/i.test(String(knex.client?.config?.client || '')) ? query : query.forUpdate();
 };
 
@@ -269,7 +272,7 @@ const removeGroupAlbums = async (knex, groupId) => {
     }
     // 先にグループの行を握る。同じ時にアルバムを作る insert は、外部キーの確かめでこの行を待ち、
     // グループが消えた後は失敗する（読んだ後に作られたアルバムを cascade が片付けなしで消さない）
-    await groupLockQuery(knex, groupId);
+    await lockGroupRow(knex, groupId);
     const albums = await knex(ALBUMS_TABLE).where({group_id: groupId}).select('id', 'pdf_key');
     if (!albums.length) {
         return 0;
@@ -319,5 +322,5 @@ module.exports = {
     viewableSourceIds,
     enqueueAlbumCleanup,
     removeGroupAlbums,
-    groupLockQuery
+    lockGroupRow
 };
