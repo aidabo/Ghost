@@ -359,6 +359,38 @@ describe('Social photo albums endpoint', function () {
         await rejects(api.browse.query(staff(null)), 'NoPermissionError');
     });
 
+    it('browse: ログインなし（integration の鍵）は event_tag_id を付けたときだけ、そのイベントの載せたアルバムだけ', async function () {
+        await api.add.query(staff(FAM_OWNER, body(family())));
+        await api.add.query(staff(SUPER, body(event())));
+        const shownEvent = await api.add.query(staff(SUPER, body(event({event_published: true}))));
+        await api.add.query(staff(FAM_OWNER, body(project(PROJECT_OWN))));
+        const ids = async options => (await api.browse.query(staff(null, {}, options))).data.map(row => row.id);
+
+        assert.deepEqual(await ids({event_tag_id: EVENT_TAG}), [shownEvent.id]);
+        // ほかの範囲を足しても、ほかの範囲の行は出さない（範囲はちょうど 1 つ）
+        await rejects(api.browse.query(staff(null, {}, {event_tag_id: EVENT_TAG, group_id: FAMILY})), 'NoPermissionError');
+        await rejects(api.browse.query(staff(null, {}, {group_id: FAMILY})), 'NoPermissionError');
+        await rejects(api.browse.query(staff(null, {}, {project_id: PROJECT_OWN})), 'NoPermissionError');
+        await rejects(api.browse.query(staff(null, {}, {event_tag_id: 'bad'})), 'ValidationError');
+    });
+
+    it('browse: ログインなしの載せたイベントのアルバムは、だれでも読める Post の写真だけを返す', async function () {
+        const now = '2026-12-01 00:00:00';
+        const post = (id, extra = {}) => ({id, uuid: id, title: id, slug: id, type: 'post', status: 'published', visibility: 'public', public_post: true, email_recipient_filter: 'all', created_at: now, created_by: ADMIN, ...extra});
+        const PUBLIC_POST = 'ddddddddddddddddddddddd1';
+        const GROUP_POST = 'ddddddddddddddddddddddd2';
+        await database('posts').insert([post(PUBLIC_POST), post(GROUP_POST, {public_post: false})]);
+        await database('posts_tags').insert([
+            {id: 'fffffffffffffffffffffffa', post_id: PUBLIC_POST, tag_id: EVENT_TAG, sort_order: 0},
+            {id: 'fffffffffffffffffffffffb', post_id: GROUP_POST, tag_id: EVENT_TAG, sort_order: 0}
+        ]);
+        const content = JSON.stringify({photos: [{id: 'p1', url: 'https://x/1.jpg', postId: PUBLIC_POST}, {id: 'p2', url: 'https://x/2.jpg', postId: GROUP_POST}]});
+        await api.add.query(staff(SUPER, body(event({event_published: true, content}))));
+        const [row] = (await api.browse.query(staff(null, {}, {event_tag_id: EVENT_TAG}))).data;
+        assert.deepEqual(JSON.parse(row.content).photos.map(photo => photo.postId), [PUBLIC_POST]);
+        await database('posts_tags').del();
+    });
+
     it('PUT（本文あり）の :id は options で受ける', function () {
         assert.ok(api.edit.options.includes('id'));
         assert.ok(api.destroy.options.includes('id'));
