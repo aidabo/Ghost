@@ -2,7 +2,8 @@ const {createNonTransactionalMigration} = require('../../utils');
 
 // 自治会の領収書・花代（寄付封筒）の写真・ひな型は、AI の chart job の成果物ではない。
 // これまでは project 宛てのアップロードとして owner_scope='chart_jobs' で保存されていた。
-// 2026-12-13 から、領収書は owner_scope='jichikai_receipt'、花代は 'jichikai_donation'。
+// 2026-12-13 から、領収書は owner_scope='receipts'（部品は自治会に限らない）、
+// 花代は 'jichikai_donation'。
 //
 // 対象は **領収書・花代の行から asset_id で紐づく行だけ**（project 名では選ばない）:
 //   - social_receipts.asset_id（領収書の写真）
@@ -20,7 +21,7 @@ const BACKUP_TABLE = 'jichikai_asset_scope_backup';
 
 const TARGETS = [
     {
-        scope: 'jichikai_receipt',
+        scope: 'receipts',
         linked: [
             {table: 'social_receipts', column: 'asset_id'},
             {table: 'social_receipt_templates', column: 'template_asset_id'}

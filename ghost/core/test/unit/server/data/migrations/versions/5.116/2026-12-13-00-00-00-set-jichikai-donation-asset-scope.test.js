@@ -45,11 +45,11 @@ describe('migration: set jichikai receipt/donation asset scope', function () {
         await migration.up({connection: db});
 
         const scopes = await db('social_media_assets').orderBy('id').pluck('owner_scope');
-        scopes.should.eql(['jichikai_receipt', 'jichikai_donation', 'chart_jobs']);
+        scopes.should.eql(['receipts', 'jichikai_donation', 'chart_jobs']);
 
         const backup = await db('jichikai_asset_scope_backup').orderBy('asset_id');
         backup.map((row) => [row.asset_id, row.prev_owner_scope, row.migrated_to]).should.eql([
-            ['a'.repeat(24), 'chart_jobs', 'jichikai_receipt'],
+            ['a'.repeat(24), 'chart_jobs', 'receipts'],
             ['b'.repeat(24), 'user', 'jichikai_donation']
         ]);
 

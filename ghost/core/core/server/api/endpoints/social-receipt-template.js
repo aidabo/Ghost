@@ -69,7 +69,7 @@ const formatTemplate = (row, asset) => (row ? {
     template_asset_id: row.template_asset_id || null,
     // 管理画面で ID ではなくファイル名で見せる
     asset_filename: asset?.original_filename || null,
-    // ひな型の本体の URL。owner_scope を jichikai_receipt にしたので project gallery
+    // ひな型の本体の URL。owner_scope を receipts にしたので project gallery
     // からは引けない（2026-12-13）。読む側はここを使う。
     asset_url: asset?.storage_url || null,
     updated_by_user_id: row.updated_by_user_id || null,

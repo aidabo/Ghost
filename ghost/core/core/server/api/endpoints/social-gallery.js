@@ -1331,11 +1331,12 @@ const resolveGalleryScope = ({ target, groupId, propertyId, personId, chartId, p
     const normalizedChartId = String(chartId || '').trim();
     const normalizedProjectId = String(projectId || '').trim();
 
-    // 自治会の領収書・花代（寄付封筒）の写真・ひな型。保存先は project と同じだが、
+    // 領収書・花代（寄付封筒）の写真・ひな型。保存先は project と同じだが、
     // owner_scope は AI の chart job と混ぜない（chart_jobs は AI の chart agent/jobs のもの）。
+    // 領収書の部品は自治会に限らないので scope は 'receipts'、花代は自治会固有の 'jichikai_donation'。
     // gallery の一覧（user/group/project）には出さない。領収書は receipts API の asset_url、
     // 花代は jichitai_donations.photo_asset_id、ひな型は receipts/template の asset_url から引く。
-    if (normalizedTarget === 'jichikai_receipt' || normalizedTarget === 'jichikai_donation') {
+    if (normalizedTarget === 'receipts' || normalizedTarget === 'jichikai_donation') {
         return {
             scope: 'project',
             propertyId: null,
@@ -1599,16 +1600,16 @@ const resolveUploadContext = async (frame) => {
                 message: tpl(messages.projectNotFound, {projectId: pid})
             });
         }
-        // 自治会の領収書・花代はシステムの置き場。読めるだけの人が別の project に
+        // 領収書・花代はシステムの置き場。読めるだけの人が別の project に
         // 書き込めないよう、Editor 以上かつ「決まった名前の project」のときだけ許す。
-        const jichikaiTarget = ['jichikai_receipt', 'jichikai_donation'].includes(resolvedScope.ownerScope);
-        if (jichikaiTarget) {
+        const receiptOrDonationTarget = ['receipts', 'jichikai_donation'].includes(resolvedScope.ownerScope);
+        if (receiptOrDonationTarget) {
             if (!userId || !(await staffScope.isEditorOrAbove(userId))) {
                 throw new errors.NoPermissionError({
                     message: 'Only Editors or above can upload receipt or donation photos.'
                 });
             }
-            const expectedName = resolvedScope.ownerScope === 'jichikai_receipt' ? '領収書' : '花代';
+            const expectedName = resolvedScope.ownerScope === 'receipts' ? '領収書' : '花代';
             if (String(project.name || '') !== expectedName) {
                 throw new errors.ValidationError({
                     message: `target ${resolvedScope.ownerScope} requires the project named ${expectedName}.`
