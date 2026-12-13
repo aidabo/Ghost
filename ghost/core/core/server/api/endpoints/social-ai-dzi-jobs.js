@@ -37,23 +37,47 @@ const assertAlbumRowAccess = (frame, row) => {
         throw new errors.NotFoundError({message: tpl(messages.notFound)});
     }
 };
+// アルバムの DZI の worker の約束（progress・complete・fail・DELETE 共通）:
+// 通るのは claim した worker（worker id が行の claim_worker_id と同じ）で、lease（claim_expires_at）が
+// まだ切れていないときだけ。行を読んだときに確かめ、UPDATE・DELETE の where にも同じ条件を入れる
+// （その間に lease が切れて別の worker が取り直しても、古い worker は書けない）。合わなければ 409。
+// progress は lease を延ばす（長い冊子でも途中で切れない）。
+const albumLeaseSeconds = (payload) => {
+    const seconds = Number(payload.claim_ttl_seconds) || 300;
+    return Math.min(3600, Math.max(60, seconds));
+};
+const sqlTimeOf = date => date.toISOString().slice(0, 19).replace('T', ' ');
+const timeMs = (value) => {
+    if (!value) {
+        return NaN;
+    }
+    return value instanceof Date ? value.getTime() : Date.parse(`${String(value).replace(' ', 'T')}Z`);
+};
+const leaseLive = (row, nowDate = new Date()) => timeMs(row.claim_expires_at) > nowDate.getTime();
+const holderWhere = (workerId, nowSql) => function () {
+    this.where('claim_worker_id', workerId).andWhere('claim_expires_at', '>', nowSql);
+};
+
 /**
- * progress・complete・fail の前の確かめ。アルバムの DZI は claim した worker だけ。
- * 返すのは update の where に足す条件（確かめた後に取り直されても、古い worker が書けないように）。
+ * progress・complete・fail の前の確かめ（上の約束）。
+ * 返すのは update の where に足す関数（ふつうの DZI は何も足さない）。
  */
 const assertWorkerCanUpdate = (frame, row, payload = {}) => {
     assertAlbumRowAccess(frame, row);
     if (!isAlbumRow(row)) {
-        return {};
+        return function () {};
     }
     if (row.status === albumZoom.REMOVING) {
         throw new errors.ConflictError({message: tpl(messages.albumJobBeingRemoved)});
     }
     const workerId = String(payload.worker_id || payload.claim_worker_id || '').trim();
-    if (row.status !== 'running' || !workerId || row.claim_worker_id !== workerId) {
+    if (row.status !== 'running' || !workerId || row.claim_worker_id !== workerId || !leaseLive(row)) {
         throw new errors.ConflictError({message: tpl(messages.heldByOther)});
     }
-    return {status: 'running', claim_worker_id: workerId};
+    const now = sqlTimeOf(new Date());
+    return function () {
+        this.where('status', 'running').andWhere(holderWhere(workerId, now));
+    };
 };
 const assertUpdated = (row, changed) => {
     if (isAlbumRow(row) && !changed) {
@@ -652,8 +676,8 @@ const controller = {
                 // 消せるのは removing の行を claim した worker だけ（?worker_id=）。
                 // ギャラリーの行・ファイルは持たないので、行だけを消す
                 const workerId = String(frame.options?.worker_id || '').trim();
-                const removed = workerId && row.status === albumZoom.REMOVING && row.claim_worker_id === workerId
-                    ? await knex(TABLE).where({id: row.id, status: albumZoom.REMOVING, claim_worker_id: workerId}).del()
+                const removed = workerId && row.status === albumZoom.REMOVING && row.claim_worker_id === workerId && leaseLive(row)
+                    ? await knex(TABLE).where({id: row.id, status: albumZoom.REMOVING}).andWhere(holderWhere(workerId, nowMySql())).del()
                     : 0;
                 if (!removed) {
                     throw new errors.ConflictError({message: tpl(messages.heldByOther)});
@@ -829,7 +853,7 @@ const controller = {
             const held = assertWorkerCanUpdate(frame, row, payloadInput);
             const now = nowMySql();
             const changed = await knex(TABLE)
-                .where({ id: row.id, ...held })
+                .where({ id: row.id }).andWhere(held)
                 .update({
                     progress: Number(payloadInput.progress ?? row.progress),
                     // アルバムの DZI は running のまま（removing などに変えさせない）
@@ -844,7 +868,10 @@ const controller = {
                         : row.pages,
                     // アルバムの DZI は claim した worker のまま（本文で持ち主を変えさせない）
                     claim_worker_id: isAlbumRow(row) ? row.claim_worker_id : (payloadInput.claim_worker_id ?? row.claim_worker_id),
-                    claim_expires_at: payloadInput.claim_expires_at ?? row.claim_expires_at,
+                    // アルバムの DZI は Ghost が lease を延ばす（worker の時計に頼らない）
+                    claim_expires_at: isAlbumRow(row)
+                        ? sqlTimeOf(new Date(Date.now() + albumLeaseSeconds(payloadInput) * 1000))
+                        : (payloadInput.claim_expires_at ?? row.claim_expires_at),
                     updated_at: now,
                     updated_by: row.updated_by || row.user_id
                 });
@@ -867,7 +894,7 @@ const controller = {
             const held = assertWorkerCanUpdate(frame, row, payloadInput);
             const now = nowMySql();
             const changed = await knex(TABLE)
-                .where({ id: row.id, ...held })
+                .where({ id: row.id }).andWhere(held)
                 .update({
                     status: 'completed',
                     progress: 100,
@@ -938,7 +965,7 @@ const controller = {
             const held = assertWorkerCanUpdate(frame, row, payloadInput);
             const now = nowMySql();
             const changed = await knex(TABLE)
-                .where({ id: row.id, ...held })
+                .where({ id: row.id }).andWhere(held)
                 .update({
                     status: 'failed',
                     progress: Number(payloadInput.progress ?? row.progress),

@@ -254,6 +254,40 @@ describe('Social AI DZI jobs endpoint: album zoom jobs', function () {
             assert.equal(stored.pages, null);
         });
 
+        it('lease が切れた後は、同じ worker id でも progress・complete・fail・DELETE は 409。取り直された後の旧 worker も 409', async function () {
+            const removing = await api.claim.query(worker({worker_id: 'old', album: true}));
+            assert.equal(removing.id, REMOVING_JOB);
+            await api.claim.query(worker({worker_id: 'old', album: true}));
+            await database('social_ai_dzi_jobs').whereIn('id', [ALBUM_JOB, REMOVING_JOB]).update({claim_expires_at: sqlTime(-10)});
+            await rejects(api.progress.query(worker({progress: 50, worker_id: 'old'}, {id: ALBUM_JOB})), 'ConflictError');
+            await rejects(api.complete.query(worker({worker_id: 'old', pages: [{pageNum: 1}]}, {id: ALBUM_JOB})), 'ConflictError');
+            await rejects(api.fail.query(worker({worker_id: 'old', error: 'x'}, {id: ALBUM_JOB})), 'ConflictError');
+            await rejects(api.destroy.query(worker({}, {id: REMOVING_JOB, worker_id: 'old'})), 'ConflictError');
+            assert.ok(await database('social_ai_dzi_jobs').where({id: REMOVING_JOB}).first());
+            // 別の worker が取り直す（ギャラリーの行も取りうるので、3 回まで）
+            const taken = [];
+            for (let i = 0; i < 3; i++) {
+                const claimed = await api.claim.query(worker({worker_id: 'next', album: true}));
+                taken.push(claimed && claimed.id);
+            }
+            assert.ok(taken.includes(REMOVING_JOB) && taken.includes(ALBUM_JOB));
+            await rejects(api.progress.query(worker({progress: 50, worker_id: 'old'}, {id: ALBUM_JOB})), 'ConflictError');
+            await rejects(api.complete.query(worker({worker_id: 'old', pages: [{pageNum: 1}]}, {id: ALBUM_JOB})), 'ConflictError');
+            await rejects(api.destroy.query(worker({}, {id: REMOVING_JOB, worker_id: 'old'})), 'ConflictError');
+            const stored = await database('social_ai_dzi_jobs').where({id: ALBUM_JOB}).first();
+            assert.equal(stored.claim_worker_id, 'next');
+            assert.equal(stored.pages, null);
+        });
+
+        it('progress は lease を延ばす（長い冊子でも途中で切れない）', async function () {
+            await api.claim.query(worker({worker_id: 'new', album: true})); // removing
+            await api.claim.query(worker({worker_id: 'new', album: true}));
+            await database('social_ai_dzi_jobs').where({id: ALBUM_JOB}).update({claim_expires_at: sqlTime(5)});
+            await api.progress.query(worker({progress: 10, worker_id: 'new', claim_ttl_seconds: 300}, {id: ALBUM_JOB}));
+            const stored = await database('social_ai_dzi_jobs').where({id: ALBUM_JOB}).first();
+            assert.ok(String(stored.claim_expires_at) > sqlTime(200));
+        });
+
         it('queued の（だれも claim していない）アルバムの DZI は、integration でも完了にできない', async function () {
             await rejects(api.complete.query(worker({worker_id: 'any', pages: []}, {id: ALBUM_JOB})), 'ConflictError');
             await rejects(api.fail.query(worker({worker_id: 'any', error: 'x'}, {id: ALBUM_JOB})), 'ConflictError');
