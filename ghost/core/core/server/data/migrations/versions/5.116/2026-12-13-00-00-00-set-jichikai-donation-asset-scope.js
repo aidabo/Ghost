@@ -10,7 +10,9 @@ const {createNonTransactionalMigration} = require('../../utils');
 //   - jichitai_donations.photo_asset_id（花代の封筒）
 // project 名には一意制約が無いので、同名 project に直接上げた無関係な画像は動かさない。
 //
-// 元の owner_scope は一時表に控え、down で正確に戻す。表は down で消す。
+// 元の owner_scope は一時表 jichikai_asset_scope_backup に控え、down で正確に戻す。
+// この表は down まで残る（消し忘れではない）。schema.js に無いので exporter の
+// TABLES_ALLOWLIST にも入らず、export / schema integrity テストの対象外。
 // gallery の一覧（/social/gallery/user・group・project）は chart_jobs だけを拾うため、
 // 付け替えた行は gallery に出ない。領収書は receipts API の asset_url、花代は
 // jichitai_donations.photo_asset_id、ひな型は receipts/template の asset_url から引く。
@@ -58,17 +60,24 @@ module.exports = createNonTransactionalMigration(
                 if (!(await canLink(knex, link))) {
                     continue;
                 }
-                // 変える前の scope を控える（同じ asset が複数行から紐づいても 1 回）
+                // 変える前の scope を控える。すでに別の target で移した asset は飛ばす
+                // （同じ画像が領収書と花代の両方に紐づいても、控えは 1 回だけ）。
                 const candidates = knex('social_media_assets')
                     .whereIn('id', linkedIds(knex, link))
                     .whereNot({owner_scope: target.scope})
+                    .whereNotIn('id', knex(BACKUP_TABLE).select('asset_id'))
                     .select('id', 'owner_scope')
-                    .groupBy('id', 'owner_scope')
                     .select(knex.raw('? as migrated_to', [target.scope]));
-                await knex(BACKUP_TABLE).insert(candidates).onConflict('asset_id').ignore();
+                await knex(BACKUP_TABLE).insert(candidates);
+                // 控えに入れた行（この target 分）を付け替える。控えを先に書くので、
+                // 変える前の scope が失われない。
                 await knex('social_media_assets')
-                    .whereIn('id', linkedIds(knex, link))
-                    .whereNot({owner_scope: target.scope})
+                    .whereIn(
+                        'id',
+                        knex(BACKUP_TABLE)
+                            .select('asset_id')
+                            .where({migrated_to: target.scope})
+                    )
                     .update({owner_scope: target.scope});
             }
         }
@@ -80,24 +89,22 @@ module.exports = createNonTransactionalMigration(
         if (!(await knex.schema.hasTable(BACKUP_TABLE))) {
             return;
         }
-        for (const target of TARGETS) {
-            // 戻す先（prev_owner_scope）ごとにまとめて戻す。update ... join は
-            // SQLite で使えないので、subquery の whereIn にする（MySQL/SQLite 共通）。
-            const previousScopes = await knex(BACKUP_TABLE)
-                .where({migrated_to: target.scope})
-                .distinct('prev_owner_scope')
-                .pluck('prev_owner_scope');
-            for (const previous of previousScopes) {
-                await knex('social_media_assets')
-                    .where({owner_scope: target.scope})
-                    .whereIn(
-                        'id',
-                        knex(BACKUP_TABLE)
-                            .select('asset_id')
-                            .where({migrated_to: target.scope, prev_owner_scope: previous})
-                    )
-                    .update({owner_scope: String(previous)});
-            }
+        // 控えにある asset を、すべて元の scope に戻す（migrated_to では絞らない。
+        // 同じ画像が両方に紐づいていても 1 行だけ控えてある）。
+        const targetScopes = TARGETS.map((target) => target.scope);
+        const previousScopes = await knex(BACKUP_TABLE)
+            .distinct('prev_owner_scope')
+            .pluck('prev_owner_scope');
+        for (const previous of previousScopes) {
+            await knex('social_media_assets')
+                .whereIn('owner_scope', targetScopes)
+                .whereIn(
+                    'id',
+                    knex(BACKUP_TABLE)
+                        .select('asset_id')
+                        .where({prev_owner_scope: previous})
+                )
+                .update({owner_scope: String(previous)});
         }
         await knex.schema.dropTable(BACKUP_TABLE);
     }
