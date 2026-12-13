@@ -198,9 +198,33 @@ const latestRenderJob = album => models.Base.knex(albumJobs.JOBS_TABLE)
  * 読む人に返す行。直せる人には content を元のまま（直す画面のため）、直せない人（見るだけの家族の人・
  * 載せたイベントのアルバムを読む人）には、見られる Post の写真だけに絞った content（PDF の worker と同じ決まり）。
  */
+/**
+ * ログインなし（user なし。host の server が integration の鍵で呼ぶ）に返す形。
+ * 匿名の約束: 返すのは載せた（event_published）イベントのアルバムだけで、欄は下のものだけ。
+ * pdf_key・video_key（S3 の公開しない key）・owner_id・group_id・project_id は返さない。
+ * content は、だれでも読める Post（viewable）の写真だけに絞ったもの。PDF は /pdf の口が確かめてから渡す。
+ */
+const formatPublicAlbum = (row, viewable) => ({
+    id: row.id,
+    event_tag_id: row.event_tag_id || null,
+    event_published: Boolean(row.event_published),
+    title: row.title,
+    kind: row.kind,
+    template: row.template,
+    paper: row.paper,
+    content: albumJobs.filterContentForPosts(row.content, viewable),
+    status: row.status,
+    created_at: row.created_at,
+    updated_at: row.updated_at
+});
+
 const formatAlbumFor = async (cache, row, userId) => {
+    if (!userId) {
+        const {postIds} = albumJobs.photosOfContent(row.content);
+        return formatPublicAlbum(row, await albumJobs.viewablePostIds(models.Base.knex, row, postIds));
+    }
     const album = formatAlbum(row);
-    if (userId && await canWrite(cache, row, userId)) {
+    if (await canWrite(cache, row, userId)) {
         return album;
     }
     const {postIds} = albumJobs.photosOfContent(row.content);
@@ -359,7 +383,7 @@ const browseLimit = (value) => {
 /**
  * ログインなし（host の server が integration の鍵で呼ぶ。イベントのページの EventAlbumCard）の一覧。
  * event_tag_id だけを付けたときに、そのイベントの載せた（event_published）アルバムだけ。ほかは今までどおり NoPermission。
- * content は read と同じく、だれでも読める Post の写真だけに絞る（formatAlbumFor の user なし）。
+ * 返す形は formatPublicAlbum（匿名の約束。内部の key・作った人は返さない）。
  */
 const browsePublishedEvent = async (frame) => {
     const options = frame.options || {};
@@ -370,16 +394,15 @@ const browsePublishedEvent = async (frame) => {
     if (!isId(eventTagId)) {
         throw new errors.ValidationError({message: 'event_tag_id must be an id.'});
     }
-    const cache = newCache();
     const rows = await models.Base.knex(TABLE)
         .where({event_tag_id: eventTagId, event_published: true})
         .orderBy('created_at', 'desc')
         .orderBy('id', 'desc')
         .limit(browseLimit(options.limit));
-    const data = [];
-    for (const row of rows) {
-        data.push(await formatAlbumFor(cache, row, null));
-    }
+    // どの行も同じイベントのタグなので、だれでも読める Post は 1 回で引く
+    const allPostIds = [...new Set(rows.flatMap(row => albumJobs.photosOfContent(row.content).postIds))];
+    const viewable = await albumJobs.viewablePostIds(models.Base.knex, {event_tag_id: eventTagId}, allPostIds);
+    const data = rows.map(row => formatPublicAlbum(row, viewable));
     return {data, meta: {count: data.length}};
 };
 
