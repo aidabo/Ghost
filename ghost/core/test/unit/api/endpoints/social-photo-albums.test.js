@@ -395,9 +395,10 @@ describe('Social photo albums endpoint', function () {
 
         it('今も見られる同じ家族の Post だけを固める（ほかの家族・下書きの Post は入れない）', async function () {
             const album = await api.add.query(staff(FAM_OWNER, body(family({content: photos(POST_A, POST_OTHER_FAMILY, POST_DRAFT, POST_A, 'not-an-id')}))));
-            const job = await pdfJob(FAM_OWNER, album.id);
+            const job = await api.pdfJob.query(staff(FAM_OWNER, body({locale: 'zh'}), {id: album.id}));
             const row = await database('social_ai_album_jobs').where({id: job.id}).first();
             assert.deepEqual(JSON.parse(row.post_ids), [POST_A]);
+            assert.equal(row.locale, 'zh');
             assert.equal(row.paper, 'a4-landscape');
             assert.equal(row.user_id, FAM_OWNER);
         });

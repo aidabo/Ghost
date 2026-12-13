@@ -31,6 +31,7 @@ const EVENT_TAG_PREFIX = 'event-';
 const CONTENT_MAX_BYTES = 512 * 1024;
 const TEMPLATE_REGEX = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const SCOPE_FIELDS = ['group_id', 'event_tag_id', 'project_id'];
+const PDF_LOCALES = new Set(['ja', 'en', 'zh']);
 
 const message = {
     userRequired: 'No login user authentication.',
@@ -496,6 +497,7 @@ const controller = {
         async query(frame) {
             const {row, userId} = await loadForChange(frame);
             const knex = models.Base.knex;
+            const payload = frame.data?.socialphotoalbums?.[0] || frame.data || {};
             if (!albumJobs.parseContent(row.content)) {
                 throw new errors.ValidationError({message: message.contentInvalid});
             }
@@ -525,6 +527,7 @@ const controller = {
                     action: 'render',
                     status: 'queued',
                     paper: row.paper,
+                    locale: PDF_LOCALES.has(String(payload.locale || '')) ? String(payload.locale) : null,
                     post_ids: JSON.stringify(frozen),
                     progress: 0,
                     attempts: 0,

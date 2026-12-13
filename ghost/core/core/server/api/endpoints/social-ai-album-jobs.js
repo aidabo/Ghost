@@ -82,6 +82,7 @@ const serializeJob = row => ({
     action: row.action,
     status: row.status,
     paper: row.paper || null,
+    locale: row.locale || null,
     progress: Number(row.progress) || 0,
     pdf_key: row.pdf_key || null,
     page_count: row.page_count === null || row.page_count === undefined ? null : Number(row.page_count),

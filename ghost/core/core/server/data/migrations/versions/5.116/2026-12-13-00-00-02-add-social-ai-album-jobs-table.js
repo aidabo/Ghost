@@ -9,6 +9,7 @@ module.exports = addTable('social_ai_album_jobs', {
     action: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'render'},
     status: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'queued', index: true},
     paper: {type: 'string', maxlength: 32, nullable: true},
+    locale: {type: 'string', maxlength: 8, nullable: true},
     post_ids: {type: 'text', maxlength: 65535, nullable: true},
     progress: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
     pdf_key: {type: 'string', maxlength: 500, nullable: true},
