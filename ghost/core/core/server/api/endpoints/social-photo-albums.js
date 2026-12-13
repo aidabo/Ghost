@@ -661,6 +661,8 @@ const controller = {
                 status,
                 pdf_key: pdfKey,
                 can_make: Boolean(userId) && await canWrite(cache, row, userId),
+                // 印刷の依頼（郵送）を頼めるのは作った人だけ（PR 5。2026-12-13 の決め）
+                can_order: isOwner(row, userId),
                 job: formatJob(job)
             };
         }

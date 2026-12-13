@@ -338,6 +338,10 @@ module.exports = {
         return apiFramework.pipeline(require('./social-ai-album-jobs'), localUtils);
     },
 
+    get socialAlbumPrintOrders() {
+        return apiFramework.pipeline(require('./social-album-print-orders'), localUtils);
+    },
+
     get socialPhotoAlbums() {
         return apiFramework.pipeline(require('./social-photo-albums'), localUtils);
     },

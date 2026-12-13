@@ -297,6 +297,18 @@ module.exports = function customApiRoutes(router) {
     router.post('/social/ai/album/jobs/:id/complete', mw.authAdminApi, http(api.socialAiAlbumJobs.complete));
     router.post('/social/ai/album/jobs/:id/fail', mw.authAdminApi, http(api.socialAiAlbumJobs.fail));
 
+    // 印刷の依頼（郵送。memory-album-plan §8・PR 5）。頼むのはアルバムを作った人、見る・状態を変えるのは管理者
+    router.get('/social/album-print-orders', mw.authAdminApi, http(api.socialAlbumPrintOrders.browse));
+    router.get('/social/album-print-orders/', mw.authAdminApi, http(api.socialAlbumPrintOrders.browse));
+    router.post('/social/album-print-orders', mw.authAdminApi, http(api.socialAlbumPrintOrders.add));
+    router.post('/social/album-print-orders/', mw.authAdminApi, http(api.socialAlbumPrintOrders.add));
+    router.get('/social/album-print-orders/:id', mw.authAdminApi, http(api.socialAlbumPrintOrders.read));
+    router.get('/social/album-print-orders/:id/', mw.authAdminApi, http(api.socialAlbumPrintOrders.read));
+    router.put('/social/album-print-orders/:id', mw.authAdminApi, http(api.socialAlbumPrintOrders.edit));
+    router.put('/social/album-print-orders/:id/', mw.authAdminApi, http(api.socialAlbumPrintOrders.edit));
+    router.get('/social/album-print-orders/:id/pdf', mw.authAdminApi, http(api.socialAlbumPrintOrders.pdf));
+    router.get('/social/album-print-orders/:id/pdf/', mw.authAdminApi, http(api.socialAlbumPrintOrders.pdf));
+
     // ## receipts（領収書。システム共通。1 行 = 1 枚）
     // 固定の語（confirm）は /:id より前に置く。
     // 図解動画の BGM（テナント共通）。front docs/planning/explainer-bgm-assets-plan.md
