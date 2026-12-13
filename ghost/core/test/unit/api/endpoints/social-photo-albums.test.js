@@ -248,6 +248,18 @@ describe('Social photo albums endpoint', function () {
             assert.equal((await database('social_photo_albums')).length, 0);
         });
 
+        it('管理できる人に載せてもらった Author が、同じ値（真）を送って保存しても 403 にならず、載せたまま', async function () {
+            const added = await api.add.query(staff(AUTHOR, body(event())));
+            await api.edit.query(staff(ADMIN, body({event_published: true}), {id: added.id}));
+            const saved = await api.edit.query(staff(AUTHOR, body({title: '直した題', event_published: true}), {id: added.id}));
+            assert.equal(saved.title, '直した題');
+            assert.equal(saved.event_published, true);
+            // event_published を送らない保存でも載せたまま
+            assert.equal((await api.edit.query(staff(AUTHOR, body({title: 'もう一度'}), {id: added.id}))).event_published, true);
+            // 外すのは管理できる人だけ
+            await rejects(api.edit.query(staff(AUTHOR, body({event_published: false}), {id: added.id})), 'NoPermissionError');
+        });
+
         it('一覧: Author は自分のと載せたものだけ、管理できる人は全部', async function () {
             const mine = await api.add.query(staff(AUTHOR, body(event({title: '自分の'}))));
             const others = await api.add.query(staff(EDITOR, body(event({title: 'Editor の'}))));
