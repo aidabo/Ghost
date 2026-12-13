@@ -826,6 +826,10 @@ const controller = {
                 // Phase 1: project content links (posts/StackPages/gallery).
                 await trx('social_ai_project_links').where({project_id: row.id}).del();
 
+                // 思い出のアルバム（social_photo_albums.project_id は外部キーにしていない）。
+                // PDF・動画の S3 は、それを作るジョブの PR でここに足す（memory-album-plan §7・§10）。
+                await trx('social_photo_albums').where({project_id: row.id}).del();
+
                 await trx(TABLE).where({ id: row.id }).del();
                 return cascaded;
             });

@@ -3030,7 +3030,7 @@ module.exports = {
         // a4-landscape など
         paper: {type: 'string', maxlength: 32, nullable: false},
         // ページ・写真の参照・文字・色・字体（JSON の文字列。API は 512 KB まで）
-        content: {type: 'text', maxlength: 1000000, nullable: false},
+        content: {type: 'text', maxlength: 1000000, fieldtype: 'medium', nullable: false},
         pdf_key: {type: 'string', maxlength: 500, nullable: true},
         video_key: {type: 'string', maxlength: 500, nullable: true},
         // draft | rendering | ready | stale

@@ -99,6 +99,9 @@ describe('social-ai-projects destroy: S3 cleanup only after commit', function ()
         await database.schema.createTable('social_ai_project_links', (table) => {
             ['id', 'project_id'].forEach(column => table.string(column));
         });
+        await database.schema.createTable('social_photo_albums', (table) => {
+            ['id', 'project_id', 'group_id'].forEach(column => table.string(column));
+        });
         await database.schema.createTable('social_ai_avatar_broadcast_selections', (table) => {
             ['post_id', 'media_id'].forEach(column => table.string(column));
         });
@@ -171,6 +174,27 @@ describe('social-ai-projects destroy: S3 cleanup only after commit', function ()
             'gallery/chart_projects/p1/file.bin',
             'gallery/projects/p1/file.bin'
         ]);
+    });
+
+    it('(f) removes the project\'s photo albums and keeps other albums', async function () {
+        await database('social_photo_albums').insert([
+            {id: 'al1', project_id: 'p1'},
+            {id: 'al2', project_id: 'p2'},
+            {id: 'al3', group_id: 'g1'}
+        ]);
+
+        await destroy('p1');
+
+        assert.deepEqual((await database('social_photo_albums').select('id').orderBy('id')).map(r => r.id), ['al2', 'al3']);
+    });
+
+    it('(f) a refused destroy keeps the project\'s albums', async function () {
+        await database('social_ai_media_jobs').insert({id: 'mj-run', project_id: 'p1', status: 'running'});
+        await database('social_photo_albums').insert({id: 'al1', project_id: 'p1'});
+
+        await assert.rejects(destroy('p1'), {errorType: 'ValidationError'});
+
+        assert.ok(await database('social_photo_albums').where({id: 'al1'}).first());
     });
 
     it('(e) keeps the month\'s video cost and count of the jobs it deletes (the budget is not given back)', async function () {

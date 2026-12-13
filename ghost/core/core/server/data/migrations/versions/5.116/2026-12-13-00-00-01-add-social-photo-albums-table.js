@@ -12,7 +12,7 @@ module.exports = addTable('social_photo_albums', {
     kind: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'book'},
     template: {type: 'string', maxlength: 64, nullable: false},
     paper: {type: 'string', maxlength: 32, nullable: false},
-    content: {type: 'text', maxlength: 1000000, nullable: false},
+    content: {type: 'text', maxlength: 1000000, fieldtype: 'medium', nullable: false},
     pdf_key: {type: 'string', maxlength: 500, nullable: true},
     video_key: {type: 'string', maxlength: 500, nullable: true},
     status: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'draft'},
