@@ -69,6 +69,9 @@ const formatTemplate = (row, asset) => (row ? {
     template_asset_id: row.template_asset_id || null,
     // 管理画面で ID ではなくファイル名で見せる
     asset_filename: asset?.original_filename || null,
+    // ひな型の本体の URL。owner_scope を jichikai_receipt にしたので project gallery
+    // からは引けない（2026-12-13）。読む側はここを使う。
+    asset_url: asset?.storage_url || null,
     updated_by_user_id: row.updated_by_user_id || null,
     created_at: row.created_at,
     updated_at: row.updated_at
@@ -81,7 +84,7 @@ const readRow = async () => {
         return null;
     }
     const asset = row.template_asset_id
-        ? await knex('social_media_assets').where({id: row.template_asset_id}).first('original_filename')
+        ? await knex('social_media_assets').where({id: row.template_asset_id}).first('original_filename', 'storage_url')
         : null;
     return formatTemplate(row, asset);
 };

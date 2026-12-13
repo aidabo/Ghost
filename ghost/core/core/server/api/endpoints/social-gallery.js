@@ -1331,6 +1331,21 @@ const resolveGalleryScope = ({ target, groupId, propertyId, personId, chartId, p
     const normalizedChartId = String(chartId || '').trim();
     const normalizedProjectId = String(projectId || '').trim();
 
+    // 自治会の領収書・花代（寄付封筒）の写真・ひな型。保存先は project と同じだが、
+    // owner_scope は AI の chart job と混ぜない（chart_jobs は AI の chart agent/jobs のもの）。
+    // gallery の一覧（user/group/project）には出さない。領収書は receipts API の asset_url、
+    // 花代は jichitai_donations.photo_asset_id、ひな型は receipts/template の asset_url から引く。
+    if (normalizedTarget === 'jichikai_receipt' || normalizedTarget === 'jichikai_donation') {
+        return {
+            scope: 'project',
+            propertyId: null,
+            groupId: null,
+            personId: null,
+            projectId: normalizedProjectId,
+            ownerScope: normalizedTarget
+        };
+    }
+
     // Chart project target: gallery/chart_projects/{projectId}/. Uploaded directly
     // into a project (owner_scope 'chart_jobs' + project_id) so the project gallery
     // and "clear artifacts" pick it up. Used to bring in other agents' outputs.
@@ -1630,7 +1645,7 @@ const resolveUploadContext = async (frame) => {
             userId,
             groupId: null,
             projectId: pid,
-            ownerScope: newsJob ? 'news_jobs' : (contentBundleJob ? 'content_bundles' : 'chart_jobs'),
+            ownerScope: newsJob ? 'news_jobs' : (contentBundleJob ? 'content_bundles' : (resolvedScope.ownerScope || 'chart_jobs')),
             contentBundleJobId: contentBundleJob?.id || null,
             newsJobId: newsJob?.id || null,
             // finalize has no subfolder: either project tree is this project's.
