@@ -426,6 +426,13 @@ describe('Social photo albums endpoint', function () {
             }
         });
 
+        it('プロジェクトのアルバムは PR 6c までは PDF を作らない（写真の入らない PDF を ready にしない）', async function () {
+            const album = await api.add.query(staff(FAM_OWNER, body(project(PROJECT_OWN, {content: photos(POST_A)}))));
+            await rejects(pdfJob(FAM_OWNER, album.id), 'ValidationError');
+            assert.equal((await database('social_ai_album_jobs').where({album_id: album.id})).length, 0);
+            assert.equal((await database('social_photo_albums').where({id: album.id}).first()).status, 'draft');
+        });
+
         it('写真の上限: 冊子 100 枚・1 枚もの 20 枚', async function () {
             const many = n => ({photos: Array.from({length: n}, (_, i) => ({id: `p${i}`, url: `https://cdn.example/${i}.jpg`, postId: POST_A}))});
             const poster = await api.add.query(staff(FAM_OWNER, body(family({kind: 'poster', content: many(21)}))));

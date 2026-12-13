@@ -214,8 +214,10 @@ const controller = {
                 .where({id: row.id, claim_worker_id: workerId, status: 'running'})
                 .update({
                     progress,
-                    // 長い冊子（100 枚）は 5 分を超えうるので、進みのたびに lease を延ばす（playbook §2）
+                    // 長い冊子（100 枚）は 5 分を超えうるので、進みのたびに lease を延ばす（playbook §2）。
+                    // 印刷用のページの鍵も、途中で読めなくならないよう延ばす（鍵の無い cleanup はそのまま）
                     claim_expires_at: plusSecondsSql(CLAIM_TTL_SECONDS),
+                    ...(row.access_key_hash ? {access_key_expires_at: plusSecondsSql(ACCESS_KEY_TTL_SECONDS)} : {}),
                     updated_at: nowSql()
                 });
             if (!changed) {
@@ -263,8 +265,9 @@ const controller = {
             if (!Number.isInteger(pageCount) || pageCount < 1) {
                 throw new errors.ValidationError({message: message.pageCountInvalid});
             }
+            let previousPdfKey = null;
             await knex().transaction(async (trx) => {
-                const album = await trx(albumJobs.ALBUMS_TABLE).where({id: row.album_id}).first('id');
+                const album = await trx(albumJobs.ALBUMS_TABLE).where({id: row.album_id}).first('id', 'pdf_key');
                 if (!album) {
                     // 作っている間にアルバムが消された。worker は上げた PDF を消す
                     throw new errors.NotFoundError({message: message.albumGone});
@@ -275,8 +278,10 @@ const controller = {
                     throw new errors.ConflictError({message: message.heldByOther});
                 }
                 await trx(albumJobs.ALBUMS_TABLE).where({id: row.album_id}).update({pdf_key: pdfKey, status: 'ready', updated_at: now});
+                previousPdfKey = album.pdf_key && album.pdf_key !== pdfKey ? album.pdf_key : null;
             });
-            return serializeJob(await loadRowOrThrow(row.id));
+            // 前の PDF の key（worker が消す。worker は albums/<id>/ の今の PDF 以外も消す）
+            return {...serializeJob(await loadRowOrThrow(row.id)), previous_pdf_key: previousPdfKey};
         }
     },
 

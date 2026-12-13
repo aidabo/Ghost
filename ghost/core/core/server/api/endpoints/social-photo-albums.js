@@ -47,7 +47,8 @@ const message = {
     statusNotEditable: 'status can only be set to draft here.',
     eventPublishedOnlyEvent: 'event_published is only for event albums.',
     tooManyPhotos: (kind, limit) => `A ${kind} album can have up to ${limit} photos.`,
-    contentInvalid: 'The album content could not be read.'
+    contentInvalid: 'The album content could not be read.',
+    pdfNotYet: 'PDFs of project albums are not available yet.'
 };
 
 const nowSql = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -498,6 +499,10 @@ const controller = {
             const {row, userId} = await loadForChange(frame);
             const knex = models.Base.knex;
             const payload = frame.data?.socialphotoalbums?.[0] || frame.data || {};
+            // プロジェクトのアルバムの写真の決まりは PR 6c。それまでは写真の入らない PDF を作らない
+            if (!row.group_id && !row.event_tag_id) {
+                throw new errors.ValidationError({message: message.pdfNotYet});
+            }
             if (!albumJobs.parseContent(row.content)) {
                 throw new errors.ValidationError({message: message.contentInvalid});
             }

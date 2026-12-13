@@ -1,4 +1,5 @@
 const ObjectId = require('bson-objectid').default;
+const {wherePubliclyReadablePost} = require('./public-post');
 
 // 思い出アルバムの PDF のジョブで、アルバムの口（social-photo-albums.js）と worker の口
 // （social-ai-album-jobs.js）が両方使う決まり（front docs/planning/memory-album-plan.md §7・§8）。
@@ -44,7 +45,7 @@ const parsePostIds = (value) => {
 /**
  * アルバムの範囲で、今も見られる Post の id（content に書かれた id を信じない。範囲の外は返さない）。
  * 家族: 同じ家族（posts.group_id）の公開済み。
- * イベント: そのイベントのタグ（posts_tags）が付いた公開済みで、visibility が public。
+ * イベント: そのイベントのタグ（posts_tags）が付いた、だれでも読める Post（utils/public-post.js と同じ欄）。
  * それ以外（プロジェクト・範囲の無い行）: 何も返さない（閉じて失敗する。プロジェクトの決まりは PR 6c）。
  *   つまり今は、プロジェクトのアルバムの PDF には写真が入らない（PR 6c まで。pdfJob は 0 件を固める）。
  */
@@ -57,10 +58,12 @@ const viewablePostIds = async (knex, album, postIds) => {
     if (album.group_id && isId(album.group_id)) {
         query.where('posts.group_id', album.group_id);
     } else if (album.event_tag_id && isId(album.event_tag_id)) {
-        query.where('posts.visibility', 'public')
-            .whereIn('posts.id', function postsWithEventTag() {
-                this.select('post_id').from('posts_tags').where('tag_id', album.event_tag_id);
-            });
+        // だれでも読める Post（type=post・visibility=public・public_post=true）だけ。非公開グループの Post に
+        // event- のタグが付いていても入れない（載せたイベントのアルバムの PDF はだれでも開ける）
+        wherePubliclyReadablePost(query, 'posts', VIEWABLE_POST_STATUSES);
+        query.whereIn('posts.id', function postsWithEventTag() {
+            this.select('post_id').from('posts_tags').where('tag_id', album.event_tag_id);
+        });
     } else {
         return new Set();
     }

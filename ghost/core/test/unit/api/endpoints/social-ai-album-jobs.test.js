@@ -118,6 +118,15 @@ describe('Social AI album jobs endpoint (worker)', function () {
         await rejects(api.progress.query(worker({worker_id: WORKER, progress: 101}, {id: job.id})), 'ValidationError');
     });
 
+    it('progress は印刷用のページの鍵の期限も延ばす（長い冊子で途中から読めなくならない）', async function () {
+        const job = await claim(WORKER);
+        await database('social_ai_album_jobs').where({id: job.id}).update({access_key_expires_at: sqlTime(30)});
+        await api.progress.query(worker({worker_id: WORKER, progress: 20}, {id: job.id}));
+        const stored = await database('social_ai_album_jobs').where({id: job.id}).first();
+        assert.ok(String(stored.access_key_expires_at) >= sqlTime(14 * 60));
+        assert.equal((await content(ALBUM, job.access_key)).album.id, ALBUM);
+    });
+
     it('lease が切れたら別の worker が取り直し、新しい鍵になる（前の鍵・前の worker は使えない）', async function () {
         const first = await claim(WORKER);
         await database('social_ai_album_jobs').where({id: OTHER_JOB}).update({status: 'completed'});
@@ -236,6 +245,17 @@ describe('Social AI album jobs endpoint (worker)', function () {
         const album = await database('social_photo_albums').where({id: ALBUM}).first();
         assert.equal(album.status, 'ready');
         assert.equal(album.pdf_key, `tenant-a/albums/${ALBUM}/${job.id}.pdf`);
+    });
+
+    it('complete: 作り直したら前の PDF の key を返す（worker が消す）', async function () {
+        await database('social_photo_albums').where({id: ALBUM}).update({pdf_key: `albums/${ALBUM}/old.pdf`});
+        const job = await claim(WORKER);
+        const result = await api.complete.query(worker({worker_id: WORKER, pdf_key: `albums/${ALBUM}/${job.id}.pdf`, page_count: 2}, {id: job.id}));
+        assert.equal(result.previous_pdf_key, `albums/${ALBUM}/old.pdf`);
+        // 初めての PDF なら null
+        const other = await claim(WORKER);
+        const second = await api.complete.query(worker({worker_id: WORKER, pdf_key: `albums/${OTHER_ALBUM}/${other.id}.pdf`, page_count: 1}, {id: other.id}));
+        assert.equal(second.previous_pdf_key, null);
     });
 
     it('complete: 作っている間にアルバムが消されたら 404（worker は上げた PDF を消す）', async function () {
