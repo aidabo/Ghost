@@ -267,6 +267,13 @@ describe('photo-album-jobs: filterContentForPosts', function () {
         assert.deepEqual(result.calendar, calendar);
     });
 
+    it('calendarShortage: calendar と calendar-sheet だけ数える（ほかの型は 0）', function () {
+        const text = template => JSON.stringify({template, photos: [{id: `${A}:0`, url: 'u', postId: A}, {id: `${B}:0`, url: 'v', postId: B}]});
+        assert.equal(albumJobs.calendarShortage(text('calendar'), new Set([A, B])), 10);
+        assert.equal(albumJobs.calendarShortage(text('calendar-sheet'), new Set([A])), 11);
+        assert.equal(albumJobs.calendarShortage(text('kinen'), new Set([A])), 0);
+    });
+
     it('知らない欄は返さない（後で content に欄が増えても、外した Post の情報が残らない）', function () {
         const result = filter({title: 't', extra: {secret: B}, photos: []}, [A]);
         assert.equal(result.extra, undefined);
