@@ -5,6 +5,7 @@ const models = require('../../models');
 const {getIntegrationId} = require('./utils/integration-context');
 const albumJobs = require('./utils/photo-album-jobs');
 const albumZoom = require('./utils/album-zoom');
+const {loadChartPeople} = require('./utils/chart-people');
 
 // 思い出アルバムの PDF のジョブの worker の口（front docs/planning/memory-album-plan.md §7 のやり方 B・PR 4）。
 // ジョブを作る・状態を見るのはアルバムの口（social-photo-albums.js の pdfJob・pdf）。
@@ -400,7 +401,9 @@ const controller = {
             // ギャラリーだけの画像（Post が無い）: 写真の説明に使う名前（表示名、無ければ元のファイル名）と日付だけ
             const gallery = galleryIds.length ? await knex()('social_media_assets')
                 .whereIn('id', galleryIds)
-                .select('id', 'display_name', 'original_filename', 'created_at') : [];
+                .select('id', 'display_name', 'original_filename', 'created_at', 'chart_job_id') : [];
+            // chart の人物の画像は人物の名前と説明も（名札。前に保存したアルバムの content に名前が無くても PDF に出す）
+            const people = await loadChartPeople(knex(), gallery);
             return {
                 album: {
                     id: album.id,
@@ -417,7 +420,8 @@ const controller = {
                 gallery: gallery.map(asset => ({
                     id: asset.id,
                     name: String(asset.display_name || asset.original_filename || ''),
-                    created_at: asset.created_at
+                    created_at: asset.created_at,
+                    ...(people.has(String(asset.id)) ? {person_name: people.get(String(asset.id)).name, person_note: people.get(String(asset.id)).note} : {})
                 }))
             };
         }

@@ -58,7 +58,7 @@ describe('Social AI album jobs endpoint (worker)', function () {
         database = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
         for (const table of ['users', 'posts', 'posts_meta', 'posts_authors', 'social_photo_albums', 'social_ai_album_jobs', 'social_album_print_orders',
             'social_ai_projects', 'social_ai_project_links', 'social_media_assets', 'estate_property_media', 'social_ai_chart_jobs',
-            'social_ai_content_bundle_jobs', 'social_ai_media_jobs', 'social_ai_news_jobs', 'social_ai_video_jobs', 'social_ai_dzi_job_projects', 'social_ai_dzi_jobs']) {
+            'social_ai_content_bundle_jobs', 'social_ai_media_jobs', 'social_ai_news_jobs', 'social_ai_video_jobs', 'social_ai_dzi_job_projects', 'social_ai_dzi_jobs', 'social_ai_chart_job_media']) {
             const columns = Object.fromEntries(Object.entries(schema[table])
                 .map(([key, value]) => [key, value && value.references ? {...value, references: undefined, cascadeDelete: undefined, setNullDelete: undefined} : value]));
             await commands.createTable(table, database, columns);
@@ -236,9 +236,34 @@ describe('Social AI album jobs endpoint (worker)', function () {
             assert.equal(result.gallery[0].id, IMAGE);
             assert.equal(result.gallery[0].name, '海の写真');
             assert.ok(result.gallery[0].created_at);
+            // chart の人物の画像でなければ人物の欄は無い
+            assert.equal('person_name' in result.gallery[0], false);
             const filtered = JSON.parse(result.album.content);
             assert.deepEqual(filtered.photos.map(p => p.postId), [POST_A, `gallery:${IMAGE}`]);
             assert.ok(!JSON.stringify(result).includes(OTHER_IMAGE));
+        });
+
+        it('chart の人物の画像は gallery に人物の名前と説明を返す（前に保存したアルバムの PDF の名札）', async function () {
+            const now = '2026-12-13 00:00:00';
+            const CHART_JOB = 'eeeeeeeeeeeeeeeeeeeeee09';
+            const PROJECT = 'cccccccccccccccccccccc09';
+            const IMAGE = 'aaaaaaaaaaaaaaaaaaaaab01';
+            await database('social_ai_projects').del();
+            await database('social_ai_project_links').del();
+            await database('social_media_assets').del();
+            await database('social_ai_chart_job_media').del();
+            await database('social_ai_projects').insert({id: PROJECT, name: 'p', status: 'draft', user_id: USER, group_id: FAMILY, created_at: now, created_by: USER, updated_at: now, updated_by: USER});
+            await database('social_media_assets').insert({id: IMAGE, storage_key: 'gallery/projects/p/artifacts/images/刘姥姥.png', storage_url: 'https://cdn.example/g1.png', asset_type: 'image', owner_scope: 'chart_jobs', project_id: PROJECT, user_id: USER, chart_job_id: CHART_JOB, original_filename: '刘姥姥.png', created_at: now});
+            await database('social_ai_chart_job_media').insert({id: 'ffffffffffffffffffffff21', chart_job_id: CHART_JOB, media_id: IMAGE, role: 'output', person_name: '刘姥姥', caption: '贾府的远亲', sort_order: 0, created_at: now});
+            const photos = [{id: `gallery:${IMAGE}`, url: 'https://cdn.example/g1.png', postId: `gallery:${IMAGE}`}];
+            await database('social_photo_albums').where({id: ALBUM}).update({group_id: null, project_id: PROJECT, content: JSON.stringify({photos})});
+            await database('social_ai_album_jobs').where({id: JOB}).update({post_ids: JSON.stringify([`gallery:${IMAGE}`])});
+            const result = await content(ALBUM, key);
+            assert.equal(result.gallery.length, 1);
+            assert.equal(result.gallery[0].person_name, '刘姥姥');
+            assert.equal(result.gallery[0].person_note, '贾府的远亲');
+            // ジョブそのもの（id）は返さない
+            assert.ok(!JSON.stringify(result.gallery).includes(CHART_JOB));
         });
 
         it('鍵が無い・違う・別のアルバムのもの・期限切れ・終わったジョブのものは 404', async function () {
