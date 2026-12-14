@@ -343,6 +343,51 @@ describe('Social photo albums endpoint', function () {
             assert.equal(edited.title, 'ニュースの記録');
             await rejects(api.add.query(staff(AUTHOR, body(project(PROJECT_NEWS)))), 'NotFoundError');
         });
+
+        describe('消すのは作った人か管理できる人だけ（2026-12-14 の決め）', function () {
+            const exists = async id => Boolean(await database('social_photo_albums').where({id}).first());
+
+            it('プロジェクトを直せるだけの人（プロジェクトの持ち主）は 403。直すのは今のまま', async function () {
+                const added = await api.add.query(staff(SUPER, body(project(PROJECT_NEWS))));
+                await rejects(api.destroy.query(staff(EDITOR, {}, {id: added.id})), 'NoPermissionError');
+                assert.equal(await exists(added.id), true);
+                assert.equal((await api.edit.query(staff(EDITOR, body({title: 'まだ直せる'}), {id: added.id}))).title, 'まだ直せる');
+            });
+
+            it('作った人は消せる', async function () {
+                const added = await api.add.query(staff(SUPER, body(project(PROJECT_NEWS))));
+                await api.destroy.query(staff(SUPER, {}, {id: added.id}));
+                assert.equal(await exists(added.id), false);
+            });
+
+            for (const [name, user] of [['Administrator', ADMIN], ['Admin（古い名）', LEGACY_ADMIN], ['Super Editor', SUPER]]) {
+                it(`管理できる人（${name}）はほかの人のアルバムも消せる`, async function () {
+                    const added = await api.add.query(staff(FAM_OWNER, body(project(PROJECT_OWN))));
+                    await api.destroy.query(staff(user, {}, {id: added.id}));
+                    assert.equal(await exists(added.id), false);
+                });
+            }
+
+            it('非公開のグループ（家族）のプロジェクトを読めない Super Editor は 404（読む判定が先）', async function () {
+                const added = await api.add.query(staff(FAM_OWNER, body(project(PROJECT_FAMILY))));
+                await rejects(api.destroy.query(staff(SUPER, {}, {id: added.id})), 'NotFoundError');
+                assert.equal(await exists(added.id), true);
+            });
+
+            it('管理者でない作った人（Author）は自分のアルバムを消せる', async function () {
+                const added = await api.add.query(staff(FAM_OWNER, body(project(PROJECT_FAMILY))));
+                await api.destroy.query(staff(FAM_OWNER, {}, {id: added.id}));
+                assert.equal(await exists(added.id), false);
+            });
+
+            it('見られない人は 404・見られるが作った人でない人は 403', async function () {
+                const added = await api.add.query(staff(FAM_OWNER, body(project(PROJECT_FAMILY))));
+                await rejects(api.destroy.query(staff(OUTSIDER, {}, {id: added.id})), 'NotFoundError');
+                await rejects(api.destroy.query(staff(FAM_MEMBER, {}, {id: added.id})), 'NoPermissionError');
+                await rejects(api.destroy.query(staff(FAM_OWNER, {}, {id: 'ffffffffffffffffffffffff'})), 'NotFoundError');
+                assert.equal(await exists(added.id), true);
+            });
+        });
     });
 
     describe('ジョブが書く欄', function () {
