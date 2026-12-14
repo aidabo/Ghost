@@ -910,6 +910,33 @@ const loadVideoJobRoles = async (rows) => {
     return roles;
 };
 
+// The chart person an image shows (photo album name plates): the chart job's
+// junction row keeps person_name (the worker names a portrait after the
+// person) and caption (the person's 肩書・メモ from the chart CSV, set by the
+// worker). Only output rows with a person name; when a file was linked by
+// several jobs (H1 re-publish), the newest link wins. No job data is returned.
+const loadChartPeople = async (rows) => {
+    const people = new Map();
+    const ids = rows.filter(row => row.chart_job_id).map(row => String(row.id));
+    if (!ids.length) {
+        return people;
+    }
+    const links = await models.Base.knex('social_ai_chart_job_media')
+        .whereIn('media_id', ids)
+        .andWhere('role', 'output')
+        .whereNotNull('person_name')
+        .select('media_id', 'person_name', 'caption', 'created_at')
+        .orderBy('created_at', 'desc');
+    links.forEach((link) => {
+        const id = String(link.media_id);
+        const name = String(link.person_name || '').trim();
+        if (!people.has(id) && name) {
+            people.set(id, {name, note: String(link.caption || '').trim() || null});
+        }
+    });
+    return people;
+};
+
 // A video job's result stays after the job is deleted (H3 in
 // social-ai-video-jobs destroy), but its junction row goes with the job. The
 // project video area [<root>/]gallery/projects/<pid>/artifacts/video/ only ever
@@ -947,6 +974,7 @@ const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, new
             'sma.news_job_id as news_job_id',
             'sma.dzi_job_id as dzi_job_id',
             'sma.video_job_id as video_job_id',
+            'sma.chart_job_id as chart_job_id',
             'sma.project_id as project_id',
             'njm.post_id as post_id',
             'np.title as post_title',
@@ -1090,6 +1118,7 @@ const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, new
     const hasMore = rows.length > limit;
     const pageRows = hasMore ? rows.slice(0, limit) : rows;
     const videoRoles = await loadVideoJobRoles(pageRows);
+    const chartPeople = await loadChartPeople(pageRows);
 
     const items = pageRows.map((row) => ({
         id: row.id,
@@ -1114,6 +1143,9 @@ const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, new
         // job itself (payload, …) is never returned here.
         video_job_id: row.video_job_id || null,
         role: row.video_job_id ? videoJobRole(row, videoRoles) : null,
+        // Chart person of a portrait (album name plates). Null for any other row.
+        person_name: chartPeople.get(String(row.id))?.name || null,
+        person_note: chartPeople.get(String(row.id))?.note || null,
         project_id: row.project_id || null,
         post_id: row.post_id || null,
         post_title: row.post_title || null,
