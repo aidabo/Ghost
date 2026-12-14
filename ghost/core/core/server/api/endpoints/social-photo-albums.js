@@ -360,14 +360,14 @@ const albumFields = (payload, current) => {
 };
 
 /**
- * カレンダーの型で、今も見られる写真が CALENDAR_MIN_PHOTOS 枚より少なければ 422（album-calendar-plan §5a）。
+ * カレンダーの型（CALENDAR_TEMPLATES: calendar・calendar-sheet）で、今も見られる写真が CALENDAR_MIN_PHOTOS 枚より少なければ 422（album-calendar-plan §5a・§10）。
  * context は足りない枚数。ほかの型は何もしない。
  * @param {object} album  範囲の欄（group_id・event_tag_id・project_id）と owner_id を持つ行（作るときは作る行の形）
  * @param {string} text  確かめる content（JSON の文字）
  * @param {Set<string>} [viewable]  もう読んだ見られる写真の元（無ければここで読む）
  */
 const assertCalendarPhotos = async (album, text, viewable) => {
-    if (albumJobs.parseContent(text)?.template !== albumJobs.CALENDAR_TEMPLATE) {
+    if (!albumJobs.CALENDAR_TEMPLATES.has(albumJobs.parseContent(text)?.template)) {
         return;
     }
     const allowed = viewable || await albumJobs.viewableSourceIds(models.Base.knex, album, albumJobs.photosOfContent(text).sourceIds);

@@ -12,8 +12,9 @@ const JOBS_TABLE = 'social_ai_album_jobs';
 const ALBUMS_TABLE = 'social_photo_albums';
 /** 写真の上限（§11 の 8）。冊子 100 枚・1 枚もの 20 枚 */
 const ALBUM_PHOTO_LIMITS = {book: 100, poster: 20};
-/** カレンダーの型の id（content の template）と、要る写真の数（1 か月 1 枚。front docs/planning/album-calendar-plan.md §5a） */
-const CALENDAR_TEMPLATE = 'calendar';
+/** カレンダーの型の id（content の template）と、要る写真の数（1 か月 1 枚。front docs/planning/album-calendar-plan.md §5a・§10）。
+ * calendar は冊子のカレンダー、calendar-sheet は 1 枚カレンダー（12 か月の表と写真の帯を 1 枚に） */
+const CALENDAR_TEMPLATES = new Set(['calendar', 'calendar-sheet']);
 const CALENDAR_MIN_PHOTOS = 12;
 const ACTIVE_STATUSES = ['queued', 'running'];
 /** 見られる Post の状態（front の印刷用のページの filter `status:[published,sent]` と同じ） */
@@ -223,7 +224,7 @@ const filterContentForPosts = (text, allowedPostIds) => {
  */
 const calendarShortage = (text, viewable) => {
     const content = parseContent(text);
-    if (content?.template !== CALENDAR_TEMPLATE) {
+    if (!CALENDAR_TEMPLATES.has(content?.template)) {
         return 0;
     }
     const allowed = new Set([...(viewable || [])].map(String));
@@ -350,7 +351,7 @@ module.exports = {
     JOBS_TABLE,
     ALBUMS_TABLE,
     ALBUM_PHOTO_LIMITS,
-    CALENDAR_TEMPLATE,
+    CALENDAR_TEMPLATES,
     CALENDAR_MIN_PHOTOS,
     calendarShortage,
     ACTIVE_STATUSES,

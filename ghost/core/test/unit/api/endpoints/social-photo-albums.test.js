@@ -957,6 +957,51 @@ describe('Social photo albums endpoint', function () {
                 assert.equal(renamed.title, '新しい名前');
             });
 
+            describe('1 枚カレンダー（calendar-sheet。§10）', function () {
+                const sheet = (list, extra = {}) => calendar(list, {template: 'calendar-sheet', ...extra});
+                const sheetAlbum = list => family({kind: 'poster', template: 'calendar-sheet', paper: 'a3-portrait', content: sheet(list)});
+
+                it('型の一覧は 1 か所（CALENDAR_TEMPLATES に calendar と calendar-sheet）', function () {
+                    const albumJobs = require('../../../../core/server/api/endpoints/utils/photo-album-jobs');
+                    assert.deepEqual([...albumJobs.CALENDAR_TEMPLATES].sort(), ['calendar', 'calendar-sheet']);
+                });
+
+                it('add: 11 枚は 422・12 枚は通る', async function () {
+                    await rejectsShort(api.add.query(staff(FAM_OWNER, body(sheetAlbum(calPhotos(11))))), 1);
+                    assert.equal((await database('social_photo_albums')).length, 0);
+                    const ok = await api.add.query(staff(FAM_OWNER, body(sheetAlbum(calPhotos(12)))));
+                    assert.equal((await pdfJob(FAM_OWNER, ok.id)).status, 'queued');
+                });
+
+                it('pdf-job: 11 枚は 422・21 枚は今の上限（1 枚もの 20 枚）で 422', async function () {
+                    const id = await insertShortCalendar(calPhotos(11));
+                    await database('social_photo_albums').where({id}).update({kind: 'poster', template: 'calendar-sheet', content: JSON.stringify(sheet(calPhotos(11)))});
+                    await rejectsShort(pdfJob(FAM_OWNER, id), 1);
+                    const many = await api.add.query(staff(FAM_OWNER, body(sheetAlbum(calPhotos(21)))));
+                    await assert.rejects(pdfJob(FAM_OWNER, many.id), error => error.errorType === 'ValidationError' && error.message === 'A poster album can have up to 20 photos.');
+                    assert.equal((await database('social_ai_album_jobs')).length, 0);
+                });
+
+                it('edit: 12 枚から 11 枚・ほかの型から 11 枚の calendar-sheet は 422、名前だけ保存は通る', async function () {
+                    const album = await api.add.query(staff(FAM_OWNER, body(sheetAlbum(calPhotos(12)))));
+                    await rejectsShort(edit(FAM_OWNER, album.id, {content: sheet(calPhotos(11))}), 1);
+                    const other = await api.add.query(staff(FAM_OWNER, body(family({kind: 'poster', content: {template: 'kinen', photos: calPhotos(11)}}))));
+                    await rejectsShort(edit(FAM_OWNER, other.id, {content: sheet(calPhotos(11))}), 1);
+                    // 冊子のカレンダーから 1 枚カレンダーへの型の変更も確かめる
+                    const id = await insertShortCalendar(calPhotos(11));
+                    await rejectsShort(edit(FAM_OWNER, id, {content: sheet(calPhotos(11))}), 1);
+                    await database('social_photo_albums').where({id}).update({kind: 'poster', template: 'calendar-sheet', content: JSON.stringify(sheet(calPhotos(11)))});
+                    const renamed = await edit(FAM_OWNER, id, {title: '新しい名前', content: JSON.stringify(sheet(calPhotos(11), {title: '新しい名前'}))});
+                    assert.equal(renamed.title, '新しい名前');
+                });
+
+                it('ほかの 1 枚ものの型（記念の 1 枚）は 1 枚でも今どおり', async function () {
+                    const album = await api.add.query(staff(FAM_OWNER, body(family({kind: 'poster', template: 'kinen', paper: 'a3-portrait', content: {template: 'kinen', photos: calPhotos(1)}}))));
+                    await edit(FAM_OWNER, album.id, {content: {template: 'kinen', photos: calPhotos(1, POST_B)}});
+                    assert.equal((await pdfJob(FAM_OWNER, album.id)).status, 'queued');
+                });
+            });
+
             it('ほかの型は 1 枚でも今どおり（add・edit・pdf-job）', async function () {
                 const album = await api.add.query(staff(FAM_OWNER, body(family({content: {template: 'classic', photos: calPhotos(1)}}))));
                 await edit(FAM_OWNER, album.id, {content: {template: 'nenpyo', photos: calPhotos(1)}});
