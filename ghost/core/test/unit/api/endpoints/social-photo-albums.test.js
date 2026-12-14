@@ -432,9 +432,17 @@ describe('Social photo albums endpoint', function () {
         await rejects(api.edit.query(staff(FAM_OWNER, body({content: '{'}), {id: added.id})), 'ValidationError');
     });
 
+    it('A2（記念の1枚・寄せ書きの大きな紙）も受ける', async function () {
+        const added = await api.add.query(staff(FAM_OWNER, body(family({kind: 'poster', template: 'collage', paper: 'a2-landscape'}))));
+        assert.equal(added.paper, 'a2-landscape');
+        const edited = await api.edit.query(staff(FAM_OWNER, body({paper: 'a2-portrait'}), {id: added.id}));
+        assert.equal(edited.paper, 'a2-portrait');
+    });
+
     it('欄の形（kind・paper・template・title）', async function () {
         await rejects(api.add.query(staff(FAM_OWNER, body(family({kind: 'album'})))), 'ValidationError');
         await rejects(api.add.query(staff(FAM_OWNER, body(family({paper: 'letter'})))), 'ValidationError');
+        await rejects(api.add.query(staff(FAM_OWNER, body(family({paper: 'a1-landscape'})))), 'ValidationError');
         await rejects(api.add.query(staff(FAM_OWNER, body(family({template: 'x'.repeat(65)})))), 'ValidationError');
         await rejects(api.add.query(staff(FAM_OWNER, body(family({template: '../x'})))), 'ValidationError');
         await rejects(api.add.query(staff(FAM_OWNER, body(family({title: ' '})))), 'ValidationError');
