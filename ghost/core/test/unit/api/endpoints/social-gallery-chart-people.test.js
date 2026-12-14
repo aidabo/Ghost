@@ -119,13 +119,23 @@ describe('Social gallery: project listing returns the chart person of a portrait
         assert.equal(rows.i2.person_note, null);
     });
 
-    it('a file linked by two jobs takes the newest link', async function () {
+    it('the link of the job the row belongs to now (H1) wins, even when another job linked it later', async function () {
+        await db('social_ai_chart_job_media').insert({id: 'm2x', chart_job_id: JOB2, media_id: 'i2', role: 'output', person_name: '别名', caption: '别的说明', sort_order: 0, created_at: LATER});
         const rows = byId(await listProject('me', PROJECT));
+        assert.equal(rows.i2.person_name, '袭人');
+        // i3 belongs to JOB2 now: JOB2's link, not JOB's older one
         assert.equal(rows.i3.person_name, '贾惜春');
         assert.equal(rows.i3.person_note, '贾府四小姐');
     });
 
-    it('two links at the same time: the larger link id wins, whatever order the rows were written', async function () {
+    it('the same job linking a file again: its newest link', async function () {
+        await db('social_ai_chart_job_media').insert({id: 'm1z', chart_job_id: JOB, media_id: 'i1', role: 'output', person_name: '刘姥姥', caption: '新的说明', sort_order: 0, created_at: LATER});
+        const rows = byId(await listProject('me', PROJECT));
+        assert.equal(rows.i1.person_note, '新的说明');
+    });
+
+    it('no link of its own job: the newest; two at the same time: the larger link id, whatever order the rows were written', async function () {
+        await db('social_media_assets').where({id: 'i1'}).update({chart_job_id: '0000000000000000000000c9'});
         await db('social_ai_chart_job_media').insert([
             {id: 'm6a', chart_job_id: JOB, media_id: 'i1', role: 'output', person_name: '刘姥姥（旧）', caption: '旧的说明', sort_order: 1, created_at: LATER},
             {id: 'm6b', chart_job_id: JOB2, media_id: 'i1', role: 'output', person_name: '刘姥姥（新）', caption: '新的说明', sort_order: 1, created_at: LATER}
@@ -133,6 +143,13 @@ describe('Social gallery: project listing returns the chart person of a portrait
         const rows = byId(await listProject('me', PROJECT));
         assert.equal(rows.i1.person_name, '刘姥姥（新）');
         assert.equal(rows.i1.person_note, '新的说明');
+    });
+
+    it('deleting the job (its links go by cascade) leaves the image without a name (by design: a saved album keeps the name it copied)', async function () {
+        await db('social_ai_chart_job_media').where({chart_job_id: JOB}).del();
+        const rows = byId(await listProject('me', PROJECT));
+        assert.equal(rows.i1.person_name, null);
+        assert.equal(rows.i1.person_note, null);
     });
 
     it('rows without a person (the CSV, an upload) get nulls', async function () {
@@ -149,5 +166,22 @@ describe('Social gallery: project listing returns the chart person of a portrait
         assert.ok(!text.includes('secret'));
         assert.equal(rows.i1.chart_job_id, undefined);
         assert.equal(rows.i1.payload, undefined);
+    });
+
+    describe('the group listing (a public group is read signed out)', function () {
+        const GROUP = '0000000000000000000000g1';
+        beforeEach(async function () {
+            sinon.stub(models.SocialGroup, 'findOne').callsFake(async ({id}) => (id === GROUP ? {id: GROUP, get: key => (key === 'type' ? 'public' : null)} : null));
+            sinon.stub(models.SocialGroup, 'ensureMediaFolderAlias').resolves('family');
+            await db('social_media_assets').where({id: 'i1'}).update({group_id: GROUP, owner_scope: 'group'});
+        });
+
+        it('does not carry the chart person', async function () {
+            const result = await endpoint.group.query({options: {group_id: GROUP, type: 'all', context: {}}, data: {}});
+            const row = result.data.find(r => r.id === 'i1');
+            assert.ok(row);
+            assert.equal('person_name' in row, false);
+            assert.equal('person_note' in row, false);
+        });
     });
 });

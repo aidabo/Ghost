@@ -252,6 +252,13 @@ All routes below are based on `custom-routes.js`.
   - `GET /social/gallery/user`
   - `GET /social/gallery/group`
   - `GET /social/gallery/group/:id`
+  - `GET /social/gallery/project`（`project_id`）
+    - 行に chart の人物を付ける（思い出アルバムの名札。プロジェクトの一覧だけ。公開グループは未ログインでも読めるので、グループの一覧には付けない）:
+      - `person_name`: chart の job と画像を結ぶ表（`social_ai_chart_job_media`）の output の行の `person_name`
+      - `person_note`: 同じ行の `caption`（chart-worker が chart の CSV の肩書・メモを入れる）
+      - どの行か: 1. 画像の行の今の `chart_job_id`（H1 で最後に公開したジョブ）の行、2. 無ければ新しい順（`created_at`、同じなら `id` の大きい方）。人物の無い行は両方 null
+      - ジョブを消すと結ぶ行も消えるので null になる（仕様）。アルバムは開いた・保存したときに名前を content に写すので、保存済みのアルバムの名札は残る
+      - 返すのは名前と説明だけで、ジョブ（payload・id）は返さない
   - `POST /social/gallery/presign`
   - `POST /social/gallery/finalize`
     - body で送る `project_id` は、ある project で呼んだ人が読めるものだけ（無ければ 422、読めなければ 403）。`target: "project"` の project は presign と同じく確かめる。

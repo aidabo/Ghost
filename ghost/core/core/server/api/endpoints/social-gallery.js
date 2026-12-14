@@ -910,29 +910,38 @@ const loadVideoJobRoles = async (rows) => {
     return roles;
 };
 
-// The chart person an image shows (photo album name plates): the chart job's
-// junction row keeps person_name (the worker names a portrait after the
-// person) and caption (the person's 肩書・メモ from the chart CSV, set by the
-// worker). Only output rows with a person name; when a file was linked by
-// several jobs (H1 re-publish), the newest link wins. No job data is returned.
+// The chart person an image shows (photo album name plates; project listing
+// only). The chart job's junction row keeps person_name (the worker names a
+// portrait after the person) and caption (the person's 肩書・メモ from the chart
+// CSV, set by the worker). Only output rows with a person name. Which link:
+// 1. the link of the job the row belongs to now (sma.chart_job_id; H1 moves it
+//    to the job that published last), 2. else the newest (created_at, id desc).
+// Deleting the job deletes its links (cascade), so the name becomes null; an
+// album keeps the name it copied into its content when it was opened/saved.
+// Only the name and the note are returned, never the job.
 const loadChartPeople = async (rows) => {
     const people = new Map();
-    const ids = rows.filter(row => row.chart_job_id).map(row => String(row.id));
-    if (!ids.length) {
+    const jobOf = new Map(rows.filter(row => row.chart_job_id).map(row => [String(row.id), String(row.chart_job_id)]));
+    if (!jobOf.size) {
         return people;
     }
     const links = await models.Base.knex('social_ai_chart_job_media')
-        .whereIn('media_id', ids)
+        .whereIn('media_id', [...jobOf.keys()])
         .andWhere('role', 'output')
         .whereNotNull('person_name')
-        .select('id', 'media_id', 'person_name', 'caption', 'created_at')
+        .select('id', 'chart_job_id', 'media_id', 'person_name', 'caption', 'created_at')
         // Same created_at (one publish links in one go): the larger id wins, so the pick is stable
         .orderBy([{column: 'created_at', order: 'desc'}, {column: 'id', order: 'desc'}]);
     links.forEach((link) => {
         const id = String(link.media_id);
         const name = String(link.person_name || '').trim();
-        if (!people.has(id) && name) {
-            people.set(id, {name, note: String(link.caption || '').trim() || null});
+        if (!name) {
+            return;
+        }
+        const own = String(link.chart_job_id || '') === jobOf.get(id);
+        const current = people.get(id);
+        if (!current || (own && !current.own)) {
+            people.set(id, {name, note: String(link.caption || '').trim() || null, own});
         }
     });
     return people;
@@ -953,7 +962,7 @@ const videoJobRole = (row, roles) => {
     return area && (key.startsWith(area) || key.includes(`/${area}`)) ? 'output' : null;
 };
 
-const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, newsJobId, projectId, limit, nextCursor, type, orderBy, newsroomScope = null }) => {
+const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, newsJobId, projectId, limit, nextCursor, type, orderBy, newsroomScope = null, withChartPeople = false }) => {
     const knex = models.Base.knex;
     const cursor = parseDbNextCursor(nextCursor);
     const sortField = orderBy?.field === 'updated_at' ? 'updated_at' : 'created_at';
@@ -1119,7 +1128,8 @@ const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, new
     const hasMore = rows.length > limit;
     const pageRows = hasMore ? rows.slice(0, limit) : rows;
     const videoRoles = await loadVideoJobRoles(pageRows);
-    const chartPeople = await loadChartPeople(pageRows);
+    // The chart person only on the project listing (a public group's listing is read signed out)
+    const chartPeople = withChartPeople ? await loadChartPeople(pageRows) : null;
 
     const items = pageRows.map((row) => ({
         id: row.id,
@@ -1144,9 +1154,11 @@ const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, new
         // job itself (payload, …) is never returned here.
         video_job_id: row.video_job_id || null,
         role: row.video_job_id ? videoJobRole(row, videoRoles) : null,
-        // Chart person of a portrait (album name plates). Null for any other row.
-        person_name: chartPeople.get(String(row.id))?.name || null,
-        person_note: chartPeople.get(String(row.id))?.note || null,
+        // Chart person of a portrait (album name plates; project listing only). Null for any other row.
+        ...(chartPeople ? {
+            person_name: chartPeople.get(String(row.id))?.name || null,
+            person_note: chartPeople.get(String(row.id))?.note || null
+        } : {}),
         project_id: row.project_id || null,
         post_id: row.post_id || null,
         post_title: row.post_title || null,
@@ -2212,7 +2224,8 @@ const controller = {
                 nextCursor,
                 type,
                 orderBy,
-                newsroomScope: sharedPublishedProject ? newsroomReadScope : (scope.isNoGroupReader ? scope : null)
+                newsroomScope: sharedPublishedProject ? newsroomReadScope : (scope.isNoGroupReader ? scope : null),
+                withChartPeople: true
             });
             listed.meta.scope = 'project';
             listed.meta.project_id = projectId;
