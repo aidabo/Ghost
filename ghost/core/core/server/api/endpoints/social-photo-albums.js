@@ -16,7 +16,8 @@ const albumZoom = require('./utils/album-zoom');
 //     載せた（event_published）アルバムはだれでも読める。この口は authAdminApi の後ろなので、
 //     ログインなしで読む道は front の host の route が integration の鍵で呼ぶ（PR 6）。user が無くても
 //     read・pdf は判定を通し、browse は event_tag_id を付けたときだけ載せたアルバムを返す。
-//   プロジェクト: プロジェクトを見られる人が読む・直せる人が作る・直す・消す（social-ai-projects と同じ判定）。
+//   プロジェクト: プロジェクトを見られる人が読む・直せる人が作る・直す（social-ai-projects と同じ判定）。
+//     消すのは作った人か管理できる人（EVENT_MANAGER_ROLES）だけ（2026-12-14 の決め）。プロジェクトを直せるだけの人は 403。
 // - pdf_key・video_key・状態 rendering / ready / stale は後のジョブが書く。ここからは変えられない。
 // - PDF のジョブ（§7 のやり方 B・PR 4）: 作る（pdfJob）は直せる人。PDF を開く前の確かめ（pdf）は見られる人。
 //   PDF の写真の元（Post・プロジェクトのギャラリーの画像）が 1 つでも見られなくなっていたら PDF を渡さず、状態を stale にする。
@@ -251,6 +252,26 @@ const loadForChange = async (frame) => {
         throw new errors.NoPermissionError({message: message.noPermission});
     }
     return {row, userId, cache};
+};
+
+/**
+ * 消せる行を返す。家族・イベントは直せる人（loadForChange と同じ）。
+ * プロジェクトは作った人か管理できる人だけ（2026-12-14 の決め）: 見られない人には 404、ほかは 403。
+ */
+const loadForDelete = async (frame) => {
+    const userId = requireUser(frame);
+    const row = await findAlbum(frame.options.id);
+    if (!row || !row.project_id) {
+        return (await loadForChange(frame)).row;
+    }
+    const cache = newCache();
+    if (isOwner(row, userId) || await isEventManager(cache, userId)) {
+        return row;
+    }
+    if (!(await canRead(cache, row, userId))) {
+        throw new errors.NotFoundError({message: message.notFound});
+    }
+    throw new errors.NoPermissionError({message: message.noPermission});
 };
 
 const requiredText = (value, max, field) => {
@@ -697,7 +718,7 @@ const controller = {
         options: ['id'],
         permissions: false,
         async query(frame) {
-            const {row} = await loadForChange(frame);
+            const row = await loadForDelete(frame);
             // PDF（albums/<id>/）は worker が消す（片付けのジョブを置く）。記念の動画（video_key）は §10 の PR で足す。
             await models.Base.knex.transaction(async (trx) => {
                 await albumJobs.enqueueAlbumCleanup(trx, [row]);
