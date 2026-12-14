@@ -56,6 +56,7 @@ const message = {
     statusNotEditable: 'status can only be set to draft here.',
     eventPublishedOnlyEvent: 'event_published is only for event albums.',
     tooManyPhotos: (kind, limit) => `A ${kind} album can have up to ${limit} photos.`,
+    calendarTooFewPhotos: min => `A calendar album needs at least ${min} photos.`,
     contentInvalid: 'The album content could not be read.'
 };
 
@@ -358,6 +359,40 @@ const albumFields = (payload, current) => {
     return fields;
 };
 
+/**
+ * カレンダーの型で、今も見られる写真が CALENDAR_MIN_PHOTOS 枚より少なければ 422（album-calendar-plan §5a）。
+ * context は足りない枚数。ほかの型は何もしない。
+ * @param {object} album  範囲の欄（group_id・event_tag_id・project_id）と owner_id を持つ行（作るときは作る行の形）
+ * @param {string} text  確かめる content（JSON の文字）
+ * @param {Set<string>} [viewable]  もう読んだ見られる写真の元（無ければここで読む）
+ */
+const assertCalendarPhotos = async (album, text, viewable) => {
+    if (albumJobs.parseContent(text)?.template !== albumJobs.CALENDAR_TEMPLATE) {
+        return;
+    }
+    const allowed = viewable || await albumJobs.viewableSourceIds(models.Base.knex, album, albumJobs.photosOfContent(text).sourceIds);
+    const missing = albumJobs.calendarShortage(text, allowed);
+    if (missing > 0) {
+        throw new errors.ValidationError({message: message.calendarTooFewPhotos(albumJobs.CALENDAR_MIN_PHOTOS), context: missing});
+    }
+};
+
+/**
+ * 直すときに写真の数を確かめ直すか。content を送ってきて、前の content と比べて型（template）か
+ * 写真の id の並びが変わったときだけ。名前だけ保存（front の renameOnly は保存済みの content の題名だけを替えて送る）・
+ * 文字や形の選び直しでは確かめない（前に保存した 11 枚のカレンダーの名前を変えられるように）。
+ */
+const photosOrTemplateChanged = (before, after) => {
+    const previous = albumJobs.parseContent(before) || {};
+    const next = albumJobs.parseContent(after) || {};
+    if (previous.template !== next.template) {
+        return true;
+    }
+    const a = albumJobs.photosOfContent(before).photoIds;
+    const b = albumJobs.photosOfContent(after).photoIds;
+    return a.length !== b.length || a.some((id, i) => id !== b[i]);
+};
+
 /** event_published の値（真偽だけ）。 */
 const eventPublishedValue = (value) => {
     if (typeof value !== 'boolean') {
@@ -540,6 +575,7 @@ const controller = {
             const cache = newCache();
             const scope = await resolveScope(payload, userId, cache);
             const fields = albumFields(payload, null);
+            await assertCalendarPhotos({...scope, owner_id: userId}, fields.content);
             let eventPublished = false;
             if ('event_published' in payload) {
                 eventPublished = eventPublishedValue(payload.event_published);
@@ -578,6 +614,9 @@ const controller = {
             const knex = models.Base.knex;
             const payload = frame.data.socialphotoalbums?.[0] || {};
             const update = albumFields(payload, row);
+            if ('content' in update && photosOrTemplateChanged(row.content, update.content)) {
+                await assertCalendarPhotos(row, update.content);
+            }
             if ('event_published' in payload) {
                 const value = eventPublishedValue(payload.event_published);
                 if (value !== Boolean(row.event_published)) {
@@ -624,6 +663,8 @@ const controller = {
             // 今も見られる写真の元（Post・ギャラリーの画像）だけを固める（印刷用のページはこの中だけを読む。見られない写真は外れる）
             const viewable = await albumJobs.viewableSourceIds(knex, row, sourceIds);
             const frozen = sourceIds.filter(id => viewable.has(id));
+            // カレンダーは今も見られる写真が 12 枚から（見られない写真は印刷用のページで外れ、月が欠ける）
+            await assertCalendarPhotos(row, row.content, viewable);
             const job = await knex.transaction(async (trx) => {
                 // 同時に押されても 1 つだけ作る: アルバムの行を押さえてから、動いているジョブを確かめる
                 // （MySQL の既定の分離では、押さえないと 2 つの要求が両方「無い」と見て両方作る）

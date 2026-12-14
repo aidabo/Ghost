@@ -200,6 +200,15 @@ describe('Social AI album jobs endpoint (worker)', function () {
             assert.equal(filtered.title, 't');
         });
 
+        it('album.content のカレンダーの欄（calendar・markDate を含む）を印刷用のページに渡す', async function () {
+            const calendar = {year: 2027, startMonth: 1, holidays: 'jp', markDate: '2027-05-03'};
+            const albumContent = {template: 'calendar', calendar, photos: [{id: `${POST_A}:0`, url: 'https://cdn.example/a.jpg', postId: POST_A}]};
+            await database('social_photo_albums').where({id: ALBUM}).update({content: JSON.stringify(albumContent)});
+            const filtered = JSON.parse((await content_(ALBUM, key)).album.content);
+            assert.deepEqual(filtered.calendar, calendar);
+            assert.equal(filtered.template, 'calendar');
+        });
+
         it('非公開（下書き）・消した Post は返さない。固めていない Post も返さない', async function () {
             await database('posts').where({id: POST_B}).update({status: 'draft'});
             const extra = 'dddddddddddddddddddddd09';
