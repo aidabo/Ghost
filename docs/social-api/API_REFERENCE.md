@@ -259,6 +259,7 @@ All routes below are based on `custom-routes.js`.
       - どの行か: 1. 画像の行の今の `chart_job_id`（H1 で最後に公開したジョブ）の行、2. 無ければ新しい順（`created_at`、同じなら `id` の大きい方）。人物の無い行は両方 null
       - ジョブを消すと結ぶ行も消えるので null になる（仕様）。アルバムは開いた・保存したときに名前を content に写すので、保存済みのアルバムの名札は残る
       - 返すのは名前と説明だけで、ジョブ（payload・id）は返さない
+      - 思い出アルバムの PDF のジョブの content（`POST /social/ai/album/jobs/content`）の `gallery` の行にも同じ決まりで `person_name`・`person_note` を付ける（前に保存したアルバムの content に名前が無くても、PDF に名札を出す。人物の無い画像には欄を付けない）
   - `POST /social/gallery/presign`
   - `POST /social/gallery/finalize`
     - body で送る `project_id` は、ある project で呼んだ人が読めるものだけ（無ければ 422、読めなければ 403）。`target: "project"` の project は presign と同じく確かめる。
