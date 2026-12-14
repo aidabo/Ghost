@@ -210,7 +210,7 @@ describe('photo-album-jobs: 写真の元の形', function () {
             {id: 'x', url: 'x', postId: 'gallery:bad'},
             {id: 'y', url: 'y'}
         ]});
-        assert.deepEqual(albumJobs.photosOfContent(text), {photoCount: 5, postIds: [A], galleryIds: [G], sourceIds: [A, `gallery:${G}`]});
+        assert.deepEqual(albumJobs.photosOfContent(text), {photoCount: 5, postIds: [A], galleryIds: [G], sourceIds: [A, `gallery:${G}`], photoIds: [`${A}:0`, `${A}:1`, `gallery:${G}`, 'x', 'y']});
     });
 
     it('parseSourceIds: 前のジョブ（Post の id だけ）も新しいジョブ（gallery: 付き）も読む', function () {
@@ -259,6 +259,12 @@ describe('photo-album-jobs: filterContentForPosts', function () {
         }, [A]);
         assert.equal(result.coverPhotoId, undefined);
         assert.deepEqual(result.pageOverrides, [{startPhotoId: `${A}:0`, layout: 'two', photoIds: [`${A}:0`]}]);
+    });
+
+    it('カレンダーの欄（calendar: 年・始まりの月・祝日・記念の日）は残す', function () {
+        const calendar = {year: 2027, startMonth: 4, holidays: 'jp', markDate: '2027-05-03'};
+        const result = filter({template: 'calendar', calendar, photos: [{id: `${A}:0`, url: 'u', postId: A}]}, [A]);
+        assert.deepEqual(result.calendar, calendar);
     });
 
     it('知らない欄は返さない（後で content に欄が増えても、外した Post の情報が残らない）', function () {

@@ -12,6 +12,9 @@ const JOBS_TABLE = 'social_ai_album_jobs';
 const ALBUMS_TABLE = 'social_photo_albums';
 /** 写真の上限（§11 の 8）。冊子 100 枚・1 枚もの 20 枚 */
 const ALBUM_PHOTO_LIMITS = {book: 100, poster: 20};
+/** カレンダーの型の id（content の template）と、要る写真の数（1 か月 1 枚。front docs/planning/album-calendar-plan.md §5a） */
+const CALENDAR_TEMPLATE = 'calendar';
+const CALENDAR_MIN_PHOTOS = 12;
 const ACTIVE_STATUSES = ['queued', 'running'];
 /** 見られる Post の状態（front の印刷用のページの filter `status:[published,sent]` と同じ） */
 const VIEWABLE_POST_STATUSES = ['published', 'sent'];
@@ -44,17 +47,20 @@ const parseContent = (text) => {
     }
 };
 
+const photosOf = content => (Array.isArray(content?.photos) ? content.photos.filter(photo => photo && typeof photo === 'object') : []);
+
 /**
  * アルバムの content の写真の数と、写真の出どころ（重ねない）。
  * postIds は Post の id だけ、galleryIds はギャラリーの asset の id だけ、sourceIds は両方（`gallery:` 付き）。
+ * photoIds は写真の id の並び（content のまま。重ねない・並べ替えない）。
  */
 const photosOfContent = (text) => {
-    const content = parseContent(text);
-    const photos = Array.isArray(content?.photos) ? content.photos.filter(photo => photo && typeof photo === 'object') : [];
+    const photos = photosOf(parseContent(text));
     const sourceIds = [...new Set(photos.map(photo => String(photo.postId || '')).filter(isSourceId))];
     const postIds = sourceIds.filter(isId);
     const galleryIds = sourceIds.map(galleryIdOf).filter(Boolean);
-    return {photoCount: photos.length, postIds, galleryIds, sourceIds};
+    const photoIds = photos.map(photo => String(photo.id ?? ''));
+    return {photoCount: photos.length, postIds, galleryIds, sourceIds, photoIds};
 };
 
 /** ジョブに固めた出どころ（JSON の配列。Post の id と `gallery:<id>`）。前のジョブは Post の id だけ */
@@ -175,8 +181,9 @@ const viewableSourceIds = async (knex, album, sourceIds) => {
     return new Set([...posts, ...[...gallery].map(id => `${GALLERY_SOURCE_PREFIX}${id}`)]);
 };
 
-// 写真・Post 以外で、絞った content に残す欄（front の lib/album/content.ts の AlbumContent）
-const CONTENT_FIELDS = ['version', 'template', 'paper', 'look', 'seed', 'title', 'subtitle', 'backCoverText', 'captionAll', 'coverPhotoId'];
+// 写真・Post 以外で、絞った content に残す欄（front の lib/album/content.ts の AlbumContent）。
+// calendar はカレンダーの型の年・始まりの月・祝日・記念の日（album-calendar-plan §2。無いと PDF が既定の年になる）
+const CONTENT_FIELDS = ['version', 'template', 'paper', 'look', 'seed', 'title', 'subtitle', 'backCoverText', 'captionAll', 'coverPhotoId', 'calendar'];
 
 /**
  * 印刷用のページに渡す content（JSON の文字）を、見られる出どころ（Post の id・`gallery:<id>`）の写真だけに絞る。
@@ -205,6 +212,23 @@ const filterContentForPosts = (text, allowedPostIds) => {
         delete filtered.coverPhotoId;
     }
     return JSON.stringify(filtered);
+};
+
+/**
+ * カレンダーの写真が足りない数（album-calendar-plan §5a）。content の template が calendar でなければ 0。
+ * 数えるのは content の photos のうち、今も見られる写真の元（viewable。viewableSourceIds の答え）のもの。
+ * @param {string} text  content（JSON の文字）
+ * @param {Set<string>} viewable  今も見られる写真の元（Post の id・`gallery:<id>`）
+ * @returns {number} あと何枚要るか
+ */
+const calendarShortage = (text, viewable) => {
+    const content = parseContent(text);
+    if (content?.template !== CALENDAR_TEMPLATE) {
+        return 0;
+    }
+    const allowed = new Set([...(viewable || [])].map(String));
+    const count = photosOf(content).filter(photo => allowed.has(String(photo.postId || ''))).length;
+    return Math.max(0, CALENDAR_MIN_PHOTOS - count);
 };
 
 /**
@@ -326,6 +350,9 @@ module.exports = {
     JOBS_TABLE,
     ALBUMS_TABLE,
     ALBUM_PHOTO_LIMITS,
+    CALENDAR_TEMPLATE,
+    CALENDAR_MIN_PHOTOS,
+    calendarShortage,
     ACTIVE_STATUSES,
     isId,
     nowSql,

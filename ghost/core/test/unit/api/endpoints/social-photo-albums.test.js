@@ -847,6 +847,129 @@ describe('Social photo albums endpoint', function () {
             assert.equal((await database('social_ai_album_jobs').where({album_id: plain.id})).length, 0);
         });
 
+        describe('カレンダー（album-calendar-plan §5a・PR 0）', function () {
+            const CAL = {year: 2027, startMonth: 1, holidays: 'jp', markDate: '2027-05-03'};
+            const calPhotos = (n, postId = POST_A, start = 0) => Array.from({length: n}, (_, i) => ({id: `${postId}:${start + i}`, url: `https://cdn.example/${start + i}.jpg`, postId}));
+            const calendar = (list, extra = {}) => ({version: 1, template: 'calendar', calendar: CAL, title: '2027 年', photos: list, ...extra});
+            const calendarAlbum = (list, extra = {}) => family({template: 'calendar', content: calendar(list), ...extra});
+            const edit = (user, id, payload) => api.edit.query(staff(user, body(payload), {id}));
+            // 前に保存した（今の画面より前・写真が減った）11 枚のカレンダーの行。add は断るので表に直に置く
+            const insertShortCalendar = async (list) => {
+                const id = 'cccccccccccccccccccc0001';
+                await database('social_photo_albums').insert({
+                    id, owner_id: FAM_OWNER, group_id: FAMILY, title: '古いカレンダー', kind: 'book', template: 'calendar', paper: 'a3-portrait',
+                    content: JSON.stringify(calendar(list)), status: 'draft', event_published: false, created_at: '2026-01-01 00:00:00', updated_at: '2026-01-01 00:00:00'
+                });
+                return id;
+            };
+            const rejectsShort = (promise, missing) => assert.rejects(promise, (error) => {
+                assert.equal(error.errorType, 'ValidationError', `${error.errorType}: ${error.message}`);
+                assert.equal(error.message, 'A calendar album needs at least 12 photos.');
+                assert.equal(error.context, missing);
+                return true;
+            });
+
+            it('最小の数は 1 か所（CALENDAR_MIN_PHOTOS = 12）', function () {
+                const albumJobs = require('../../../../core/server/api/endpoints/utils/photo-album-jobs');
+                assert.equal(albumJobs.CALENDAR_MIN_PHOTOS, 12);
+            });
+
+            it('add: 11 枚のカレンダーは 422（行を作らない）・12 枚は通る', async function () {
+                await rejectsShort(api.add.query(staff(FAM_OWNER, body(calendarAlbum(calPhotos(11))))), 1);
+                assert.equal((await database('social_photo_albums')).length, 0);
+                const ok = await api.add.query(staff(FAM_OWNER, body(calendarAlbum(calPhotos(12)))));
+                assert.equal(JSON.parse(ok.content).photos.length, 12);
+            });
+
+            it('add: 見られない Post（ほかの家族・下書き）の写真は数えない', async function () {
+                const list = [...calPhotos(10), ...calPhotos(1, POST_OTHER_FAMILY), ...calPhotos(1, POST_DRAFT)];
+                await rejectsShort(api.add.query(staff(FAM_OWNER, body(calendarAlbum(list)))), 2);
+            });
+
+            it('pdf-job: 11 枚のカレンダーは 422（ジョブを置かない）・12 枚は通る', async function () {
+                const id = await insertShortCalendar(calPhotos(11));
+                await rejectsShort(pdfJob(FAM_OWNER, id), 1);
+                assert.equal((await database('social_ai_album_jobs').where({album_id: id})).length, 0);
+                assert.equal((await database('social_photo_albums').where({id}).first()).status, 'draft');
+                const ok = await api.add.query(staff(FAM_OWNER, body(calendarAlbum(calPhotos(12)))));
+                assert.equal((await pdfJob(FAM_OWNER, ok.id)).status, 'queued');
+            });
+
+            it('pdf-job: 12 枚のうち 1 つの Post が非公開になったら 422', async function () {
+                const album = await api.add.query(staff(FAM_OWNER, body(calendarAlbum([...calPhotos(11), ...calPhotos(1, POST_B)]))));
+                await database('posts').where({id: POST_B}).update({status: 'draft'});
+                await rejectsShort(pdfJob(FAM_OWNER, album.id), 1);
+                assert.equal((await database('social_ai_album_jobs').where({album_id: album.id})).length, 0);
+            });
+
+            it('edit: 12 枚から 11 枚に減らすと 422（行は変えない）', async function () {
+                const album = await api.add.query(staff(FAM_OWNER, body(calendarAlbum(calPhotos(12)))));
+                await rejectsShort(edit(FAM_OWNER, album.id, {content: calendar(calPhotos(11))}), 1);
+                assert.equal(JSON.parse((await database('social_photo_albums').where({id: album.id}).first()).content).photos.length, 12);
+            });
+
+            it('edit: ほかの型の 11 枚をカレンダーに変えると 422', async function () {
+                const album = await api.add.query(staff(FAM_OWNER, body(family({content: {template: 'classic', photos: calPhotos(11)}}))));
+                await rejectsShort(edit(FAM_OWNER, album.id, {template: 'calendar', content: calendar(calPhotos(11))}), 1);
+            });
+
+            it('edit: 12 枚のカレンダーへの保存は通る（写真の入れ替え・ほかの型から）', async function () {
+                const album = await api.add.query(staff(FAM_OWNER, body(calendarAlbum(calPhotos(12)))));
+                const changed = await edit(FAM_OWNER, album.id, {content: calendar(calPhotos(12, POST_B))});
+                assert.equal(JSON.parse(changed.content).photos[0].postId, POST_B);
+                const other = await api.add.query(staff(FAM_OWNER, body(family({content: {template: 'classic', photos: calPhotos(12)}}))));
+                const switched = await edit(FAM_OWNER, other.id, {template: 'calendar', content: calendar(calPhotos(12))});
+                assert.equal(JSON.parse(switched.content).template, 'calendar');
+            });
+
+            it('edit: 11 枚のまま題名だけを替えた content つきの保存（今の名前だけ保存）と title だけの保存は通る', async function () {
+                const list = calPhotos(11);
+                const id = await insertShortCalendar(list);
+                // front の useAlbumSaveAndPdf の renameOnly と同じ形: {title, content: 保存済みの content の題名だけを替えたもの}
+                const renamed = await edit(FAM_OWNER, id, {title: '新しい名前', content: JSON.stringify(calendar(list, {title: '新しい名前'}))});
+                assert.equal(renamed.title, '新しい名前');
+                assert.equal(JSON.parse(renamed.content).title, '新しい名前');
+                // 文字・形の選び直しも写真と型が同じなら通す
+                await edit(FAM_OWNER, id, {content: calendar(list, {subtitle: '家族', look: 'warm', calendar: {...CAL, startMonth: 4}})});
+                const titleOnly = await edit(FAM_OWNER, id, {title: 'もう 1 回'});
+                assert.equal(titleOnly.title, 'もう 1 回');
+                // 写真の並びを変えたら断る
+                await rejectsShort(edit(FAM_OWNER, id, {content: calendar([...list].reverse())}), 1);
+            });
+
+            it('edit: 写真の id を保ったまま元の Post を見られないもの（下書き・ほかの家族・gallery:）に替えると 422', async function () {
+                const album = await api.add.query(staff(FAM_OWNER, body(calendarAlbum(calPhotos(12)))));
+                const swap = postId => calPhotos(12).map((photo, i) => (i === 11 ? {...photo, postId} : photo));
+                await rejectsShort(edit(FAM_OWNER, album.id, {content: calendar(swap(POST_DRAFT))}), 1);
+                await rejectsShort(edit(FAM_OWNER, album.id, {content: calendar(swap(POST_OTHER_FAMILY))}), 1);
+                await rejectsShort(edit(FAM_OWNER, album.id, {content: calendar(swap('gallery:aaaaaaaaaaaaaaaaaaaaab01'))}), 1);
+                assert.ok(JSON.parse((await database('social_photo_albums').where({id: album.id}).first()).content).photos.every(photo => photo.postId === POST_A));
+            });
+
+            it('edit: id の無い写真があれば、前と同じ形でも確かめる', async function () {
+                const list = calPhotos(11).map(photo => ({url: photo.url, postId: photo.postId}));
+                const id = await insertShortCalendar(list);
+                await rejectsShort(edit(FAM_OWNER, id, {content: calendar(list, {title: '新しい名前'})}), 1);
+                // id のある 11 枚の名前だけ保存は今どおり通る
+                const withIds = calPhotos(11);
+                await database('social_photo_albums').where({id}).update({content: JSON.stringify(calendar(withIds))});
+                const renamed = await edit(FAM_OWNER, id, {title: '新しい名前', content: JSON.stringify(calendar(withIds, {title: '新しい名前'}))});
+                assert.equal(renamed.title, '新しい名前');
+            });
+
+            it('ほかの型は 1 枚でも今どおり（add・edit・pdf-job）', async function () {
+                const album = await api.add.query(staff(FAM_OWNER, body(family({content: {template: 'classic', photos: calPhotos(1)}}))));
+                await edit(FAM_OWNER, album.id, {content: {template: 'nenpyo', photos: calPhotos(1)}});
+                assert.equal((await pdfJob(FAM_OWNER, album.id)).status, 'queued');
+            });
+
+            it('見るだけの家族の人に返す content にも calendar（markDate を含む）が残る', async function () {
+                const album = await api.add.query(staff(FAM_OWNER, body(calendarAlbum(calPhotos(12)))));
+                const forMember = JSON.parse((await api.read.query(staff(FAM_MEMBER, {id: album.id}))).content);
+                assert.deepEqual(forMember.calendar, CAL);
+            });
+        });
+
         it('ジョブの欄（pdf_key・status）は edit から変えられないまま', async function () {
             const album = await api.add.query(staff(FAM_OWNER, body(family())));
             await rejects(api.edit.query(staff(FAM_OWNER, body({pdf_key: 'albums/x.pdf'}), {id: album.id})), 'ValidationError');
