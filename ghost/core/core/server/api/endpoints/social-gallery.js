@@ -925,8 +925,9 @@ const loadChartPeople = async (rows) => {
         .whereIn('media_id', ids)
         .andWhere('role', 'output')
         .whereNotNull('person_name')
-        .select('media_id', 'person_name', 'caption', 'created_at')
-        .orderBy('created_at', 'desc');
+        .select('id', 'media_id', 'person_name', 'caption', 'created_at')
+        // Same created_at (one publish links in one go): the larger id wins, so the pick is stable
+        .orderBy([{column: 'created_at', order: 'desc'}, {column: 'id', order: 'desc'}]);
     links.forEach((link) => {
         const id = String(link.media_id);
         const name = String(link.person_name || '').trim();

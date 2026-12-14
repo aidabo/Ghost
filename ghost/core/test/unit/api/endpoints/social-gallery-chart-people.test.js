@@ -125,6 +125,16 @@ describe('Social gallery: project listing returns the chart person of a portrait
         assert.equal(rows.i3.person_note, '贾府四小姐');
     });
 
+    it('two links at the same time: the larger link id wins, whatever order the rows were written', async function () {
+        await db('social_ai_chart_job_media').insert([
+            {id: 'm6a', chart_job_id: JOB, media_id: 'i1', role: 'output', person_name: '刘姥姥（旧）', caption: '旧的说明', sort_order: 1, created_at: LATER},
+            {id: 'm6b', chart_job_id: JOB2, media_id: 'i1', role: 'output', person_name: '刘姥姥（新）', caption: '新的说明', sort_order: 1, created_at: LATER}
+        ]);
+        const rows = byId(await listProject('me', PROJECT));
+        assert.equal(rows.i1.person_name, '刘姥姥（新）');
+        assert.equal(rows.i1.person_note, '新的说明');
+    });
+
     it('rows without a person (the CSV, an upload) get nulls', async function () {
         const rows = byId(await listProject('me', PROJECT));
         assert.equal(rows.c1.person_name, null);
