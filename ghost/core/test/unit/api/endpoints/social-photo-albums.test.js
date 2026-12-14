@@ -368,6 +368,18 @@ describe('Social photo albums endpoint', function () {
                 });
             }
 
+            it('非公開のグループ（家族）のプロジェクトを読めない Super Editor は 404（読む判定が先）', async function () {
+                const added = await api.add.query(staff(FAM_OWNER, body(project(PROJECT_FAMILY))));
+                await rejects(api.destroy.query(staff(SUPER, {}, {id: added.id})), 'NotFoundError');
+                assert.equal(await exists(added.id), true);
+            });
+
+            it('管理者でない作った人（Author）は自分のアルバムを消せる', async function () {
+                const added = await api.add.query(staff(FAM_OWNER, body(project(PROJECT_FAMILY))));
+                await api.destroy.query(staff(FAM_OWNER, {}, {id: added.id}));
+                assert.equal(await exists(added.id), false);
+            });
+
             it('見られない人は 404・見られるが作った人でない人は 403', async function () {
                 const added = await api.add.query(staff(FAM_OWNER, body(project(PROJECT_FAMILY))));
                 await rejects(api.destroy.query(staff(OUTSIDER, {}, {id: added.id})), 'NotFoundError');

@@ -256,7 +256,10 @@ const loadForChange = async (frame) => {
 
 /**
  * 消せる行を返す。家族・イベントは直せる人（loadForChange と同じ）。
- * プロジェクトは作った人か管理できる人だけ（2026-12-14 の決め）: 見られない人には 404、ほかは 403。
+ * プロジェクトは作った人か管理できる人だけ（2026-12-14 の決め）。読む順:
+ * 1. プロジェクトを見られない人には 404（あることを知らせない）。管理できる人（Super Editor）でも、
+ *    非公開のグループのプロジェクトを見られなければ 404。システム管理者は getProjectVisibility が admin なので通る。
+ * 2. 見られる人のうち、作った人か管理できる人だけが消せる。ほか（プロジェクトを直せるだけの人も）は 403。
  */
 const loadForDelete = async (frame) => {
     const userId = requireUser(frame);
@@ -265,11 +268,11 @@ const loadForDelete = async (frame) => {
         return (await loadForChange(frame)).row;
     }
     const cache = newCache();
-    if (isOwner(row, userId) || await isEventManager(cache, userId)) {
-        return row;
-    }
     if (!(await canRead(cache, row, userId))) {
         throw new errors.NotFoundError({message: message.notFound});
+    }
+    if (isOwner(row, userId) || await isEventManager(cache, userId)) {
+        return row;
     }
     throw new errors.NoPermissionError({message: message.noPermission});
 };
