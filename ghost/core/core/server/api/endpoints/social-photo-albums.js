@@ -379,18 +379,26 @@ const assertCalendarPhotos = async (album, text, viewable) => {
 
 /**
  * 直すときに写真の数を確かめ直すか。content を送ってきて、前の content と比べて型（template）か
- * 写真の id の並びが変わったときだけ。名前だけ保存（front の renameOnly は保存済みの content の題名だけを替えて送る）・
+ * 写真の並び（写真の id と元 postId の組）が変わったときだけ。id の無い写真が 1 枚でもあれば、変わったものとする
+ * （同じ写真か見分けられない）。名前だけ保存（front の renameOnly は保存済みの content の題名だけを替えて送る）・
  * 文字や形の選び直しでは確かめない（前に保存した 11 枚のカレンダーの名前を変えられるように）。
  */
+const photoKeys = (text) => {
+    const photos = albumJobs.parseContent(text)?.photos;
+    return (Array.isArray(photos) ? photos.filter(photo => photo && typeof photo === 'object') : [])
+        .map(photo => ({id: String(photo.id ?? ''), postId: String(photo.postId ?? '')}));
+};
+
 const photosOrTemplateChanged = (before, after) => {
-    const previous = albumJobs.parseContent(before) || {};
-    const next = albumJobs.parseContent(after) || {};
-    if (previous.template !== next.template) {
+    if (albumJobs.parseContent(before)?.template !== albumJobs.parseContent(after)?.template) {
         return true;
     }
-    const a = albumJobs.photosOfContent(before).photoIds;
-    const b = albumJobs.photosOfContent(after).photoIds;
-    return a.length !== b.length || a.some((id, i) => id !== b[i]);
+    const a = photoKeys(before);
+    const b = photoKeys(after);
+    if (b.some(photo => !photo.id)) {
+        return true;
+    }
+    return a.length !== b.length || a.some((photo, i) => photo.id !== b[i].id || photo.postId !== b[i].postId);
 };
 
 /** event_published の値（真偽だけ）。 */

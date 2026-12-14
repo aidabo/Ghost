@@ -937,6 +937,26 @@ describe('Social photo albums endpoint', function () {
                 await rejectsShort(edit(FAM_OWNER, id, {content: calendar([...list].reverse())}), 1);
             });
 
+            it('edit: 写真の id を保ったまま元の Post を見られないもの（下書き・ほかの家族・gallery:）に替えると 422', async function () {
+                const album = await api.add.query(staff(FAM_OWNER, body(calendarAlbum(calPhotos(12)))));
+                const swap = postId => calPhotos(12).map((photo, i) => (i === 11 ? {...photo, postId} : photo));
+                await rejectsShort(edit(FAM_OWNER, album.id, {content: calendar(swap(POST_DRAFT))}), 1);
+                await rejectsShort(edit(FAM_OWNER, album.id, {content: calendar(swap(POST_OTHER_FAMILY))}), 1);
+                await rejectsShort(edit(FAM_OWNER, album.id, {content: calendar(swap('gallery:aaaaaaaaaaaaaaaaaaaaab01'))}), 1);
+                assert.ok(JSON.parse((await database('social_photo_albums').where({id: album.id}).first()).content).photos.every(photo => photo.postId === POST_A));
+            });
+
+            it('edit: id の無い写真があれば、前と同じ形でも確かめる', async function () {
+                const list = calPhotos(11).map(photo => ({url: photo.url, postId: photo.postId}));
+                const id = await insertShortCalendar(list);
+                await rejectsShort(edit(FAM_OWNER, id, {content: calendar(list, {title: '新しい名前'})}), 1);
+                // id のある 11 枚の名前だけ保存は今どおり通る
+                const withIds = calPhotos(11);
+                await database('social_photo_albums').where({id}).update({content: JSON.stringify(calendar(withIds))});
+                const renamed = await edit(FAM_OWNER, id, {title: '新しい名前', content: JSON.stringify(calendar(withIds, {title: '新しい名前'}))});
+                assert.equal(renamed.title, '新しい名前');
+            });
+
             it('ほかの型は 1 枚でも今どおり（add・edit・pdf-job）', async function () {
                 const album = await api.add.query(staff(FAM_OWNER, body(family({content: {template: 'classic', photos: calPhotos(1)}}))));
                 await edit(FAM_OWNER, album.id, {content: {template: 'nenpyo', photos: calPhotos(1)}});
