@@ -267,6 +267,25 @@ describe('photo-album-jobs: filterContentForPosts', function () {
         assert.deepEqual(result.calendar, calendar);
     });
 
+    it('1 枚カレンダーの背景の写真: 見られる写真なら残す、外した写真なら calendar から外す（ほかの欄は残す）', function () {
+        const photos = [{id: `${A}:0`, url: 'u', postId: A}, {id: `${B}:0`, url: 'v', postId: B}];
+        const calendar = {year: 2027, startMonth: 1, holidays: 'jp', theme: 'photo'};
+        const kept = filter({template: 'calendar-sheet', calendar: {...calendar, backgroundPhotoId: `${A}:0`}, photos}, [A]);
+        assert.deepEqual(kept.calendar, {...calendar, backgroundPhotoId: `${A}:0`});
+        const dropped = filter({template: 'calendar-sheet', calendar: {...calendar, backgroundPhotoId: `${B}:0`}, photos}, [A]);
+        assert.deepEqual(dropped.calendar, calendar);
+        const unknown = filter({template: 'calendar-sheet', calendar: {...calendar, backgroundPhotoId: 'x'}, photos}, [A, B]);
+        assert.deepEqual(unknown.calendar, calendar);
+    });
+
+    it('calendar が無い・形が違うときも落ちない（そのまま返す）', function () {
+        const photos = [{id: `${A}:0`, url: 'u', postId: A}];
+        assert.equal(filter({template: 'calendar-sheet', photos}, [A]).calendar, undefined);
+        assert.equal(filter({template: 'calendar-sheet', calendar: null, photos}, [A]).calendar, null);
+        assert.deepEqual(filter({template: 'calendar-sheet', calendar: [1], photos}, [A]).calendar, [1]);
+        assert.equal(filter({template: 'calendar-sheet', calendar: 'x', photos}, [A]).calendar, 'x');
+    });
+
     it('calendarShortage: calendar と calendar-sheet だけ数える（ほかの型は 0）', function () {
         const text = template => JSON.stringify({template, photos: [{id: `${A}:0`, url: 'u', postId: A}, {id: `${B}:0`, url: 'v', postId: B}]});
         assert.equal(albumJobs.calendarShortage(text('calendar'), new Set([A, B])), 10);
