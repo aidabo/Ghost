@@ -29,7 +29,8 @@ const albumZoom = require('./utils/album-zoom');
 
 const TABLE = 'social_photo_albums';
 const KINDS = new Set(['book', 'poster']);
-const PAPERS = new Set(['a4-landscape', 'a4-portrait', 'a5-landscape', 'a5-portrait', 'a3-landscape', 'a3-portrait', 'a2-landscape', 'a2-portrait']);
+// B5（JIS 182×257mm）・A6 は冊子の小さい紙（front の memory-album-plan §14.2）
+const PAPERS = new Set(['a4-landscape', 'a4-portrait', 'a5-landscape', 'a5-portrait', 'b5-landscape', 'b5-portrait', 'a6-landscape', 'a6-portrait', 'a3-landscape', 'a3-portrait', 'a2-landscape', 'a2-portrait']);
 const CLIENT_STATUS = 'draft';
 // イベントのタグは slug が `event-` で始まるもの（2026-12-07 17:44 の決め。front の
 // apps/host/src/lib/quickpost/eventTags.ts の EVENT_SLUG_PREFIX・docs/planning/event-page-plan.md §3）。
