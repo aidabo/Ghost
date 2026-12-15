@@ -212,6 +212,12 @@ const filterContentForPosts = (text, allowedPostIds) => {
     if (!photoIds.has(String(content.coverPhotoId || ''))) {
         delete filtered.coverPhotoId;
     }
+    // 1 枚カレンダーの背景の写真（album-calendar-plan §11.4）も、外した写真なら外す（表紙と同じ。ほかの calendar の欄は残す）
+    const calendar = filtered.calendar;
+    if (calendar && typeof calendar === 'object' && !Array.isArray(calendar) && calendar.backgroundPhotoId !== undefined && !photoIds.has(String(calendar.backgroundPhotoId || ''))) {
+        const {backgroundPhotoId, ...rest} = calendar; // eslint-disable-line no-unused-vars
+        filtered.calendar = rest;
+    }
     return JSON.stringify(filtered);
 };
 
