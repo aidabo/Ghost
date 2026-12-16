@@ -439,6 +439,16 @@ describe('Social photo albums endpoint', function () {
         assert.equal(edited.paper, 'a2-portrait');
     });
 
+    it('B5・A6（冊子の小さい紙）も受ける', async function () {
+        const added = await api.add.query(staff(FAM_OWNER, body(family({template: 'futsuu', paper: 'b5-portrait'}))));
+        assert.equal(added.paper, 'b5-portrait');
+        for (const paper of ['b5-landscape', 'a6-portrait', 'a6-landscape']) {
+            const edited = await api.edit.query(staff(FAM_OWNER, body({paper}), {id: added.id}));
+            assert.equal(edited.paper, paper);
+        }
+        await rejects(api.add.query(staff(FAM_OWNER, body(family({paper: 'b4-portrait'})))), 'ValidationError');
+    });
+
     it('欄の形（kind・paper・template・title）', async function () {
         await rejects(api.add.query(staff(FAM_OWNER, body(family({kind: 'album'})))), 'ValidationError');
         await rejects(api.add.query(staff(FAM_OWNER, body(family({paper: 'letter'})))), 'ValidationError');

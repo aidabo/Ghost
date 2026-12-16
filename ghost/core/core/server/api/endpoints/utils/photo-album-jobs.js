@@ -184,7 +184,8 @@ const viewableSourceIds = async (knex, album, sourceIds) => {
 
 // 写真・Post 以外で、絞った content に残す欄（front の lib/album/content.ts の AlbumContent）。
 // calendar はカレンダーの型の年・始まりの月・祝日・記念の日（album-calendar-plan §2。無いと PDF が既定の年になる）
-const CONTENT_FIELDS = ['version', 'template', 'paper', 'look', 'seed', 'title', 'subtitle', 'backCoverText', 'captionAll', 'coverPhotoId', 'calendar'];
+// photoShape は写真の形（丸・ビックバンなど。memory-album-plan §14.3。無いと PDF だけ四角になる）
+const CONTENT_FIELDS = ['version', 'template', 'paper', 'look', 'seed', 'title', 'subtitle', 'backCoverText', 'captionAll', 'coverPhotoId', 'calendar', 'photoShape'];
 
 /**
  * 印刷用のページに渡す content（JSON の文字）を、見られる出どころ（Post の id・`gallery:<id>`）の写真だけに絞る。

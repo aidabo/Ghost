@@ -261,6 +261,12 @@ describe('photo-album-jobs: filterContentForPosts', function () {
         assert.deepEqual(result.pageOverrides, [{startPhotoId: `${A}:0`, layout: 'two', photoIds: [`${A}:0`]}]);
     });
 
+    it('写真の形（photoShape）は残す（見るだけの人と PDF でも形が同じ）', function () {
+        const result = filter({template: 'futsuu', photoShape: 'burst', photos: [{id: `${A}:0`, url: 'u', postId: A}]}, [A]);
+        assert.equal(result.photoShape, 'burst');
+        assert.equal('photoShape' in filter({template: 'futsuu', photos: []}, [A]), false);
+    });
+
     it('カレンダーの欄（calendar: 年・始まりの月・祝日・記念の日）は残す', function () {
         const calendar = {year: 2027, startMonth: 4, holidays: 'jp', markDate: '2027-05-03'};
         const result = filter({template: 'calendar', calendar, photos: [{id: `${A}:0`, url: 'u', postId: A}]}, [A]);
