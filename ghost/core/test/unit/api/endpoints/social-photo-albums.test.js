@@ -34,6 +34,8 @@ const ROLES = {
 const FAMILY = 'bbbbbbbbbbbbbbbbbbbbbbb1';
 const OTHER_FAMILY = 'bbbbbbbbbbbbbbbbbbbbbbb2';
 const PUBLIC_GROUP = 'bbbbbbbbbbbbbbbbbbbbbbb3';
+const CLUB = 'bbbbbbbbbbbbbbbbbbbbbbb4'; // 公開でないグループ（private）。AUTHOR だけがメンバー
+const CLUB_EVENT_TAG = 'eeeeeeeeeeeeeeeeeeeeeee8'; // CLUB のイベント（tags.group_id）
 const EVENT_TAG = 'eeeeeeeeeeeeeeeeeeeeeee1';
 const PLAIN_TAG = 'eeeeeeeeeeeeeeeeeeeeeee2';
 const OLD_HASH_EVENT_TAG = 'eeeeeeeeeeeeeeeeeeeeeee7';
@@ -114,19 +116,21 @@ describe('Social photo albums endpoint', function () {
 
         const now = '2026-01-01 00:00:00';
         const group = (id, type) => ({id, creator_id: FAM_OWNER, group_name: id, type, status: 'active', created_at: now, updated_at: now, created_by: FAM_OWNER});
-        await database('social_groups').insert([group(FAMILY, 'family'), group(OTHER_FAMILY, 'family'), group(PUBLIC_GROUP, 'public')]);
+        await database('social_groups').insert([group(FAMILY, 'family'), group(OTHER_FAMILY, 'family'), group(PUBLIC_GROUP, 'public'), group(CLUB, 'private')]);
         const member = (n, groupId, userId) => ({id: `fffffffffffffffffffffff${n}`, group_id: groupId, user_id: userId, status: 'active', role_id: 'r', created_at: now, created_by: FAM_OWNER});
         await database('social_group_members').insert([
             member(1, FAMILY, FAM_OWNER),
             member(2, FAMILY, FAM_MEMBER),
-            member(3, PUBLIC_GROUP, FAM_OWNER)
+            member(3, PUBLIC_GROUP, FAM_OWNER),
+            member(4, CLUB, AUTHOR)
         ]);
         await database('tags').insert([
             // イベントのタグの形（front の eventTags.ts）: 名前は自由・# は付けない、slug は event-
             {id: EVENT_TAG, name: '夏祭り', slug: 'event-summer-2026', visibility: 'public', created_at: now, created_by: ADMIN},
             // 前の形（#event- の名前・hash-event- の slug）。2026-12-07 の決めで互換で残さない
             {id: OLD_HASH_EVENT_TAG, name: '#event-cruise', slug: 'hash-event-cruise-2026-12', visibility: 'internal', created_at: now, created_by: ADMIN},
-            {id: PLAIN_TAG, name: '旅行', slug: 'travel', visibility: 'public', created_at: now, created_by: ADMIN}
+            {id: PLAIN_TAG, name: '旅行', slug: 'travel', visibility: 'public', created_at: now, created_by: ADMIN},
+            {id: CLUB_EVENT_TAG, name: '会の旅', slug: 'event-club-trip', visibility: 'public', group_id: CLUB, created_at: now, created_by: ADMIN}
         ]);
         const proj = (id, userId, groupId) => ({id, name: id, user_id: userId, group_id: groupId, status: 'draft', created_at: now, created_by: userId, updated_at: now, updated_by: userId});
         await database('social_ai_projects').insert([
@@ -315,6 +319,77 @@ describe('Social photo albums endpoint', function () {
             await rejects(api.add.query(staff(FAM_OWNER, body(family({event_published: true})))), 'ValidationError');
             const added = await api.add.query(staff(FAM_OWNER, body(family())));
             await rejects(api.edit.query(staff(FAM_OWNER, body({event_published: true}), {id: added.id})), 'ValidationError');
+        });
+    });
+
+    describe('グループのイベント（タグに group_id。memory-album-plan §12 の 11b）', function () {
+        const clubEvent = (extra = {}) => event({event_tag_id: CLUB_EVENT_TAG, title: '会の旅', ...extra});
+        const MEMBER_ROW = 'fffffffffffffffffffffff4';
+
+        afterEach(async function () {
+            // メンバーをやめた試験の後に戻す
+            await database('social_group_members').where({id: MEMBER_ROW}).update({status: 'active'});
+        });
+
+        it('作れるのはそのグループに書ける人だけ（グループの外の Editor・Super Editor には 404。Administrator は通る）', async function () {
+            assert.equal((await api.add.query(staff(AUTHOR, body(clubEvent())))).event_tag_id, CLUB_EVENT_TAG);
+            assert.equal((await api.add.query(staff(ADMIN, body(clubEvent({event_published: true}))))).event_published, true);
+            for (const user of [EDITOR, SUPER]) {
+                await rejects(api.add.query(staff(user, body(clubEvent()))), 'NotFoundError');
+            }
+            assert.equal((await database('social_photo_albums')).length, 2);
+        });
+
+        it('載せたアルバムでも、読めるのはメンバーと Administrator だけ（ほかのスタッフ・ログインなしは 404。pdf も）', async function () {
+            const shown = await api.add.query(staff(ADMIN, body(clubEvent({event_published: true}))));
+            for (const user of [AUTHOR, ADMIN]) {
+                const read = await api.read.query(staff(user, {id: shown.id}));
+                assert.equal(read.group_type, 'private');
+                assert.equal(read.event_group_id, CLUB);
+                assert.equal((await api.pdf.query(staff(user, {id: shown.id}))).album_id, shown.id);
+            }
+            for (const user of [EDITOR, SUPER, FAM_OWNER, null]) {
+                await rejects(api.read.query(staff(user, {id: shown.id})), 'NotFoundError');
+                await rejects(api.pdf.query(staff(user, {id: shown.id})), 'NotFoundError');
+            }
+            // グループの無いイベントは今までどおり group_type なし
+            const open = await api.add.query(staff(SUPER, body(event({event_published: true}))));
+            assert.equal((await api.read.query(staff(EDITOR, {id: open.id}))).group_type, null);
+        });
+
+        it('browse: ログインなしの一覧は空。ログインした一覧はメンバーにだけ出る', async function () {
+            const shown = await api.add.query(staff(ADMIN, body(clubEvent({event_published: true}))));
+            assert.deepEqual((await api.browse.query(staff(null, {}, {event_tag_id: CLUB_EVENT_TAG}))).data, []);
+            const ids = async user => (await api.browse.query(staff(user, {}, {event_tag_id: CLUB_EVENT_TAG}))).data.map(row => row.id);
+            assert.deepEqual(await ids(AUTHOR), [shown.id]);
+            assert.deepEqual(await ids(ADMIN), [shown.id]);
+            assert.deepEqual(await ids(EDITOR), []);
+            assert.deepEqual(await ids(SUPER), []);
+        });
+
+        it('作った人もメンバーでなくなれば、読む・直す・消すことはできない（404）', async function () {
+            const mine = await api.add.query(staff(AUTHOR, body(clubEvent())));
+            await database('social_group_members').where({id: MEMBER_ROW}).update({status: 'disabled'});
+            await rejects(api.read.query(staff(AUTHOR, {id: mine.id})), 'NotFoundError');
+            await rejects(api.edit.query(staff(AUTHOR, body({title: 'x'}), {id: mine.id})), 'NotFoundError');
+            await rejects(api.destroy.query(staff(AUTHOR, {}, {id: mine.id})), 'NotFoundError');
+            // Administrator は今までどおり
+            assert.equal((await api.read.query(staff(ADMIN, {id: mine.id}))).id, mine.id);
+        });
+
+        it('写真の元は、そのグループの Post だけ（公開の Post・ほかのグループの Post は入れない）', async function () {
+            const now = '2026-12-01 00:00:00';
+            const post = (id, extra = {}) => ({id, uuid: id, title: id, slug: id, type: 'post', status: 'published', visibility: 'public', public_post: false, email_recipient_filter: 'all', created_at: now, created_by: ADMIN, ...extra});
+            const CLUB_POST = 'ddddddddddddddddddddddd3';
+            const OPEN_POST = 'ddddddddddddddddddddddd4';
+            const FAMILY_POST = 'ddddddddddddddddddddddd5';
+            await database('posts').insert([post(CLUB_POST, {group_id: CLUB}), post(OPEN_POST, {public_post: true}), post(FAMILY_POST, {group_id: FAMILY})]);
+            await database('posts_tags').insert([CLUB_POST, OPEN_POST, FAMILY_POST].map((postId, n) => ({id: `ffffffffffffffffffffff${n}c`, post_id: postId, tag_id: CLUB_EVENT_TAG, sort_order: 0})));
+            const content = JSON.stringify({photos: [CLUB_POST, OPEN_POST, FAMILY_POST].map((postId, n) => ({id: `p${n}`, url: `https://x/${n}.jpg`, postId}))});
+            const shown = await api.add.query(staff(ADMIN, body(clubEvent({event_published: true, content}))));
+            const read = await api.read.query(staff(AUTHOR, {id: shown.id}));
+            assert.deepEqual(JSON.parse(read.content).photos.map(photo => photo.postId), [CLUB_POST]);
+            await database('posts_tags').del();
         });
     });
 

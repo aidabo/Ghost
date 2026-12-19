@@ -16,6 +16,11 @@ const albumZoom = require('./utils/album-zoom');
 //     載せた（event_published）アルバムはだれでも読める。この口は authAdminApi の後ろなので、
 //     ログインなしで読む道は front の host の route が integration の鍵で呼ぶ（PR 6）。user が無くても
 //     read・pdf は判定を通し、browse は event_tag_id を付けたときだけ載せたアルバムを返す。
+//   グループのイベント（イベントのタグに group_id。公開でないグループだけ。front docs/planning/event-group-plan.md・
+//     memory-album-plan §12 の 11b）: 上の決まりに加えて、そのグループを読める人（メンバー。グループの外の
+//     スタッフは Administrator / Owner だけ。canAccessGroup）だけが見る・直す・作る。ログインなしの道
+//     （browse・read・pdf の user なし）には出さない（一覧は空・read と pdf は 404）。行にグループの欄は持たず、
+//     タグの group_id を読む（タグを使ったアルバムがあればタグのグループは変えられない: models/tag.js の groupLocked）。
 //   プロジェクト: プロジェクトを見られる人が読む・直せる人が作る・直す（social-ai-projects と同じ判定）。
 //     消すのは作った人か管理できる人（EVENT_MANAGER_ROLES）だけ（2026-12-14 の決め）。プロジェクトを直せるだけの人は 403。
 // - pdf_key・video_key・状態 rendering / ready / stale は後のジョブが書く。ここからは変えられない。
@@ -100,7 +105,7 @@ const findAlbum = async (id) => {
 };
 
 // 1 回の要求の中で、同じ人・同じグループ・同じプロジェクトを何度も読まない（一覧で使う）。
-const newCache = () => ({groups: new Map(), projects: new Map(), eventManager: null});
+const newCache = () => ({groups: new Map(), projects: new Map(), eventGroups: new Map(), eventManager: null});
 
 const loadGroup = async (cache, groupId) => {
     if (!cache.groups.has(groupId)) {
@@ -127,6 +132,22 @@ const loadProject = async (cache, projectId) => {
         cache.projects.set(projectId, row || null);
     }
     return cache.projects.get(projectId);
+};
+
+/** イベントのタグのグループ（tags.group_id。無い・タグが無いなら null＝グループの無いイベント） */
+const eventGroupOf = async (cache, tagId) => {
+    const key = String(tagId || '');
+    if (!cache.eventGroups.has(key)) {
+        const tag = isId(key) ? await models.Base.knex('tags').where({id: key}).first('group_id') : null;
+        cache.eventGroups.set(key, (tag && tag.group_id) || null);
+    }
+    return cache.eventGroups.get(key);
+};
+
+/** グループのイベントなら、そのグループを mode で使えるか。グループの無いイベントは真 */
+const canUseEventGroup = async (cache, tagId, userId, mode) => {
+    const groupId = await eventGroupOf(cache, tagId);
+    return !groupId || canAccessGroup(cache, groupId, userId, mode);
 };
 
 const isEventManager = async (cache, userId) => {
@@ -164,6 +185,9 @@ const canRead = async (cache, row, userId) => {
         return isOwner(row, userId) || canAccessGroup(cache, row.group_id, userId, 'read');
     }
     if (row.event_tag_id) {
+        if (!(await canUseEventGroup(cache, row.event_tag_id, userId, 'read'))) {
+            return false;
+        }
         return Boolean(row.event_published) || isOwner(row, userId) || isEventManager(cache, userId);
     }
     if (row.project_id) {
@@ -177,6 +201,9 @@ const canWrite = async (cache, row, userId) => {
         return isOwner(row, userId) && canAccessGroup(cache, row.group_id, userId, 'write');
     }
     if (row.event_tag_id) {
+        if (!(await canUseEventGroup(cache, row.event_tag_id, userId, 'write'))) {
+            return false;
+        }
         return isOwner(row, userId) || isEventManager(cache, userId);
     }
     if (row.project_id) {
@@ -228,12 +255,22 @@ const formatPublicAlbum = (row, viewable) => ({
     updated_at: row.updated_at
 });
 
+/**
+ * イベントのアルバムのグループ（ログインした人にだけ返す。front の共有ボタンが group_type で
+ * 「グループのメンバーに送る」・?shared=member を選ぶ）。グループの無いイベント・ほかの範囲は null。
+ */
+const eventGroupFields = async (cache, row) => {
+    const groupId = row.event_tag_id ? await eventGroupOf(cache, row.event_tag_id) : null;
+    const group = groupId ? await loadGroup(cache, groupId) : null;
+    return {event_group_id: groupId, group_type: group ? String(group.get('type') || '') || null : null};
+};
+
 const formatAlbumFor = async (cache, row, userId) => {
     if (!userId) {
         const {sourceIds} = albumJobs.photosOfContent(row.content);
         return formatPublicAlbum(row, await albumJobs.viewableSourceIds(models.Base.knex, row, sourceIds));
     }
-    const album = formatAlbum(row);
+    const album = {...formatAlbum(row), ...await eventGroupFields(cache, row)};
     if (await canWrite(cache, row, userId)) {
         return album;
     }
@@ -432,8 +469,9 @@ const resolveScope = async (payload, userId, cache) => {
         if (!(await staffScope.canMakeEventAlbum(userId))) {
             throw new errors.NoPermissionError({message: message.eventAlbumMakerRequired});
         }
-        const tag = await models.Base.knex('tags').where({id}).first('id', 'slug');
-        if (!tag) {
+        const tag = await models.Base.knex('tags').where({id}).first('id', 'slug', 'group_id');
+        // グループのイベントは、そのグループに書ける人だけ（ほかには、あることを知らせない）
+        if (!tag || (tag.group_id && !(await canAccessGroup(cache, tag.group_id, userId, 'write')))) {
             throw new errors.NotFoundError({message: message.tagNotFound});
         }
         if (!String(tag.slug || '').startsWith(EVENT_TAG_PREFIX)) {
@@ -469,6 +507,10 @@ const browsePublishedEvent = async (frame) => {
     }
     if (!isId(eventTagId)) {
         throw new errors.ValidationError({message: 'event_tag_id must be an id.'});
+    }
+    // グループのイベントのアルバムは、ログインなしには出さない（メンバーはクッキーの道で読む）
+    if (await eventGroupOf(newCache(), eventTagId)) {
+        return {data: [], meta: {count: 0}};
     }
     const rows = await models.Base.knex(TABLE)
         .where({event_tag_id: eventTagId, event_published: true})
