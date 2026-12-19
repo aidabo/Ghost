@@ -80,7 +80,7 @@ describe('Unit: models/tag group_id', function () {
         const knex = fakeKnex({social_groups: {id: 'g2'}});
         const tag = existingTag({id: 't1', group_id: 'g1'}, 'g2');
         await save(tag, knex);
-        knex.calls.map(c => c.table).sort().should.eql(['posts_tags', 'social_components', 'social_groups']);
+        knex.calls.map(c => c.table).sort().should.eql(['posts_tags', 'social_components', 'social_groups', 'social_photo_albums']);
     });
 
     it('refuses to change the group once a post uses the tag', async function () {
@@ -94,6 +94,14 @@ describe('Unit: models/tag group_id', function () {
     it('refuses to make it public once a page uses the tag', async function () {
         const knex = fakeKnex({social_components: {id: 'c1'}});
         const tag = existingTag({id: 't1', group_id: 'g1'}, null);
+        const err = await save(tag, knex).then(() => null, e => e);
+        should.exist(err);
+        (err instanceof errors.ValidationError).should.be.true();
+    });
+
+    it('refuses to change the group once an album uses the tag', async function () {
+        const knex = fakeKnex({social_groups: {id: 'g2'}, social_photo_albums: {id: 'a1'}});
+        const tag = existingTag({id: 't1', group_id: 'g1'}, 'g2');
         const err = await save(tag, knex).then(() => null, e => e);
         should.exist(err);
         (err instanceof errors.ValidationError).should.be.true();

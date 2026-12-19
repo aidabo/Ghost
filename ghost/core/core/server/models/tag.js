@@ -6,13 +6,14 @@ const urlUtils = require('../../shared/url-utils');
 const messages = {
     tagNotFound: 'Tag not found.',
     groupNotFound: 'The group for this tag was not found.',
-    groupLocked: 'The group of a tag cannot be changed after posts or pages use the tag.'
+    groupLocked: 'The group of a tag cannot be changed after posts, pages or albums use the tag.'
 };
 
 /**
  * イベントのタグの見られる範囲（tags.group_id。null＝公開）。jibunsee-react docs/planning/event-group-plan.md の G1・G10。
  * - 付けるグループは在ること
- * - そのタグを持つ Post・ページ（social_components.tag）が 1 つでもあれば、変えられない（今ある投稿の見える人が変わるため）
+ * - そのタグを持つ Post・ページ（social_components.tag）・思い出アルバム（social_photo_albums.event_tag_id）が
+ *   1 つでもあれば、変えられない（今ある投稿・アルバムの見える人が変わるため）
  */
 async function checkGroupChange(tag, options) {
     const groupId = tag.get('group_id') || null;
@@ -28,11 +29,12 @@ async function checkGroupChange(tag, options) {
     if (tag.isNew() || !tag.id) {
         return;
     }
-    const [posts, pages] = await Promise.all([
+    const [posts, pages, albums] = await Promise.all([
         knex('posts_tags').where('tag_id', tag.id).first('id'),
-        knex('social_components').where('tag', tag.id).first('id')
+        knex('social_components').where('tag', tag.id).first('id'),
+        knex('social_photo_albums').where('event_tag_id', tag.id).first('id')
     ]);
-    if (posts || pages) {
+    if (posts || pages || albums) {
         throw new errors.ValidationError({message: tpl(messages.groupLocked), property: 'group_id'});
     }
 }
