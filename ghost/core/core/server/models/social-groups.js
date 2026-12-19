@@ -114,6 +114,19 @@ const SocialGroup = ghostBookshelf.Model.extend({
                 throw new errors.NoPermissionError({ message: `No permission for update archived group: ${group.id} not found.` });
             }
         }
+
+        // イベントのタグを持つグループは public にできない（public のグループの Post・ページは公開なので、
+        // 付いているタグ＝イベントの題が公開に出る。タグの側は models/tag.js が public のグループを断る。G15）
+        if (model.id && groupType === 'public' && model.hasChanged('type')) {
+            const knex = transacting || ghostBookshelf.knex;
+            const tag = await knex('tags').where('group_id', model.id).first('id');
+            if (tag) {
+                throw new errors.ValidationError({
+                    message: 'This group has event tags. A group with event tags cannot be public.',
+                    property: 'type'
+                });
+            }
+        }
     },
 
     enforcedFilters: function enforcedFilters(options) {

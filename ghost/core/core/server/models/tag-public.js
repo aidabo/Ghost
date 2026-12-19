@@ -12,15 +12,23 @@ const TagPublic = tag.Tag.extend({
         joinTable: 'posts_tags'
     }
 }, {
-    // findOne は enforcedFilters を通らないので、ここで外す。columns で group_id を読まないこともあるため、列は別に読む
+    // findOne は enforcedFilters を通らないので、ここで外す。columns を絞られても group_id は一緒に読む
+    // （出すときは Tag.toJSON が公開の口では group_id を消す）
     async findOne(data, unfilteredOptions = {}) {
-        const model = await tag.Tag.findOne.call(this, data, unfilteredOptions);
-        if (!model || !model.id) {
-            return model;
+        const options = {...unfilteredOptions};
+        if (options.columns) {
+            const columns = Array.isArray(options.columns) ? options.columns : String(options.columns).split(',');
+            options.columns = columns.includes('group_id') ? columns : [...columns, 'group_id'];
         }
-        const knex = unfilteredOptions.transacting || ghostBookshelf.knex;
-        const row = await knex('tags').where('id', model.id).first('group_id');
-        return row && row.group_id ? null : model;
+        const model = await tag.Tag.findOne.call(this, data, options);
+        return model && model.get('group_id') ? null : model;
+    },
+
+    // 公開の口のタグの数。一覧（findPage）と同じ道で filter と enforcedFilters（group_id:null）をかけて数える。
+    // （Tag.getCount は filter を bookshelf の count の列の名前に渡していたため、filter 付きは SQL のエラーだった）
+    async getCount(filter) {
+        const rows = await this.getFilteredCollectionQuery({filter: filter || undefined}).count({count: 'tags.id'});
+        return {count: Number((rows && rows[0] && rows[0].count) || 0)};
     }
 });
 
