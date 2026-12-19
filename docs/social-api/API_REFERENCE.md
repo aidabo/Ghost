@@ -558,7 +558,17 @@ All routes below are based on `custom-routes.js`.
 - migration family:
   - `ghost/core/core/server/data/migrations/versions/5.116/`
 
-## Recommended reading order
+## Tags: event scope (`tags.group_id`)
+
+- `tags.group_id` = who can see an event (the tag): a `social_groups.id`, or `null` = public. Plan: jibunsee-react `docs/planning/event-group-plan.md` (G1・G10).
+- Set it on `POST`/`PUT /ghost/api/admin/tags/` (Admin API). An empty string is stored as `null`.
+- Refused with `ValidationError` (`property: group_id`): a group that does not exist; changing it once a post (`posts_tags`), a page (`social_components.tag`) or an album (`social_photo_albums.event_tag_id`) uses the tag. Other fields can still be edited.
+- Refused with `NoPermissionError`: setting a group, or moving a tag away from a group, without `SocialGroup.canAccessGroup(..., 'write')` on that group (internal calls pass). A request without a signed-in user is refused.
+- Returned only to a signed-in staff user, internal calls and the Admin API key. `Tag.toJSON` drops it for the Content API key, public routes and calls without a context — also when a tag comes as a relation (`social_components.tag`, estate `tags`).
+- `GET /ghost/api/content/tags/` refuses a `filter` that mentions `group_id` (400).
+- Deleting a group moves its event tags to the Trash group, like its posts (never to `null`, which would make the event public).
+
+
 
 1. [README.md](./README.md)
 2. [API_REFERENCE.md](./API_REFERENCE.md)

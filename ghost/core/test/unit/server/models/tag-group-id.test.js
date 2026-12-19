@@ -115,6 +115,72 @@ describe('Unit: models/tag group_id', function () {
         knex.calls.should.eql([]);
     });
 
+    describe('write permission on the group', function () {
+        const asUser = {context: {user: 'u1'}};
+        async function saveAs(tag, knex, options) {
+            return tag.onSaving(tag, tag.attributes, Object.assign({transacting: knex}, options));
+        }
+        function stubGroups(allowedIds) {
+            sinon.stub(models.SocialGroup, 'findOne').callsFake(async ({id}) => ({id, get: () => id}));
+            return sinon.stub(models.SocialGroup, 'canAccessGroup').callsFake(async (group, userId, mode) => {
+                mode.should.eql('write');
+                return allowedIds.includes(group.id);
+            });
+        }
+
+        it('lets a user set a group they can write to', async function () {
+            const canAccess = stubGroups(['g1']);
+            const tag = models.Tag.forge({name: 'Cruise', slug: 'event-cruise', group_id: 'g1'});
+            await saveAs(tag, fakeKnex({social_groups: {id: 'g1'}}), asUser);
+            canAccess.calledOnce.should.be.true();
+        });
+
+        it('refuses a group the user cannot write to', async function () {
+            stubGroups([]);
+            const tag = models.Tag.forge({name: 'Cruise', slug: 'event-cruise', group_id: 'g1'});
+            const err = await saveAs(tag, fakeKnex({social_groups: {id: 'g1'}}), asUser).then(() => null, e => e);
+            (err instanceof errors.NoPermissionError).should.be.true();
+        });
+
+        it('refuses a request without a user', async function () {
+            stubGroups(['g1']);
+            const tag = models.Tag.forge({name: 'Cruise', slug: 'event-cruise', group_id: 'g1'});
+            const err = await saveAs(tag, fakeKnex({social_groups: {id: 'g1'}}), {context: {}}).then(() => null, e => e);
+            (err instanceof errors.NoPermissionError).should.be.true();
+        });
+
+        it('refuses making public a group event of a group the user cannot write to', async function () {
+            stubGroups(['g2']);
+            const tag = existingTag({id: 't1', group_id: 'g1'}, null);
+            const err = await saveAs(tag, fakeKnex({}), asUser).then(() => null, e => e);
+            (err instanceof errors.NoPermissionError).should.be.true();
+        });
+
+        it('does not ask about the group when only other fields change', async function () {
+            const canAccess = stubGroups([]);
+            const tag = existingTag({id: 't1', group_id: 'g1'}, 'g1');
+            tag.set('description', 'new');
+            await saveAs(tag, fakeKnex({}), asUser);
+            canAccess.called.should.be.false();
+        });
+    });
+
+    describe('toJSON', function () {
+        const json = options => models.Tag.forge({id: 't1', name: 'Cruise', slug: 'event-cruise', group_id: 'g1'}).toJSON(options);
+
+        it('shows group_id to a signed-in staff user, internal calls and the Admin API key', function () {
+            json({context: {user: 'u1'}}).group_id.should.eql('g1');
+            json({context: {internal: true}}).group_id.should.eql('g1');
+            json({context: {api_key: {id: 'k', type: 'admin'}}}).group_id.should.eql('g1');
+        });
+
+        it('hides group_id from the Content API key, public calls and calls without a context', function () {
+            should(json({context: {api_key: {id: 'k', type: 'content'}, public: true}}).group_id).be.undefined();
+            should(json({context: {public: true}}).group_id).be.undefined();
+            should(json().group_id).be.undefined();
+        });
+    });
+
     it('does not treat null and empty as a change', async function () {
         const knex = fakeKnex({posts_tags: {id: 'pt1'}});
         const tag = existingTag({id: 't1', group_id: null}, '');

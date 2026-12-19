@@ -8,10 +8,19 @@ const ALLOWED_INCLUDES = ['count.posts'];
 
 const messages = {
     tagNotFound: 'Tag not found.',
-    noPermission: 'You are not allowed to access tags in this group.'
+    noPermission: 'You are not allowed to access tags in this group.',
+    groupFilterNotAllowed: 'Filtering tags by group_id is not allowed here.'
 };
 
 const enforcePublicGroupAccess = async (frame) => {
+    // tags.group_id（イベントの見られる範囲）はログインなしの口では絞らせない（どのタグがどのグループのものかを知らせない）。
+    // option の group_id（Post の数を数えるグループ）は下で公開のグループだけ許す
+    if (/\bgroup_id\b/.test(String(frame.options?.filter || ''))) {
+        throw new errors.BadRequestError({
+            message: tpl(messages.groupFilterNotAllowed)
+        });
+    }
+
     const groupId = frame.options?.group_id || null;
     if (!groupId) {
         return;
