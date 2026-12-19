@@ -89,6 +89,8 @@ describe('Unit: models/tag group_id', function () {
         const err = await save(tag, knex).then(() => null, e => e);
         should.exist(err);
         (err instanceof errors.ValidationError).should.be.true();
+        err.property.should.eql('group_id');
+        err.message.should.match(/posts, pages or albums use the tag/);
     });
 
     it('refuses to make it public once a page uses the tag', async function () {
@@ -97,6 +99,8 @@ describe('Unit: models/tag group_id', function () {
         const err = await save(tag, knex).then(() => null, e => e);
         should.exist(err);
         (err instanceof errors.ValidationError).should.be.true();
+        err.property.should.eql('group_id');
+        err.message.should.match(/posts, pages or albums use the tag/);
     });
 
     it('refuses to change the group once an album uses the tag', async function () {
@@ -105,6 +109,8 @@ describe('Unit: models/tag group_id', function () {
         const err = await save(tag, knex).then(() => null, e => e);
         should.exist(err);
         (err instanceof errors.ValidationError).should.be.true();
+        err.property.should.eql('group_id');
+        err.message.should.match(/posts, pages or albums use the tag/);
     });
 
     it('does not check anything when other fields change', async function () {
