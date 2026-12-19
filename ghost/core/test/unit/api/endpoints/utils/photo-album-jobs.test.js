@@ -10,6 +10,7 @@ const FAMILY = 'bbbbbbbbbbbbbbbbbbbbbbb1';
 const OTHER_FAMILY = 'bbbbbbbbbbbbbbbbbbbbbbb2';
 const EVENT_TAG = 'eeeeeeeeeeeeeeeeeeeeeee1';
 const OTHER_TAG = 'eeeeeeeeeeeeeeeeeeeeeee2';
+const FAMILY_EVENT_TAG = 'eeeeeeeeeeeeeeeeeeeeeee3'; // グループのイベント（tags.group_id = FAMILY）
 const PROJECT = 'ccccccccccccccccccccccc1';
 const P_FAMILY = 'dddddddddddddddddddddd01';
 const P_OTHER_FAMILY = 'dddddddddddddddddddddd02';
@@ -26,7 +27,7 @@ describe('photo-album-jobs: viewablePostIds', function () {
 
     before(async function () {
         db = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
-        for (const table of ['posts', 'posts_tags', 'social_ai_projects', 'social_ai_project_links']) {
+        for (const table of ['tags', 'posts', 'posts_tags', 'social_ai_projects', 'social_ai_project_links']) {
             const columns = Object.fromEntries(Object.entries(schema[table])
                 .map(([key, value]) => [key, value && value.references ? {...value, references: undefined, cascadeDelete: undefined, setNullDelete: undefined} : value]));
             await commands.createTable(table, db, columns);
@@ -45,7 +46,12 @@ describe('photo-album-jobs: viewablePostIds', function () {
         ]);
         const tag = (n, postId, tagId) => ({id: `fffffffffffffffffffffff${n}`, post_id: postId, tag_id: tagId, sort_order: 0});
         await db('social_ai_projects').insert({id: PROJECT, name: 'p', status: 'draft', created_at: now, created_by: 'u', updated_at: now, updated_by: 'u'});
-        await db('posts_tags').insert([tag(1, P_EVENT_PUBLIC, EVENT_TAG), tag(2, P_EVENT_MEMBERS, EVENT_TAG), tag(3, P_PUBLIC_OTHER_TAG, OTHER_TAG), tag(4, P_EVENT_PRIVATE_GROUP, EVENT_TAG), tag(5, P_EVENT_PAGE, EVENT_TAG)]);
+        await db('tags').insert([
+            {id: EVENT_TAG, name: 'e', slug: 'event-e', visibility: 'public', created_at: now, created_by: 'u'},
+            {id: FAMILY_EVENT_TAG, name: 'f', slug: 'event-f', visibility: 'public', group_id: FAMILY, created_at: now, created_by: 'u'}
+        ]);
+        await db('posts_tags').insert([tag(1, P_EVENT_PUBLIC, EVENT_TAG), tag(2, P_EVENT_MEMBERS, EVENT_TAG), tag(3, P_PUBLIC_OTHER_TAG, OTHER_TAG), tag(4, P_EVENT_PRIVATE_GROUP, EVENT_TAG), tag(5, P_EVENT_PAGE, EVENT_TAG),
+            tag(6, P_FAMILY, FAMILY_EVENT_TAG), tag(7, P_OTHER_FAMILY, FAMILY_EVENT_TAG), tag(8, P_PUBLIC_NO_TAG, FAMILY_EVENT_TAG)]);
     });
 
     after(async function () {
@@ -61,6 +67,10 @@ describe('photo-album-jobs: viewablePostIds', function () {
 
     it('イベント: そのイベントのタグが付いただれでも読める Post だけ（タグの無い・別のタグ・非公開グループの Post・ページは入れない）', async function () {
         assert.deepEqual(await ids({event_tag_id: EVENT_TAG}), [P_EVENT_PUBLIC]);
+    });
+
+    it('グループのイベント: そのイベントのタグが付いた、そのグループの Post だけ（だれでも読める Post・ほかのグループの Post は入れない）', async function () {
+        assert.deepEqual(await ids({event_tag_id: FAMILY_EVENT_TAG}), [P_FAMILY]);
     });
 
     it('範囲の無いアルバム（壊れた行）・無いプロジェクトは何も読ませない', async function () {

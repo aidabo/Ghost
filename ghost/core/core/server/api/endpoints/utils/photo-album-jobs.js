@@ -78,6 +78,8 @@ const parseSourceIds = (value) => {
  * アルバムの範囲で、今も見られる Post の id（content に書かれた id を信じない。範囲の外は返さない）。
  * 家族: 同じ家族（posts.group_id）の公開済み。
  * イベント: そのイベントのタグ（posts_tags）が付いた、だれでも読める Post（utils/public-post.js と同じ欄）。
+ *   グループのイベント（タグに group_id）は、そのグループの Post（posts.group_id が同じ・type=post）。
+ *   アルバムを見られるのはそのグループを読める人だけ（social-photo-albums.js の canRead）。
  * プロジェクト: プロジェクトに入れた記事（social_ai_project_links の link_type=post）の公開済みで、
  *   グループの無い Post・プロジェクトと同じグループの Post・だれでも読める Post のどれか
  *   （ほかの家族・非公開グループの Post をリンクしても、プロジェクトの人には見せない）。
@@ -92,9 +94,15 @@ const viewablePostIds = async (knex, album, postIds) => {
     if (album.group_id && isId(album.group_id)) {
         query.where('posts.group_id', album.group_id);
     } else if (album.event_tag_id && isId(album.event_tag_id)) {
-        // だれでも読める Post（type=post・visibility=public・public_post=true）だけ。非公開グループの Post に
-        // event- のタグが付いていても入れない（載せたイベントのアルバムの PDF はだれでも開ける）
-        wherePubliclyReadablePost(query, 'posts', VIEWABLE_POST_STATUSES);
+        // グループの無いイベント: だれでも読める Post（type=post・visibility=public・public_post=true）だけ。非公開グループの
+        // Post に event- のタグが付いていても入れない（載せたイベントのアルバムの PDF はだれでも開ける）。
+        // グループのイベント: そのグループの Post だけ（アルバムはそのグループを読める人にしか見えない）
+        const tag = await knex('tags').where({id: album.event_tag_id}).first('group_id');
+        if (tag && tag.group_id) {
+            query.where('posts.type', 'post').where('posts.group_id', tag.group_id);
+        } else {
+            wherePubliclyReadablePost(query, 'posts', VIEWABLE_POST_STATUSES);
+        }
         query.whereIn('posts.id', function postsWithEventTag() {
             this.select('post_id').from('posts_tags').where('tag_id', album.event_tag_id);
         });
