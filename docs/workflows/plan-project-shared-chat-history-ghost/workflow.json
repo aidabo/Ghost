@@ -11,7 +11,11 @@
     "verification_matrix": "verification-matrix.md",
     "reviews": []
   },
-  "docs_pr": null,
+  "docs_pr": {
+    "number": 210,
+    "url": "https://github.com/aidabo/Ghost/pull/210",
+    "state": "open"
+  },
   "implementation_tasks": [
     "project-shared-chat-history-ghost"
   ],
