@@ -343,6 +343,9 @@ yarn knex-migrator migrate   # 手元の DB に当てる。そのあと Ghost �
 
 ## 注意
 
+- `ghost/core/.yalc/@tryghost/*`（`admin-api-schema` など）を直したら、**手元では `yarn install --check-files` をしてから Ghost を再起動する。**
+  version が同じだと yarn は `node_modules` のコピーを入れ替えず、古いスキーマのまま動く（例: タグの `group_id` が検証で黙って落ちる。
+  `test/unit/api/endpoints/utils/validators/input/tags-group-id.test.js` が落ちる）。本番イメージは毎回入れ直すので当たらない。
 - 本番イメージは上流の `ghost:5.116.2-alpine` に、`.docker/prd.Dockerfile` の `COPY` に書いたファイルだけを重ねて作る。
   **`COPY` に無い場所に足したファイルは本番に入らない。** 新しいフォルダやサービスを足したら Dockerfile も直す。
 - 本番の S3 adapter はイメージではなく、ホストの content ボリューム（`/var/lib/ghost/content` に mount）から読まれる。
