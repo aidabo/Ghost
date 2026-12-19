@@ -307,6 +307,8 @@ module.exports = {
         canonical_url: {type: 'string', maxlength: 2000, nullable: true},
         accent_color: {type: 'string', maxlength: 50, nullable: true},
         classification: {type: 'string', maxlength: 100, nullable: true},
+        // イベントのタグの見られる範囲: social_groups.id（null＝公開）。jibunsee-react docs/planning/event-group-plan.md G1
+        group_id: {type: 'string', maxlength: 24, nullable: true},
         created_at: {type: 'dateTime', nullable: false},
         created_by: {type: 'string', maxlength: 24, nullable: false},
         updated_at: {type: 'dateTime', nullable: true},

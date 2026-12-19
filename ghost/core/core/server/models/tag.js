@@ -4,8 +4,38 @@ const errors = require('@tryghost/errors');
 const urlUtils = require('../../shared/url-utils');
 
 const messages = {
-    tagNotFound: 'Tag not found.'
+    tagNotFound: 'Tag not found.',
+    groupNotFound: 'The group for this tag was not found.',
+    groupLocked: 'The group of a tag cannot be changed after posts or pages use the tag.'
 };
+
+/**
+ * イベントのタグの見られる範囲（tags.group_id。null＝公開）。jibunsee-react docs/planning/event-group-plan.md の G1・G10。
+ * - 付けるグループは在ること
+ * - そのタグを持つ Post・ページ（social_components.tag）が 1 つでもあれば、変えられない（今ある投稿の見える人が変わるため）
+ */
+async function checkGroupChange(tag, options) {
+    const groupId = tag.get('group_id') || null;
+    const knex = options.transacting || ghostBookshelf.knex;
+
+    if (groupId) {
+        const group = await knex('social_groups').where('id', groupId).first('id');
+        if (!group) {
+            throw new errors.ValidationError({message: tpl(messages.groupNotFound), property: 'group_id'});
+        }
+    }
+
+    if (tag.isNew() || !tag.id) {
+        return;
+    }
+    const [posts, pages] = await Promise.all([
+        knex('posts_tags').where('tag_id', tag.id).first('id'),
+        knex('social_components').where('tag', tag.id).first('id')
+    ]);
+    if (posts || pages) {
+        throw new errors.ValidationError({message: tpl(messages.groupLocked), property: 'group_id'});
+    }
+}
 
 let Tag;
 let Tags;
@@ -98,10 +128,20 @@ Tag = ghostBookshelf.Model.extend({
         model.emitChange('deleted', options);
     },
 
-    onSaving: function onSaving(newTag, attr, options) {
+    onSaving: async function onSaving(newTag, attr, options) {
         const self = this;
 
         ghostBookshelf.Model.prototype.onSaving.apply(this, arguments);
+
+        // 空文字は「公開」（null）にそろえる
+        if (this.get('group_id') === '') {
+            this.set('group_id', null);
+        }
+        const groupChanged = this.isNew() ? Boolean(this.get('group_id')) : this.hasChanged('group_id') &&
+            (this.get('group_id') || null) !== (this.previous('group_id') || null);
+        if (groupChanged) {
+            await checkGroupChange(this, options);
+        }
 
         // Support tag creation with `posts: [{..., tags: [{slug: 'new'}]}]`
         // In that situation we have a slug but no name so validation will fail

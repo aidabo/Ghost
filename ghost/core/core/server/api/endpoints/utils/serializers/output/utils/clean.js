@@ -4,6 +4,8 @@ const localUtils = require('../../../index');
 const tag = (attrs, frame) => {
     if (localUtils.isContentAPI(frame)) {
         delete attrs.created_at;
+        // イベントの見られる範囲のグループ（tags.group_id）はログインなしの口には出さない
+        delete attrs.group_id;
         delete attrs.updated_at;
 
         // We are standardising on returning null from the Content API for any empty values
