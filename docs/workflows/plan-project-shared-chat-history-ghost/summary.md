@@ -66,6 +66,24 @@ flowchart TD
   MG[("migration / backfill<br/>既存データを誤所属させない")] --> PCONV
 ```
 
+### 4. 同時送信時の扱い
+
+```mermaid
+sequenceDiagram
+  actor A as Member A
+  actor B as Member B
+  participant API as Ghost chat API
+  participant DB as social_ai_messages（append-only）
+  A->>API: add turn A（client_message_id）
+  B->>API: add turn B（client_message_id）
+  API->>DB: append turn A（server order）
+  API->>DB: append turn B（server order）
+  API-->>A: saved_message_ids
+  API-->>B: saved_message_ids
+  Note over A,B: 次回read/ポーリングで双方の履歴をIDで重複排除して表示
+```
+
+
 ## 仕様
 
 - 背景: /dashboard のマイホームは現在家族グループ専用で、familynews など年配の利用者向けに作られている。以前 /dashboard に家族・一般グループ・一般公開をすべて入れた画面は利用者にわかりにくいと言われ、2026-11-19 に家族専用へ整理された。QuickPost は既に一般公開・一般グループ・家族の宛先に対応している。一方、一般公開・一般グループのコンテンツも家族マイホームと同じ使い勝手で作成したい要望があり、上級者向けには project 単位でチャットしながら作業できる workspace（かつて project ページを再デザインしたが不評）が求められている。
@@ -125,8 +143,8 @@ flowchart TD
 
 ### 1. `project-shared-chat-history-ghost` — projectメンバー共有チャット履歴のGhost APIと認可
 
-- goal: 同一projectを開けるメンバーが、project内の会話履歴を共同で閲覧・継続できるproject-scoped chat contractを追加する。既存の個人/グループ会話と権限境界を維持する。
-- next action: social_ai_conversations、social_ai_projects、project membership認可、social-ai-chats APIを調査し、project_id scopeのmigration/API契約と後方互換性を設計・実装・検証する。既存Ghost checkoutの未追跡 ghost/core/content は変更しない。
+- goal: 同一projectを開けるメンバーが、project内の会話履歴を共同で閲覧・継続できるproject-scoped chat contractを追加する。既存の個人/グループ会話と権限境界を維持する。同時利用ではappend-only・安定順序・冪等キー・同時新規作成の扱いを保証する。
+- next action: social_ai_conversations、social_ai_projects、project membership認可、social-ai-chats APIを調査し、project_id scopeのmigration/API契約（append-only、安定順序、client_message_id等の冪等キー、同一conversation同時新規作成の扱い、既存データ互換）を設計・実装・検証する。既存Ghost checkoutの未追跡 ghost/core/content は変更しない。
 - agent: 未割当
 - status: docs / idle / ready
 - acceptance criteria:
@@ -136,3 +154,6 @@ flowchart TD
 - API/model/migrationのテストで同一project共有、project間分離、権限拒否、既存会話の互換を検証する
 - Ghost main worktreeの未追跡/既存変更を保持し、作業は専用worktreeで行う
 - 実装PRは作者以外のcross-reviewとテストを通過し、人がmergeする
+- 同じprojectの複数memberが同時にaddしても、両方のメッセージが欠落・重複なく保存され、サーバーが定めた安定順序で一覧できる
+- client_message_id等の冪等キーで同じメッセージの二重保存を防ぎ、同一conversationの同時新規作成でも重複やエラーにならない扱いが定義されている
+- 同時add・同一時刻add・二重送信・同一conversation同時作成をmigration/API/modelのテストで検証する

@@ -68,6 +68,24 @@ flowchart TD
   MG[("migration / backfill<br/>既存データを誤所属させない")] --> PCONV
 ```
 
+### 4. 同時送信時の扱い
+
+```mermaid
+sequenceDiagram
+  actor A as Member A
+  actor B as Member B
+  participant API as Ghost chat API
+  participant DB as social_ai_messages（append-only）
+  A->>API: add turn A（client_message_id）
+  B->>API: add turn B（client_message_id）
+  API->>DB: append turn A（server order）
+  API->>DB: append turn B（server order）
+  API-->>A: saved_message_ids
+  API-->>B: saved_message_ids
+  Note over A,B: 次回read/ポーリングで双方の履歴をIDで重複排除して表示
+```
+
+
 ## 目的
 
 本planの対象はGhost側のproject共有チャット履歴API・認可・migrationのみで、画面側はfront計画で扱う。project作業台で同一projectを開ける全メンバーが会話履歴を共有・継続できるよう、Ghostにproject-scoped chat API・model・migration・認可とテストを追加する。
@@ -80,3 +98,6 @@ flowchart TD
 - API/model/migrationのテストで同一project共有、project間分離、権限拒否、既存会話の互換を検証する
 - Ghost main worktreeの未追跡/既存変更を保持し、作業は専用worktreeで行う
 - 実装PRは作者以外のcross-reviewとテストを通過し、人がmergeする
+- 同じprojectの複数memberが同時にaddしても、両方のメッセージが欠落・重複なく保存され、サーバーが定めた安定順序で一覧できる
+- client_message_id等の冪等キーで同じメッセージの二重保存を防ぎ、同一conversationの同時新規作成でも重複やエラーにならない扱いが定義されている
+- 同時add・同一時刻add・二重送信・同一conversation同時作成をmigration/API/modelのテストで検証する
