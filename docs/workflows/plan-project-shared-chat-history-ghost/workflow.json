@@ -1,0 +1,20 @@
+{
+  "workflow_id": "plan-project-shared-chat-history-ghost",
+  "requirement_id": "interview-47ff0692-4fce-46c9-8bbe-6ec8262182aa",
+  "plan_id": "plan-project-shared-chat-history-ghost",
+  "stage": "plan_draft",
+  "owner": null,
+  "artifacts": {
+    "summary": "summary.md",
+    "plan": "plan.md",
+    "task_plan": "task-plan.md",
+    "verification_matrix": "verification-matrix.md",
+    "reviews": []
+  },
+  "docs_pr": null,
+  "implementation_tasks": [
+    "project-shared-chat-history-ghost"
+  ],
+  "next_action": "plan/task草案を完成させる",
+  "human_gate": "plan approve"
+}
