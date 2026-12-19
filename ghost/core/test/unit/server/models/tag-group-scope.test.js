@@ -80,14 +80,11 @@ describe('Unit: models/tag group scope of posts and pages', function () {
 
     describe('public tag read (findOne)', function () {
         const sinon = require('sinon');
-        const ghostBookshelf = require('../../../../core/server/models/base');
         afterEach(function () {
             sinon.restore();
         });
-        function stubRead(groupId) {
-            sinon.stub(models.Tag, 'findOne').resolves(models.Tag.forge({id: 't1', slug: 'event-cruise'}));
-            sinon.stub(ghostBookshelf, 'knex').callsFake(() => ({where: () => ({first: async () => ({group_id: groupId})})}));
-        }
+        const stubRead = groupId => sinon.stub(models.Tag, 'findOne').resolves(models.Tag.forge({id: 't1', slug: 'event-cruise', group_id: groupId}));
+
         it('does not find a group event tag', async function () {
             stubRead('g1');
             should(await models.TagPublic.findOne({slug: 'event-cruise'}, {context: {public: true}})).be.null();
@@ -95,6 +92,57 @@ describe('Unit: models/tag group scope of posts and pages', function () {
         it('finds a public tag', async function () {
             stubRead(null);
             (await models.TagPublic.findOne({slug: 'event-cruise'}, {context: {public: true}})).id.should.eql('t1');
+        });
+        it('reads group_id in the same query even when columns are narrowed', async function () {
+            const read = stubRead(null);
+            await models.TagPublic.findOne({slug: 'event-cruise'}, {columns: ['id', 'name']});
+            read.firstCall.args[1].columns.should.eql(['id', 'name', 'group_id']);
+            await models.TagPublic.findOne({slug: 'event-cruise'}, {columns: 'id,group_id'});
+            read.secondCall.args[1].columns.should.eql(['id', 'group_id']);
+        });
+    });
+
+    describe('bulk add tags (assertTagsOnPosts)', function () {
+        const {assertTagsOnPosts} = require('../../../../core/server/models/tag');
+        // knex('tags')…whereNotNull() はグループのタグを、knex('posts')…first() は「そのグループでない Post」を返す
+        function fakeKnex({groupTags, outsidePost}) {
+            const calls = [];
+            const knex = (table) => {
+                const qb = {
+                    select: () => qb,
+                    whereIn: (col, vals) => {
+                        calls.push([table, col, vals]);
+                        return qb;
+                    },
+                    whereNotNull: async () => groupTags,
+                    where: () => qb,
+                    first: async () => outsidePost
+                };
+                return qb;
+            };
+            return {knex, calls};
+        }
+
+        it('refuses when a target post is outside the tag group (public included)', async function () {
+            const {knex} = fakeKnex({groupTags: [{slug: 'event-cruise', group_id: 'g1'}], outsidePost: {id: 'p2'}});
+            const err = await assertTagsOnPosts(['t1'], ['p1', 'p2'], {transacting: knex}).then(() => null, e => e);
+            (err instanceof errors.ValidationError).should.be.true();
+            err.property.should.eql('tags');
+        });
+
+        it('lets all posts of the group get the tag', async function () {
+            const {knex} = fakeKnex({groupTags: [{slug: 'event-cruise', group_id: 'g1'}], outsidePost: undefined});
+            await assertTagsOnPosts(['t1'], ['p1'], {transacting: knex});
+        });
+
+        it('does not look at posts when no tag has a group', async function () {
+            const {knex, calls} = fakeKnex({groupTags: [], outsidePost: {id: 'p1'}});
+            await assertTagsOnPosts(['t1', undefined], ['p1'], {transacting: knex});
+            calls.should.eql([['tags', 'id', ['t1']]]);
+        });
+
+        it('is on the Tag model for PostsService', function () {
+            models.Tag.assertTagsOnPosts.should.equal(assertTagsOnPosts);
         });
     });
 
