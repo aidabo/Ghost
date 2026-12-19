@@ -1,5 +1,16 @@
 # Task plan
 
+## スコープ図
+
+```mermaid
+flowchart LR
+  T["project-shared-chat-history-ghost<br/>（本plan）"]
+  F["front plan: project-workbench-frontend<br/>API merge後に実装"]
+  C["既存 user/group chat API<br/>互換維持"]
+  T -->|project-scoped API契約| F
+  T -->|回帰させない| C
+```
+
 ## project-shared-chat-history-ghost
 
 - summary: projectメンバー共有チャット履歴のGhost APIと認可
