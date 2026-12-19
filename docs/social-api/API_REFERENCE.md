@@ -566,6 +566,8 @@ All routes below are based on `custom-routes.js`.
 - Refused with `NoPermissionError`: setting a group, or moving a tag away from a group, without `SocialGroup.canAccessGroup(..., 'write')` on that group (internal calls pass). A request without a signed-in user is refused.
 - Returned only to a signed-in staff user, internal calls and the Admin API key. `Tag.toJSON` drops it for the Content API key, public routes and calls without a context — also when a tag comes as a relation (`social_components.tag`, estate `tags`).
 - `GET /ghost/api/content/tags/` refuses a `filter` that mentions `group_id` (400).
+- The Content API (`TagPublic`) never returns a tag with a `group_id`, in the list or by slug/id (404), so a group event's name is not public. Admin API reads are unchanged.
+- A group event tag can only be on posts and pages of that group (G15): saving a post or a page (`social_components.tag`) with a tag whose `group_id` differs from the post's / page's `group_id` (public included) is refused with `ValidationError` (`property: tags`). Moving a post to another group (or to public) while it has such a tag is refused too. Imports and migrations skip the check. Albums: see the event album rules (PR 6 of the plan).
 - Deleting a group moves its event tags to the Trash group, like its posts (never to `null`, which would make the event public).
 - Example (browser session, as a member of the group):
 

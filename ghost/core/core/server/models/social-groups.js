@@ -338,7 +338,11 @@ const SocialGroup = ghostBookshelf.Model.extend({
         return { admin_groups: allCounts, user_groups: counts };
     },
 
-    canAccessGroup: async function canAccessGroup(groupModel, userId, mode = 'read') {
+    /**
+     * @param {object} [options]  呼んだ側のトランザクション（{transacting}）。保存の中から呼ぶときに渡す
+     *   （SQLite は接続が 1 つなので、トランザクションの外で読むと待って止まる）
+     */
+    canAccessGroup: async function canAccessGroup(groupModel, userId, mode = 'read', options = {}) {
         if (!groupModel || !userId) {
             return false;
         }
@@ -348,7 +352,8 @@ const SocialGroup = ghostBookshelf.Model.extend({
 
         // Check admin
         // @ts-ignore
-        const user = await models.User.findOne({ id: userId }, { withRelated: ['roles'] });
+        const transacting = options && options.transacting ? {transacting: options.transacting} : {};
+        const user = await models.User.findOne({ id: userId }, { withRelated: ['roles'], ...transacting });
         const isAdmin = user?.related('roles').some(role => role.get('name') === 'Administrator' || role.get('name') === 'Owner');
 
         if (isAdmin) {
@@ -365,7 +370,7 @@ const SocialGroup = ghostBookshelf.Model.extend({
         const member = await models.SocialGroupMember.findOne({
             group_id: groupModel.id,
             user_id: userId
-        });
+        }, transacting);
 
         // not a member
         if (!member) {
