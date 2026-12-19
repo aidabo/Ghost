@@ -7,7 +7,8 @@ const messages = {
     tagNotFound: 'Tag not found.',
     groupNotFound: 'The group for this tag was not found.',
     groupLocked: 'The group of a tag cannot be changed after posts, pages or albums use the tag.',
-    groupNoPermission: 'You do not have permission to set this group on a tag.'
+    groupNoPermission: 'You do not have permission to set this group on a tag.',
+    tagOutsideGroup: 'The event tag {slug} belongs to a group. Only posts and pages of that group can use it.'
 };
 
 /**
@@ -35,7 +36,7 @@ async function checkGroupWrite(groupId, options) {
     }
     const group = await ghostBookshelf.model('SocialGroup').findOne({id: groupId}, options.transacting ? {transacting: options.transacting} : {});
     // @ts-ignore
-    const allowed = group && await ghostBookshelf.model('SocialGroup').canAccessGroup(group, userId, 'write');
+    const allowed = group && await ghostBookshelf.model('SocialGroup').canAccessGroup(group, userId, 'write', options);
     if (!allowed) {
         throw new errors.NoPermissionError({message: tpl(messages.groupNoPermission)});
     }
@@ -306,7 +307,62 @@ Tags = ghostBookshelf.Collection.extend({
     model: Tag
 });
 
+/**
+ * グループのイベントのタグ（tags.group_id）は、そのグループの Post・ページにだけ付けられる
+ * （jibunsee-react docs/planning/event-group-plan.md G15）。公開の Post にグループのイベントの名前が出ないように。
+ * @param {(qb: any) => void} whichTags  調べるタグを絞る（id・slug・name、または Post の posts_tags）
+ * @param {string|null} groupId  Post・ページの group_id
+ */
+async function assertTagsInGroupBy(whichTags, groupId, options = {}) {
+    const knex = options.transacting || ghostBookshelf.knex;
+    const rows = await knex('tags')
+        .select('tags.slug', 'tags.group_id')
+        .whereNotNull('tags.group_id')
+        .where(whichTags);
+    const outside = rows.find(row => row.group_id !== (groupId || null));
+    if (outside) {
+        throw new errors.ValidationError({
+            message: tpl(messages.tagOutsideGroup, {slug: outside.slug}),
+            property: 'tags'
+        });
+    }
+}
+
+/**
+ * @param {{ids?: string[], slugs?: string[], names?: string[]}} refs  付けるタグ（無いタグは新しく公開のタグになるので見ない）
+ */
+async function assertTagsInGroup(refs, groupId, options = {}) {
+    const ids = (refs.ids || []).filter(Boolean);
+    const slugs = (refs.slugs || []).filter(Boolean);
+    const names = (refs.names || []).filter(Boolean);
+    if (!ids.length && !slugs.length && !names.length) {
+        return;
+    }
+    await assertTagsInGroupBy((qb) => {
+        if (ids.length) {
+            qb.orWhereIn('tags.id', ids);
+        }
+        if (slugs.length) {
+            qb.orWhereIn('tags.slug', slugs);
+        }
+        if (names.length) {
+            qb.orWhereIn('tags.name', names);
+        }
+    }, groupId, options);
+}
+
+/** Post のグループだけが変わるとき: 今付いているタグで確かめる */
+async function assertPostTagsInGroup(postId, groupId, options = {}) {
+    await assertTagsInGroupBy((qb) => {
+        qb.whereIn('tags.id', function () {
+            this.select('tag_id').from('posts_tags').where('post_id', postId);
+        });
+    }, groupId, options);
+}
+
 module.exports = {
     Tag: ghostBookshelf.model('Tag', Tag),
-    Tags: ghostBookshelf.collection('Tags', Tags)
+    Tags: ghostBookshelf.collection('Tags', Tags),
+    assertTagsInGroup,
+    assertPostTagsInGroup
 };

@@ -19,7 +19,7 @@ const mobiledocLib = require('../lib/mobiledoc');
 const lexicalLib = require('../lib/lexical');
 const relations = require('./relations');
 const urlUtils = require('../../shared/url-utils');
-const {Tag} = require('./tag');
+const {Tag, assertTagsInGroup, assertPostTagsInGroup} = require('./tag');
 const {Newsletter} = require('./newsletter');
 const {BadRequestError} = require('@tryghost/errors');
 const {PostRevisions} = require('@tryghost/post-revisions');
@@ -755,14 +755,16 @@ Post = ghostBookshelf.Model.extend({
         }
 
         // @ts-ignore
-        const group = await models.SocialGroup.findOne({id: groupId});
+        // 保存のトランザクションの中で読む（SQLite は接続が 1 つで、外で読むと止まる）
+        const transacting = options.transacting ? {transacting: options.transacting} : {};
+        const group = await models.SocialGroup.findOne({id: groupId}, transacting);
         if (!group) {
             throw new errors.NotFoundError({message: `Group not found: ${groupId}`});
         }
 
         const mode = model.get('id') ? 'write' : 'write'; // Same for both insert & update
         // @ts-ignore
-        const allowed = await models.SocialGroup.canAccessGroup(group, userId, mode);
+        const allowed = await models.SocialGroup.canAccessGroup(group, userId, mode, transacting);
 
         if (!allowed) {
             throw new errors.NoPermissionError({
@@ -876,6 +878,20 @@ Post = ghostBookshelf.Model.extend({
             }
 
             this.set('tags', tagsToSave);
+        }
+
+        // グループのイベントのタグは、そのグループの Post にだけ（G15）。取り込み・移行では見ない
+        if (!options.importing && !options.migrating) {
+            const postGroupId = this.get('group_id') || null;
+            if (tagsToSave) {
+                await assertTagsInGroup({
+                    ids: tagsToSave.map(tag => tag.id || tag.tag_id),
+                    slugs: tagsToSave.map(tag => tag.slug),
+                    names: tagsToSave.map(tag => tag.name)
+                }, postGroupId, options);
+            } else if (this.id && options.method !== 'insert' && this.hasChanged('group_id') && (this.previous('group_id') || null) !== postGroupId) {
+                await assertPostTagsInGroup(this.id, postGroupId, options);
+            }
         }
 
         /**
