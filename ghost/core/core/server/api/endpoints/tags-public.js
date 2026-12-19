@@ -3,6 +3,7 @@ const errors = require('@tryghost/errors');
 const models = require('../../models');
 const db = require('../../data/db');
 const tagsPublicService = require('../../services/tags-public');
+const nql = require('@tryghost/nql-lang');
 
 const ALLOWED_INCLUDES = ['count.posts'];
 
@@ -12,10 +13,39 @@ const messages = {
     groupFilterNotAllowed: 'Filtering tags by group_id is not allowed here.'
 };
 
+/**
+ * filter のキーに group_id（tags.group_id など、大文字小文字は問わない）があるか。
+ * 値（slug:'group_id'）は見ない。読めない filter はあるとみなす（どのみち DB で読めない）
+ */
+function filterMentionsGroupId(filter) {
+    if (!filter) {
+        return false;
+    }
+    let parsed;
+    try {
+        parsed = nql.parse(String(filter));
+    } catch (err) {
+        return true;
+    }
+    const visit = (node) => {
+        if (Array.isArray(node)) {
+            return node.some(visit);
+        }
+        if (!node || typeof node !== 'object') {
+            return false;
+        }
+        return Object.keys(node).some((key) => {
+            const column = key.toLowerCase().split('.').pop();
+            return column === 'group_id' || visit(node[key]);
+        });
+    };
+    return visit(parsed);
+}
+
 const enforcePublicGroupAccess = async (frame) => {
     // tags.group_id（イベントの見られる範囲）はログインなしの口では絞らせない（どのタグがどのグループのものかを知らせない）。
     // option の group_id（Post の数を数えるグループ）は下で公開のグループだけ許す
-    if (/\bgroup_id\b/.test(String(frame.options?.filter || ''))) {
+    if (filterMentionsGroupId(frame.options?.filter)) {
         throw new errors.BadRequestError({
             message: tpl(messages.groupFilterNotAllowed)
         });

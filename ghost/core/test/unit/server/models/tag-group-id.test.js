@@ -5,6 +5,13 @@ const models = require('../../../../core/server/models');
 const ghostBookshelf = require('../../../../core/server/models/base');
 
 // tags.group_id（イベントの見られる範囲）の決め: jibunsee-react docs/planning/event-group-plan.md G1・G10
+function assertGroupLocked(err) {
+    should.exist(err);
+    (err instanceof errors.ValidationError).should.be.true();
+    err.property.should.eql('group_id');
+    err.message.should.match(/posts, pages or albums use the tag/);
+}
+
 describe('Unit: models/tag group_id', function () {
     before(function () {
         models.init();
@@ -88,9 +95,7 @@ describe('Unit: models/tag group_id', function () {
         const tag = existingTag({id: 't1', group_id: null}, 'g1');
         const err = await save(tag, knex).then(() => null, e => e);
         should.exist(err);
-        (err instanceof errors.ValidationError).should.be.true();
-        err.property.should.eql('group_id');
-        err.message.should.match(/posts, pages or albums use the tag/);
+        assertGroupLocked(err);
     });
 
     it('refuses to make it public once a page uses the tag', async function () {
@@ -98,9 +103,7 @@ describe('Unit: models/tag group_id', function () {
         const tag = existingTag({id: 't1', group_id: 'g1'}, null);
         const err = await save(tag, knex).then(() => null, e => e);
         should.exist(err);
-        (err instanceof errors.ValidationError).should.be.true();
-        err.property.should.eql('group_id');
-        err.message.should.match(/posts, pages or albums use the tag/);
+        assertGroupLocked(err);
     });
 
     it('refuses to change the group once an album uses the tag', async function () {
@@ -108,9 +111,7 @@ describe('Unit: models/tag group_id', function () {
         const tag = existingTag({id: 't1', group_id: 'g1'}, 'g2');
         const err = await save(tag, knex).then(() => null, e => e);
         should.exist(err);
-        (err instanceof errors.ValidationError).should.be.true();
-        err.property.should.eql('group_id');
-        err.message.should.match(/posts, pages or albums use the tag/);
+        assertGroupLocked(err);
     });
 
     it('does not check anything when other fields change', async function () {
@@ -172,6 +173,14 @@ describe('Unit: models/tag group_id', function () {
     });
 
     describe('toJSON', function () {
+        it('drops group_id from a tag that comes as a relation (public social components)', function () {
+            const page = models.SocialComponent.forge({id: 'c1', title: 'p', tag: 't1'});
+            page.relations.tag = models.Tag.forge({id: 't1', name: 'Cruise', slug: 'event-cruise', group_id: 'g1'});
+            should(page.toJSON({context: {public: true}}).tag.group_id).be.undefined();
+            should(page.toJSON({context: {api_key: {id: 'k', type: 'content'}}}).tag.group_id).be.undefined();
+            page.toJSON({context: {user: 'u1'}}).tag.group_id.should.eql('g1');
+        });
+
         const json = options => models.Tag.forge({id: 't1', name: 'Cruise', slug: 'event-cruise', group_id: 'g1'}).toJSON(options);
 
         it('shows group_id to a signed-in staff user, internal calls and the Admin API key', function () {

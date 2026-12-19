@@ -567,6 +567,16 @@ All routes below are based on `custom-routes.js`.
 - Returned only to a signed-in staff user, internal calls and the Admin API key. `Tag.toJSON` drops it for the Content API key, public routes and calls without a context — also when a tag comes as a relation (`social_components.tag`, estate `tags`).
 - `GET /ghost/api/content/tags/` refuses a `filter` that mentions `group_id` (400).
 - Deleting a group moves its event tags to the Trash group, like its posts (never to `null`, which would make the event public).
+- Example (browser session, as a member of the group):
+
+  ```http
+  POST /ghost/api/admin/tags/
+  {"tags": [{"name": "#クルーズの旅 2027", "slug": "event-cruise-2027", "group_id": "<social_groups.id>"}]}
+  ```
+
+  Make it public again while nothing uses it: `PUT /ghost/api/admin/tags/<id>/` with `{"tags": [{"group_id": null}]}`.
+
+## Recommended reading order
 
 
 
