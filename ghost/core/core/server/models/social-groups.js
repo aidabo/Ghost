@@ -255,6 +255,17 @@ const SocialGroup = ghostBookshelf.Model.extend({
             .update('group_id', trashGroupId);
 
         logging.info(`${updated} posts moved to Trash group`);
+
+        // イベントのタグ（tags.group_id）も Trash へ。null（公開）にはしない（グループのイベントが公開に変わってしまうため）
+        const tagsQuery = ghostBookshelf.knex('tags');
+        if (transacting.transacting) {
+            tagsQuery.transacting(transacting.transacting);
+        }
+        const movedTags = await tagsQuery
+            .where('group_id', groupId)
+            .update('group_id', trashGroupId);
+
+        logging.info(`${movedTags} event tags moved to Trash group`);
     }
 
 }, {

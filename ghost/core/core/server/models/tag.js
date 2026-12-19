@@ -4,8 +4,78 @@ const errors = require('@tryghost/errors');
 const urlUtils = require('../../shared/url-utils');
 
 const messages = {
-    tagNotFound: 'Tag not found.'
+    tagNotFound: 'Tag not found.',
+    groupNotFound: 'The group for this tag was not found.',
+    groupLocked: 'The group of a tag cannot be changed after posts, pages or albums use the tag.',
+    groupNoPermission: 'You do not have permission to set this group on a tag.'
 };
+
+/**
+ * tags.group_id を返してよい読み手: ログインしたスタッフ（context.user）・内部・Admin API の鍵。
+ * ほか（Content API の鍵・ログインなしの公開の口・context の無い toJSON）には返さない。
+ * 公開の口は Tag を別の行の relation（social_components.tag・estate の tags など）でも返すので、
+ * API の層（clean.tag）だけでなく、ここで消す。
+ */
+function canSeeGroupId(options) {
+    const context = options && options.context;
+    if (!context) {
+        return false;
+    }
+    return Boolean(context.internal || context.user || (context.api_key && context.api_key.type === 'admin'));
+}
+
+/** 付ける・外すグループに書けるか（Post の validateGroupPostOnSaving と同じ canAccessGroup の write）。内部の呼び出しは通す */
+async function checkGroupWrite(groupId, options) {
+    if (!groupId || (options.context && options.context.internal)) {
+        return;
+    }
+    const userId = options.context && options.context.user;
+    if (!userId) {
+        throw new errors.NoPermissionError({message: tpl(messages.groupNoPermission)});
+    }
+    const group = await ghostBookshelf.model('SocialGroup').findOne({id: groupId}, options.transacting ? {transacting: options.transacting} : {});
+    // @ts-ignore
+    const allowed = group && await ghostBookshelf.model('SocialGroup').canAccessGroup(group, userId, 'write');
+    if (!allowed) {
+        throw new errors.NoPermissionError({message: tpl(messages.groupNoPermission)});
+    }
+}
+
+/**
+ * イベントのタグの見られる範囲（tags.group_id。null＝公開）。jibunsee-react docs/planning/event-group-plan.md の G1・G10。
+ * - 付けるグループは在ること。付ける・外すグループに書けること（canAccessGroup の write。内部は通す）
+ * - そのタグを持つ Post・ページ（social_components.tag）・思い出アルバム（social_photo_albums.event_tag_id）が
+ *   1 つでもあれば、変えられない（今ある投稿・アルバムの見える人が変わるため）
+ */
+async function checkGroupChange(tag, options) {
+    const groupId = tag.get('group_id') || null;
+    const knex = options.transacting || ghostBookshelf.knex;
+
+    if (groupId) {
+        const group = await knex('social_groups').where('id', groupId).first('id');
+        if (!group) {
+            throw new errors.ValidationError({message: tpl(messages.groupNotFound), property: 'group_id'});
+        }
+    }
+    await checkGroupWrite(groupId, options);
+
+    if (tag.isNew() || !tag.id) {
+        return;
+    }
+    // 外す前のグループにも書けること（入っていないグループのイベントを公開に変えさせない）
+    const previousGroupId = tag.previous('group_id') || null;
+    if (previousGroupId && previousGroupId !== groupId) {
+        await checkGroupWrite(previousGroupId, options);
+    }
+    const [posts, pages, albums] = await Promise.all([
+        knex('posts_tags').where('tag_id', tag.id).first('id'),
+        knex('social_components').where('tag', tag.id).first('id'),
+        knex('social_photo_albums').where('event_tag_id', tag.id).first('id')
+    ]);
+    if (posts || pages || albums) {
+        throw new errors.ValidationError({message: tpl(messages.groupLocked), property: 'group_id'});
+    }
+}
 
 let Tag;
 let Tags;
@@ -98,10 +168,20 @@ Tag = ghostBookshelf.Model.extend({
         model.emitChange('deleted', options);
     },
 
-    onSaving: function onSaving(newTag, attr, options) {
+    onSaving: async function onSaving(newTag, attr, options) {
         const self = this;
 
         ghostBookshelf.Model.prototype.onSaving.apply(this, arguments);
+
+        // 空文字は「公開」（null）にそろえる
+        if (this.get('group_id') === '') {
+            this.set('group_id', null);
+        }
+        const groupChanged = this.isNew() ? Boolean(this.get('group_id')) : this.hasChanged('group_id') &&
+            (this.get('group_id') || null) !== (this.previous('group_id') || null);
+        if (groupChanged) {
+            await checkGroupChange(this, options);
+        }
 
         // Support tag creation with `posts: [{..., tags: [{slug: 'new'}]}]`
         // In that situation we have a slug but no name so validation will fail
@@ -136,6 +216,10 @@ Tag = ghostBookshelf.Model.extend({
         // @NOTE: this serialization should be moved into api layer, it's not being moved as it's not used
         attrs.parent = attrs.parent || attrs.parent_id;
         delete attrs.parent_id;
+
+        if (!canSeeGroupId(unfilteredOptions)) {
+            delete attrs.group_id;
+        }
 
         return attrs;
     },
