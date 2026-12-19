@@ -24,10 +24,11 @@ const TagPublic = tag.Tag.extend({
         return model && model.get('group_id') ? null : model;
     },
 
-    // 公開の口のタグの数にも、グループのタグは数えない
-    async getCount() {
-        const row = await ghostBookshelf.knex('tags').whereNull('group_id').count({count: 'id'}).first();
-        return {count: Number((row && row.count) || 0)};
+    // 公開の口のタグの数。一覧（findPage）と同じ道で filter と enforcedFilters（group_id:null）をかけて数える。
+    // （Tag.getCount は filter を bookshelf の count の列の名前に渡していたため、filter 付きは SQL のエラーだった）
+    async getCount(filter) {
+        const rows = await this.getFilteredCollectionQuery({filter: filter || undefined}).count({count: 'tags.id'});
+        return {count: Number((rows && rows[0] && rows[0].count) || 0)};
     }
 });
 

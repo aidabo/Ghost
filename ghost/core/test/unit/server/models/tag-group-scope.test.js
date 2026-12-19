@@ -102,6 +102,26 @@ describe('Unit: models/tag group scope of posts and pages', function () {
         });
     });
 
+    describe('public tag count', function () {
+        const sinon = require('sinon');
+        afterEach(function () {
+            sinon.restore();
+        });
+
+        it('counts with the filter through the same path as the list (group tags left out by enforcedFilters)', async function () {
+            const count = sinon.stub().resolves([{count: 3}]);
+            const query = sinon.stub(models.TagPublic, 'getFilteredCollectionQuery').returns({count});
+            (await models.TagPublic.getCount('slug:news')).should.eql({count: 3});
+            query.firstCall.args[0].should.eql({filter: 'slug:news'});
+            count.firstCall.args[0].should.eql({count: 'tags.id'});
+        });
+
+        it('counts all public tags without a filter', async function () {
+            sinon.stub(models.TagPublic, 'getFilteredCollectionQuery').returns({count: async () => [{count: '7'}]});
+            (await models.TagPublic.getCount()).should.eql({count: 7});
+        });
+    });
+
     describe('bulk add tags (assertTagsOnPosts)', function () {
         const {assertTagsOnPosts} = require('../../../../core/server/models/tag');
         // knex('tags')…whereNotNull() はグループのタグを、knex('posts')…first() は「そのグループでない Post」を返す
@@ -115,7 +135,23 @@ describe('Unit: models/tag group scope of posts and pages', function () {
                         return qb;
                     },
                     whereNotNull: async () => groupTags,
-                    where: () => qb,
+                    where: (fn) => {
+                        // 「グループが無い、または違うグループ」の条件を記録する
+                        const cond = [];
+                        const rec = {
+                            whereNull: (col) => {
+                                cond.push(['null', col]);
+                                return rec;
+                            },
+                            orWhereNot: (col, val) => {
+                                cond.push(['or-not', col, val]);
+                                return rec;
+                            }
+                        };
+                        fn.call(rec);
+                        calls.push([table, 'where', cond]);
+                        return qb;
+                    },
                     first: async () => outsidePost
                 };
                 return qb;
@@ -128,6 +164,13 @@ describe('Unit: models/tag group scope of posts and pages', function () {
             const err = await assertTagsOnPosts(['t1'], ['p1', 'p2'], {transacting: knex}).then(() => null, e => e);
             (err instanceof errors.ValidationError).should.be.true();
             err.property.should.eql('tags');
+        });
+
+        it('looks for posts that are public or of another group', async function () {
+            const {knex, calls} = fakeKnex({groupTags: [{slug: 'event-cruise', group_id: 'g1'}], outsidePost: undefined});
+            await assertTagsOnPosts(['t1'], ['p1'], {transacting: knex});
+            calls.should.containEql(['posts', 'id', ['p1']]);
+            calls.should.containEql(['posts', 'where', [['null', 'group_id'], ['or-not', 'group_id', 'g1']]]);
         });
 
         it('lets all posts of the group get the tag', async function () {
