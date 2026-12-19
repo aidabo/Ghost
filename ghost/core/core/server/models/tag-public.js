@@ -12,15 +12,22 @@ const TagPublic = tag.Tag.extend({
         joinTable: 'posts_tags'
     }
 }, {
-    // findOne は enforcedFilters を通らないので、ここで外す。columns で group_id を読まないこともあるため、列は別に読む
+    // findOne は enforcedFilters を通らないので、ここで外す。columns を絞られても group_id は一緒に読む
+    // （出すときは Tag.toJSON が公開の口では group_id を消す）
     async findOne(data, unfilteredOptions = {}) {
-        const model = await tag.Tag.findOne.call(this, data, unfilteredOptions);
-        if (!model || !model.id) {
-            return model;
+        const options = {...unfilteredOptions};
+        if (options.columns) {
+            const columns = Array.isArray(options.columns) ? options.columns : String(options.columns).split(',');
+            options.columns = columns.includes('group_id') ? columns : [...columns, 'group_id'];
         }
-        const knex = unfilteredOptions.transacting || ghostBookshelf.knex;
-        const row = await knex('tags').where('id', model.id).first('group_id');
-        return row && row.group_id ? null : model;
+        const model = await tag.Tag.findOne.call(this, data, options);
+        return model && model.get('group_id') ? null : model;
+    },
+
+    // 公開の口のタグの数にも、グループのタグは数えない
+    async getCount() {
+        const row = await ghostBookshelf.knex('tags').whereNull('group_id').count({count: 'id'}).first();
+        return {count: Number((row && row.count) || 0)};
     }
 });
 

@@ -196,6 +196,16 @@ describe('Unit: models/tag group_id', function () {
         });
     });
 
+    it('refuses a public group (its posts are public, so the event would be too)', async function () {
+        const knex = fakeKnex({social_groups: {id: 'g1', type: 'public'}});
+        const tag = models.Tag.forge({name: 'Cruise', slug: 'event-cruise', group_id: 'g1'});
+        const err = await save(tag, knex).then(() => null, e => e);
+        should.exist(err);
+        (err instanceof errors.ValidationError).should.be.true();
+        err.property.should.eql('group_id');
+        err.message.should.match(/public group/);
+    });
+
     it('does not treat null and empty as a change', async function () {
         const knex = fakeKnex({posts_tags: {id: 'pt1'}});
         const tag = existingTag({id: 't1', group_id: null}, '');

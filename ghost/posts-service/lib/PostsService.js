@@ -268,6 +268,16 @@ class PostsService {
             transacting: options.transacting
         }).select('posts.id');
 
+        // posts_tags に直に入れるので Post の保存の確かめを通らない。グループのイベントのタグは、
+        // そのグループの Post にだけ（jibunsee-react docs/planning/event-group-plan.md G15）
+        if (typeof this.models.Tag.assertTagsOnPosts === 'function') {
+            await this.models.Tag.assertTagsOnPosts(
+                data.tags.map(tag => tag.id),
+                postRows.map(post => post.id),
+                {transacting: options.transacting}
+            );
+        }
+
         const postTags = data.tags.reduce((pt, tag) => {
             return pt.concat(postRows.map((post) => {
                 return {
@@ -279,7 +289,10 @@ class PostsService {
             }));
         }, []);
 
-        await options.transacting('posts_tags').insert(postTags);
+        // 当てはまる Post が無ければ何もしない（空の insert は knex が「The query is empty」で落ちる）
+        if (postTags.length) {
+            await options.transacting('posts_tags').insert(postTags);
+        }
         await this.models.Post.addActions('edited', postRows.map(p => p.id), options);
 
         return {

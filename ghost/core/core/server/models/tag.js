@@ -8,7 +8,8 @@ const messages = {
     groupNotFound: 'The group for this tag was not found.',
     groupLocked: 'The group of a tag cannot be changed after posts, pages or albums use the tag.',
     groupNoPermission: 'You do not have permission to set this group on a tag.',
-    tagOutsideGroup: 'The event tag {slug} belongs to a group. Only posts and pages of that group can use it.'
+    tagOutsideGroup: 'The event tag {slug} belongs to a group. Only posts and pages of that group can use it.',
+    groupPublic: 'A tag cannot belong to a public group. Posts of a public group are public, so the event would be public.'
 };
 
 /**
@@ -53,9 +54,14 @@ async function checkGroupChange(tag, options) {
     const knex = options.transacting || ghostBookshelf.knex;
 
     if (groupId) {
-        const group = await knex('social_groups').where('id', groupId).first('id');
+        const group = await knex('social_groups').where('id', groupId).first('id', 'type');
         if (!group) {
             throw new errors.ValidationError({message: tpl(messages.groupNotFound), property: 'group_id'});
+        }
+        // public のグループの Post は公開（public_post）なので、付いたタグ（イベントの名前）も公開に出る。
+        // 「その人だけ」のイベントにならないので断る（G13・G15）
+        if (group.type === 'public') {
+            throw new errors.ValidationError({message: tpl(messages.groupPublic), property: 'group_id'});
         }
     }
     await checkGroupWrite(groupId, options);
@@ -360,9 +366,42 @@ async function assertPostTagsInGroup(postId, groupId, options = {}) {
     }, groupId, options);
 }
 
+/**
+ * 一括でタグを付ける（PostsService の bulk addTag。posts_tags に直に入れ、Post の保存を通らない）前に、
+ * グループのタグが、付ける Post のどれとも同じグループか確かめる（G15）
+ * @param {string[]} tagIds
+ * @param {string[]} postIds
+ */
+async function assertTagsOnPosts(tagIds, postIds, options = {}) {
+    const ids = (tagIds || []).filter(Boolean);
+    if (!ids.length || !(postIds || []).length) {
+        return;
+    }
+    const knex = options.transacting || ghostBookshelf.knex;
+    const groupTags = await knex('tags').select('slug', 'group_id').whereIn('id', ids).whereNotNull('group_id');
+    for (const tag of groupTags) {
+        const outside = await knex('posts')
+            .whereIn('id', postIds)
+            .where(function () {
+                this.whereNull('group_id').orWhereNot('group_id', tag.group_id);
+            })
+            .first('id');
+        if (outside) {
+            throw new errors.ValidationError({
+                message: tpl(messages.tagOutsideGroup, {slug: tag.slug}),
+                property: 'tags'
+            });
+        }
+    }
+}
+
+// PostsService（別のパッケージ）は models を受け取るので、モデルからも呼べるようにする
+Tag.assertTagsOnPosts = assertTagsOnPosts;
+
 module.exports = {
     Tag: ghostBookshelf.model('Tag', Tag),
     Tags: ghostBookshelf.collection('Tags', Tags),
     assertTagsInGroup,
-    assertPostTagsInGroup
+    assertPostTagsInGroup,
+    assertTagsOnPosts
 };
