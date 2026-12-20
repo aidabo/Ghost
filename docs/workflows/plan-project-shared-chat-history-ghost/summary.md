@@ -14,7 +14,7 @@ flowchart LR
   end
   subgraph Ghost["aidabo/Ghost（本plan）"]
     API["social-ai-chats API<br/>project_id scope"]
-    AUTH["project membership 認可"]
+    AUTH["project 閲覧権限の認可<br/>既存 assertRowAccess と同等"]
     DB[("social_ai_conversations<br/>social_ai_messages")]
   end
   W --> API --> AUTH --> DB
@@ -24,23 +24,23 @@ flowchart LR
 
 ```mermaid
 sequenceDiagram
-  actor M as project member
+  actor M as projectを開ける人
   participant W as Project workbench
   participant API as Ghost chat API
-  participant P as social_ai_projects / members
+  participant P as social_ai_projects / group / staff-scope
   participant DB as conversations / messages
   M->>W: projectを開く
   W->>API: 会話一覧取得 project_id
-  API->>P: membership確認
-  alt 許可されたmember
+  API->>P: project閲覧権限の確認（既存 project API と同じ判定）
+  alt projectを開ける人（既存の閲覧権限あり）
     API->>DB: project_idの会話を取得
     DB-->>API: 共有履歴
     API-->>W: 一覧・履歴
     M->>W: メッセージ送信
     W->>API: 追加 project_id
     API->>DB: 共有メッセージ保存
-  else 非member（staff含む）/ 別project
-    API-->>W: 403または404（実装計画で統一）
+  else 権限なし / projectなし / 別projectのconversation
+    API-->>W: 403（権限なし）/ 404（存在しない・別project）
   end
 ```
 
@@ -57,11 +57,12 @@ flowchart TD
     PMSG["shared messages"]
     PCONV --> PMSG
   end
-  PRJ["social_ai_projects"] --> MEM["social_ai_project_members"]
-  PRJ --> PCONV
-  MEM --> AUTH["認可判定<br/>owner / member / 非member / staff"]
+  PRJ["social_ai_projects"] --> PCONV
+  PRJ -.->|members CRUD 専用・認可には使わない| MEM["social_ai_project_members<br/>(viewer / editor)"]
+  PRJ --> AUTH["認可判定<br/>既存 project 閲覧権限と一致<br/>admin / group / owner / newsroom / integration"]
   AUTH --> PCONV
-  USR["users"] -.->|cascadeDeleteの影響は設計時に確認| PCONV
+  USR["users"] -.->|conversations.user_id と messages.user_id の cascadeDelete を見直し、共有履歴は残す| PCONV
+  USR -.-> PMSG
   GCONV -.->|group_idのみの既存会話はproject一覧に混ぜない| PCONV
   MG[("migration / backfill<br/>既存データを誤所属させない")] --> PCONV
 ```
@@ -102,9 +103,9 @@ sequenceDiagram
 - 公開コンテンツは既存の公開ページ・home・検索と同様に HostDataSource も便利に利用する。
 - 一般公開・一般グループの『作ったもの』等の作業用 project は既存の関連 project があれば使い、project を自動作成してよいかは実装計画で検討する。
 - プロジェクト作業台は /social-ai/projects/[id] をチャット中心の画面にする。PC は左にプロジェクト一覧カードとそのプロジェクトの会話履歴、中央にチャット、右にプロジェクトの成果物・artifacts（素材とできたもの）を置く。携帯はチャットを主にし、一覧・履歴と素材・成果物は別々に開く。
-- プロジェクトの会話履歴はプロジェクト共有とし、同じプロジェクトのメンバー全員が共有の履歴を見られる。プロジェクトは複数人・別ユーザーで使えてよい。
+- プロジェクトの会話履歴はプロジェクト共有とし、プロジェクトを開ける人（既存の project 閲覧権限を持つ人）全員が共有の履歴を見られ、メッセージを追加できる。プロジェクトは複数人・別ユーザーで使えてよい。`social_ai_project_members` の role（viewer / editor）は認可に使わない。
 - プロジェクト作業台には各 runner（サイドバーツール）を含め、アイコン・名前・短い説明のカード一覧としてチャットの横に置き、押すとその runner を開く。ツールを選んでもチャットは閉じず、流れ作成の対象や結果を同じ画面で見られるようにする。
-- プロジェクト作業台はプロジェクトを開ける人（既存の権限を持つメンバー）なら誰でも使える。複雑にしない。
+- プロジェクト作業台はプロジェクトを開ける人（既存の project 閲覧権限を持つ人）なら誰でも使える。複雑にしない。
 - 上記（一般公開・一般グループ向けかんたん画面とプロジェクト作業台）ができた時点で、一般公開・一般グループのかんたん画面、整理後の家族マイホーム、プロジェクト作業台、サイドバーツールのカードを含む全体のUIのサンプルデザインを、PC・携帯の両方で確認できる形（既存のHTMLモックアップのように）で作成して提示する。
 - plan・docs・全体のUIサンプルデザインは、作者以外の provider による cross-review とユーザー確認を通す。実装は 1 PR ずつ cross-review とテストを通し、merge は人が行う。
 
@@ -135,7 +136,7 @@ sequenceDiagram
 - 『作ったもの』には /panel から作成・更新し project に紐付いていない記事も含め、その公開先の記事だけが表示される。
 - プロジェクト作業台の PC 画面で、左にプロジェクト一覧とプロジェクト共有の会話履歴、中央にチャット、右に素材・成果物が表示され、携帯ではチャットを主に一覧・履歴と素材・成果物を別々に開ける。
 - プロジェクト作業台で runner のサイドバーツールがカード一覧で表示され、カードを押すと runner が開き、チャットを閉じずに流れ作成を続けられる。
-- プロジェクトを開ける人は誰でもプロジェクト作業台と共有会話履歴を使え、複数ユーザーのプロジェクトでも動作する。
+- プロジェクトを開ける人は誰でもプロジェクト作業台と共有会話履歴を使え、複数ユーザーのプロジェクトでも動作する。認可は既存の project 閲覧権限と一致し、作成者・発言者のユーザー削除でも共有履歴は消えない。
 - 上記の実装ができた時点で、一般公開・一般グループ向けかんたん画面、整理後の家族マイホーム、プロジェクト作業台、サイドバーツールのカードを含む全体のUIのサンプルデザイン（PC・携帯）が作成され、確認できる。
 - plan・docs・全体のUIサンプルデザインが cross-review とユーザー確認を経て承認され、実装 PR は 1 本ずつ cross-review とテストを通過している。
 
@@ -144,16 +145,18 @@ sequenceDiagram
 ### 1. `project-shared-chat-history-ghost` — projectメンバー共有チャット履歴のGhost APIと認可
 
 - goal: 同一projectを開けるメンバーが、project内の会話履歴を共同で閲覧・継続できるproject-scoped chat contractを追加する。既存の個人/グループ会話と権限境界を維持する。同時利用ではappend-only・安定順序・冪等キー・同時新規作成の扱いを保証する。
-- next action: social_ai_conversations、social_ai_projects、project membership認可、social-ai-chats APIを調査し、project_id scopeのmigration/API契約（append-only、安定順序、client_message_id等の冪等キー、同一conversation同時新規作成の扱い、既存データ互換）を設計・実装・検証する。既存Ghost checkoutの未追跡 ghost/core/content は変更しない。
+- next action: social_ai_conversations、social_ai_projects、既存の project 閲覧権限（assertRowAccess / assertProjectAccess）に合わせた認可、social-ai-chats APIを調査し、project_id scopeのmigration/API契約（append-only、安定順序、client_message_id等の冪等キー、同一conversation同時新規作成の扱い、users の cascadeDelete 2 箇所の見直し、既存データ互換）を設計・実装・検証する。既存Ghost checkoutの未追跡 ghost/core/content は変更しない。
 - agent: 未割当
 - status: docs / idle / ready
 - acceptance criteria:
-- project_id単位で会話一覧・読取・追加が分離され、同じprojectの許可された全memberが履歴を共有できる
-- project member以外（staffを含む）はconversation/messagesにアクセスできず、別projectのconversation_idを指定した取得・更新は403/404で拒否される
+- project_id単位で会話一覧・読取・追加が分離され、project を開ける人（既存の project 閲覧権限を持つ人: group member / owner / system admin / newsroom の Super Editor 等、`assertRowAccess` と同等）が履歴を共有できる
+- 既存の project 閲覧権限を持たない人（staff であっても権限がなければ含む）はconversation/messagesにアクセスできず、存在しない project・別 project の conversation_id を指定した取得・更新は 403（権限なし）/ 404（存在しない・別 project）で拒否される
+- 認可は既存の project 閲覧権限（`assertRowAccess` / `assertProjectAccess`）と一致し、`social_ai_project_members` と role（`viewer` / `editor`）は認可に使わない。group member だが project_members にいない人、viewer、editor、system admin、Super Editor（newsroom）、integration、別 project の各ケースの許可・拒否をテストする
+- project 共有履歴は作成者・発言者のユーザー削除で消えず（conversations.user_id / messages.user_id の 2 つの cascadeDelete を見直す）、project 削除時は消える。既存の user-scoped / group-scoped 会話は従来どおりユーザー削除で消える
 - 既存のuser-scoped/group-scoped conversation、integration caller、admin権限の挙動を壊さず、group_idだけを持つ既存会話がproject一覧に混ざらず、migration/backfillは既存データを誤所属させない
 - API/model/migrationのテストで同一project共有、project間分離、権限拒否、既存会話の互換を検証する
 - Ghost main worktreeの未追跡/既存変更を保持し、作業は専用worktreeで行う
 - 実装PRは作者以外のcross-reviewとテストを通過し、人がmergeする
-- 同じprojectの複数memberが同時にaddしても、両方のメッセージが欠落・重複なく保存され、サーバーが定めた安定順序で一覧できる
+- 同じprojectを開ける複数人が同時にaddしても、両方のメッセージが欠落・重複なく保存され、サーバーが定めた安定順序で一覧できる
 - client_message_id等の冪等キーで同じメッセージの二重保存を防ぎ、同一conversationの同時新規作成でも重複やエラーにならない扱いが定義されている
 - 同時add・同一時刻add・二重送信・同一conversation同時作成をmigration/API/modelのテストで検証する
