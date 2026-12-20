@@ -68,7 +68,8 @@ const SocialGroup = ghostBookshelf.Model.extend({
         this.on('saving', this.validateFields);
     },
 
-    async validateFields(model) {
+    async validateFields(model, attrs, options) {
+        const transacting = options?.transacting;
         logging.info(JSON.stringify(model));
 
         const userId = model.get('creator_id');
@@ -100,7 +101,7 @@ const SocialGroup = ghostBookshelf.Model.extend({
         }
 
         // @ts-ignore
-        const user = await models.User.findOne({ id: userId });
+        const user = await models.User.findOne({id: userId}, {transacting});
         if (!user) {
             throw new errors.NotFoundError({ message: `User of creator with ID ${userId} not found.` });
         }
@@ -108,9 +109,22 @@ const SocialGroup = ghostBookshelf.Model.extend({
         // No permission to update for archived group 
         if (model.get('id')) {
             // @ts-ignore
-            const group = await models.SocialGroup.findOne({ id: model.get('id') });
+            const group = await models.SocialGroup.findOne({id: model.get('id')}, {transacting});
             if (group && group.status === 'archived') {
                 throw new errors.NoPermissionError({ message: `No permission for update archived group: ${group.id} not found.` });
+            }
+        }
+
+        // イベントのタグを持つグループは public にできない（public のグループの Post・ページは公開なので、
+        // 付いているタグ＝イベントの題が公開に出る。タグの側は models/tag.js が public のグループを断る。G15）
+        if (model.id && groupType === 'public' && model.hasChanged('type')) {
+            const knex = transacting || ghostBookshelf.knex;
+            const tag = await knex('tags').where('group_id', model.id).first('id');
+            if (tag) {
+                throw new errors.ValidationError({
+                    message: 'This group has event tags. A group with event tags cannot be public.',
+                    property: 'type'
+                });
             }
         }
     },
@@ -218,11 +232,10 @@ const SocialGroup = ghostBookshelf.Model.extend({
      * When deleting a group, we move all posts in this group to Trash group.
      * And Trash group can not be deleted.
      * @param {*} model 
-     * @param {*} attrs 
      * @param {*} options 
      * @returns 
      */
-    async onDestroying(model, attrs, options) {
+    async onDestroying(model, options) {
         logging.info(`SocialGroup.onDestroying: ${model.id}, ${JSON.stringify(model.toJSON())}`);
 
         if (model.get('group_name') === 'Trash') {
@@ -231,7 +244,11 @@ const SocialGroup = ghostBookshelf.Model.extend({
 
         // Get trash group
         // @ts-ignore
-        const trashGroup = await SocialGroup.findOne({ group_name: 'Trash' });
+        // 呼んだ側のトランザクションの中で読む・書く（social-groups の destroy はアルバムの片付けと一緒に消す。
+        // SQLite は接続が 1 つなので、外で読むとトランザクションを待って止まる）
+        // Bookshelf の destroying は (model, options)（models/user.js と同じ）
+        const transacting = options?.transacting ? {transacting: options.transacting} : {};
+        const trashGroup = await SocialGroup.findOne({ group_name: 'Trash' }, transacting);
         if (!trashGroup) {
             logging.warn(`Trash group not found. Don't move posts in deleted group to Trash`);
             return;
@@ -242,12 +259,26 @@ const SocialGroup = ghostBookshelf.Model.extend({
         const trashGroupId = trashGroup.get('id');
 
         // Move all posts in deleted group to trash group
-        const updated = await ghostBookshelf.knex('posts')
+        const postsQuery = ghostBookshelf.knex('posts');
+        if (transacting.transacting) {
+            postsQuery.transacting(transacting.transacting);
+        }
+        const updated = await postsQuery
             .where('group_id', groupId)
             .update('group_id', trashGroupId);
-        //.transacting(options.transacting);
 
         logging.info(`${updated} posts moved to Trash group`);
+
+        // イベントのタグ（tags.group_id）も Trash へ。null（公開）にはしない（グループのイベントが公開に変わってしまうため）
+        const tagsQuery = ghostBookshelf.knex('tags');
+        if (transacting.transacting) {
+            tagsQuery.transacting(transacting.transacting);
+        }
+        const movedTags = await tagsQuery
+            .where('group_id', groupId)
+            .update('group_id', trashGroupId);
+
+        logging.info(`${movedTags} event tags moved to Trash group`);
     }
 
 }, {
@@ -320,7 +351,11 @@ const SocialGroup = ghostBookshelf.Model.extend({
         return { admin_groups: allCounts, user_groups: counts };
     },
 
-    canAccessGroup: async function canAccessGroup(groupModel, userId, mode = 'read') {
+    /**
+     * @param {object} [options]  呼んだ側のトランザクション（{transacting}）。保存の中から呼ぶときに渡す
+     *   （SQLite は接続が 1 つなので、トランザクションの外で読むと待って止まる）
+     */
+    canAccessGroup: async function canAccessGroup(groupModel, userId, mode = 'read', options = {}) {
         if (!groupModel || !userId) {
             return false;
         }
@@ -330,7 +365,8 @@ const SocialGroup = ghostBookshelf.Model.extend({
 
         // Check admin
         // @ts-ignore
-        const user = await models.User.findOne({ id: userId }, { withRelated: ['roles'] });
+        const transacting = options && options.transacting ? {transacting: options.transacting} : {};
+        const user = await models.User.findOne({ id: userId }, { withRelated: ['roles'], ...transacting });
         const isAdmin = user?.related('roles').some(role => role.get('name') === 'Administrator' || role.get('name') === 'Owner');
 
         if (isAdmin) {
@@ -347,7 +383,7 @@ const SocialGroup = ghostBookshelf.Model.extend({
         const member = await models.SocialGroupMember.findOne({
             group_id: groupModel.id,
             user_id: userId
-        });
+        }, transacting);
 
         // not a member
         if (!member) {

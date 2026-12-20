@@ -73,7 +73,9 @@ const controller = {
             const now = nowRaw ? new Date(nowRaw) : new Date();
             const nowSql = now.toISOString().slice(0, 19).replace('T', ' ');
 
+            // 列は r だけ。select が無いと結合した e の列（id など。ここでは必ず null）が r の同じ名前の列を上書きする。
             const rows = await knex({r: REMINDERS_TABLE})
+                .select('r.*')
                 .leftJoin({e: EVENTS_TABLE}, function () {
                     this.on('e.reminder_id', '=', 'r.id')
                         .andOn('e.channel', '=', knex.raw('?', ['push']))
@@ -81,8 +83,8 @@ const controller = {
                 })
                 .where('r.status', 'active')
                 .andWhere('r.remind_at', '<=', nowSql)
-                .andWhereNull('r.cancelled_at')
-                .andWhereNull('e.id')
+                .whereNull('r.cancelled_at')
+                .whereNull('e.id')
                 .orderBy('r.remind_at', 'asc')
                 .limit(limit);
 

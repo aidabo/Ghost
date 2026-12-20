@@ -6,6 +6,7 @@ const ghostBookshelf = require('./base');
 const errors = require('@tryghost/errors');
 const logging = require('@tryghost/logging');
 const models = require('./index');
+const {assertTagsInGroup} = require('./tag');
 const TAG_ID_REGEX = /^[a-f0-9]{24}$/;
 const PUBLIC_PATH_SEGMENT_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const RESERVED_PUBLIC_PATH_SEGMENTS = new Set([
@@ -220,6 +221,11 @@ const SocialComponent = ghostBookshelf.Model.extend({
             if (!group) {
                 throw new errors.NotFoundError({message: `Group with ID ${groupId} not found.`});
             }
+        }
+
+        // グループのイベントのタグは、そのグループのページにだけ（G15）
+        if (model.get('tag') && !options.importing && !options.migrating) {
+            await assertTagsInGroup({ids: [model.get('tag')]}, groupId || null, options);
         }
     }
 },{

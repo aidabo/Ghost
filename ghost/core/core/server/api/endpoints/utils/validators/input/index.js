@@ -9,6 +9,14 @@ module.exports = {
         return require('./password_reset');
     },
 
+    get invitation_code() {
+        return require('./invitation_code');
+    },
+
+    get password_reset_code() {
+        return require('./password_reset_code');
+    },
+
     get setup() {
         return require('./setup');
     },

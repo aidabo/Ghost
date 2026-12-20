@@ -19,7 +19,7 @@ const mobiledocLib = require('../lib/mobiledoc');
 const lexicalLib = require('../lib/lexical');
 const relations = require('./relations');
 const urlUtils = require('../../shared/url-utils');
-const {Tag} = require('./tag');
+const {Tag, assertTagsInGroup, assertPostTagsInGroup} = require('./tag');
 const {Newsletter} = require('./newsletter');
 const {BadRequestError} = require('@tryghost/errors');
 const {PostRevisions} = require('@tryghost/post-revisions');
@@ -43,6 +43,25 @@ const messages = {
     invalidLexicalStructure: 'Invalid lexical structure.',
     invalidLexicalStructureHelp: 'https://ghost.org/docs/publishing/'
 };
+
+async function reindexLinkedEstateProperties(postId, options = {}) {
+    const knex = options.transacting || ghostBookshelf.knex;
+    const propertyIds = await knex('estate_property_posts')
+        .where({post_id: postId})
+        .pluck('property_id');
+    for (const propertyId of propertyIds) {
+        await models.EstateProperty.reindexSearch(propertyId, options);
+    }
+}
+
+function scheduleLinkedEstatePropertyReindex(postId, transaction) {
+    // Reindex only after commit and never let search maintenance break post saves.
+    transaction.executionPromise
+        .then(() => reindexLinkedEstateProperties(postId))
+        .catch((err) => {
+            logging.error(`Failed to refresh estate search index for post ${postId}: ${err.message}`);
+        });
+}
 
 const extractGroupIdsFromFilter = (filter) => {
     if (!filter || typeof filter !== 'string') {
@@ -70,6 +89,20 @@ const extractGroupIdsFromFilter = (filter) => {
     }
 
     return [...ids];
+};
+
+/**
+ * A filter that finds the row as it was just saved: its type, status and group (or no group).
+ * Naming group_id keeps the default `public_post:true` filter out, and type/status replace the defaults
+ * (`type:post+status:published`), so drafts, pages and private-group posts are found too.
+ */
+const filterForSavedPost = (post) => {
+    const groupId = post.get('group_id');
+    return [
+        `type:${post.get('type')}`,
+        `status:${post.get('status')}`,
+        groupId ? `group_id:'${groupId}'` : 'group_id:null'
+    ].join('+');
 };
 
 const getAllowlistedSocialGroupPostApiKeyIds = () => {
@@ -722,14 +755,16 @@ Post = ghostBookshelf.Model.extend({
         }
 
         // @ts-ignore
-        const group = await models.SocialGroup.findOne({id: groupId});
+        // 保存のトランザクションの中で読む（SQLite は接続が 1 つで、外で読むと止まる）
+        const transacting = options.transacting ? {transacting: options.transacting} : {};
+        const group = await models.SocialGroup.findOne({id: groupId}, transacting);
         if (!group) {
             throw new errors.NotFoundError({message: `Group not found: ${groupId}`});
         }
 
         const mode = model.get('id') ? 'write' : 'write'; // Same for both insert & update
         // @ts-ignore
-        const allowed = await models.SocialGroup.canAccessGroup(group, userId, mode);
+        const allowed = await models.SocialGroup.canAccessGroup(group, userId, mode, transacting);
 
         if (!allowed) {
             throw new errors.NoPermissionError({
@@ -843,6 +878,20 @@ Post = ghostBookshelf.Model.extend({
             }
 
             this.set('tags', tagsToSave);
+        }
+
+        // グループのイベントのタグは、そのグループの Post にだけ（G15）。取り込み・移行では見ない
+        if (!options.importing && !options.migrating) {
+            const postGroupId = this.get('group_id') || null;
+            if (tagsToSave) {
+                await assertTagsInGroup({
+                    ids: tagsToSave.map(tag => tag.id || tag.tag_id),
+                    slugs: tagsToSave.map(tag => tag.slug),
+                    names: tagsToSave.map(tag => tag.name)
+                }, postGroupId, options);
+            } else if (this.id && options.method !== 'insert' && this.hasChanged('group_id') && (this.previous('group_id') || null) !== postGroupId) {
+                await assertPostTagsInGroup(this.id, postGroupId, options);
+            }
         }
 
         /**
@@ -1587,6 +1636,22 @@ Post = ghostBookshelf.Model.extend({
                         id: options.id
                     }, _.merge({transacting: options.transacting}, unfilteredOptions))
                         .then((found) => {
+                            // The request's filter picks the row as it was before the save. When the save moved the
+                            // post to another group (or out of / into one), that filter no longer matches: the old
+                            // `group_id:'<old>'`, or the default `public_post:true` added when the filter has no
+                            // group_id. The save is already done (and its group was checked in onSaving), so read the
+                            // row again with a filter that matches what was saved instead of answering 500.
+                            if (!found) {
+                                return this.findOne({
+                                    status: 'all',
+                                    id: options.id
+                                }, _.merge({transacting: options.transacting}, _.omit(unfilteredOptions, 'filter'), {
+                                    filter: filterForSavedPost(post)
+                                }));
+                            }
+                            return found;
+                        })
+                        .then(async (found) => {
                             if (found) {
                                 // Pass along the updated attributes for checking status changes
                                 found._previousAttributes = post._previousAttributes;
@@ -1598,8 +1663,9 @@ Post = ghostBookshelf.Model.extend({
                                     found.relations.posts_meta._changed = post.relations.posts_meta._changed;
                                 }
 
-                                return found;
                             }
+                            scheduleLinkedEstatePropertyReindex(options.id, options.transacting);
+                            return found;
                         });
                 });
         };

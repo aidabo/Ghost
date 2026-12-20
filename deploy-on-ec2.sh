@@ -2,8 +2,11 @@
 #
 # deploy-on-ec2.sh — backend (ghost) deploy on the EC2 host.
 #
-#   Version : env VERSION > 1st arg > SSM parameter > deploy.version
-#   Tenant  : TENANT=<tenant>; used for the SSM parameter default and logs.
+#   Version : env VERSION > 1st arg > SSM parameter > workdir/.env (running tag)
+#             > deploy.version (stale by design; last resort)
+#   Tenant  : TENANT=<tenant>; used for the SSM parameter default and logs, and
+#             given to compose as ${TENANT} (the mails' logo is <front>/brand/<TENANT>/…;
+#             the compose file's ghost service needs `- TENANT=${TENANT}`).
 #             The image is shared by tenants.
 #   Image   : s3://60-legacy/deploy-image/ghost-<VERSION>.tar.gz
 #   Compose : exports GHOST_IMAGE_TAG; restarts only the `ghost` service.
@@ -26,17 +29,39 @@ case "$TENANT" in
 esac
 ARTIFACT_NAME="${ARTIFACT_NAME:-$IMAGE_NAME}"
 SSM_PARAM="${SSM_PARAM:-/$TENANT/prd/deploy/backend/version}"
-DIR="$(cd "$(dirname "$0")" && pwd)"
+# 実体の場所を基準にする。この script は compose の作業ディレクトリに置き、
+# /usr/local/sbin/deploy-backend-on-ec2.sh から symlink で呼べるようにする。
+# symlink 経由でも `docker compose` が compose ファイルを見つけられるよう cd する。
+SELF="$0"
+if command -v readlink >/dev/null 2>&1; then
+  SELF="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
+fi
+DIR="$(cd "$(dirname "$SELF")" && pwd)"
+cd "$DIR"
 
 # --- version resolution -------------------------------------------------------
+# どの出どころの値かは失敗時に効くので、最後まで持ち回る。
+VERSION_SOURCE="${VERSION:+environment}"
 if [ -z "${VERSION:-}" ] && [ -n "${1:-}" ]; then
   VERSION="$1"
+  VERSION_SOURCE="argument"
 fi
 if [ -z "${VERSION:-}" ] && [ -n "$SSM_PARAM" ] && command -v aws >/dev/null 2>&1; then
   VERSION="$(aws ssm get-parameter --region "$AWS_REGION" --name "$SSM_PARAM" \
     --query Parameter.Value --output text 2>/dev/null || true)"
   if [ -n "${VERSION:-}" ]; then
+    VERSION_SOURCE="SSM $SSM_PARAM"
     echo "[INFO] VERSION from SSM $SSM_PARAM: $VERSION"
+  fi
+fi
+if [ -z "${VERSION:-}" ] && [ -f "$DIR/.env" ]; then
+  # 手動実行の既定は「いま動いている tag」。deploy.version はビルド時の控えで
+  # 古いことがあるため、配備のたびにこの script が書く .env を先に見る。
+  # .env の行は `export KEY=VALUE`（source できる形）。export の有無どちらも読む。
+  VERSION="$(grep -E '^(export[[:space:]]+)?GHOST_IMAGE_TAG=' "$DIR/.env" | head -n1 | sed -E 's/^(export[[:space:]]+)?[^=]*=//' || true)"
+  if [ -n "${VERSION:-}" ]; then
+    VERSION_SOURCE="$DIR/.env"
+    echo "[INFO] VERSION from $DIR/.env: $VERSION"
   fi
 fi
 if [ -z "${VERSION:-}" ]; then
@@ -46,32 +71,38 @@ if [ -z "${VERSION:-}" ]; then
     VERSION="${VERSION#VERSION=}"
     VERSION="${VERSION#\"}"; VERSION="${VERSION%\"}"
     VERSION="${VERSION#\'}"; VERSION="${VERSION%\'}"
-    [ -n "$VERSION" ] && break
+    if [ -n "$VERSION" ]; then
+      VERSION_SOURCE="$vf"
+      echo "[WARN] VERSION from $vf (build-time note; can be stale): $VERSION" >&2
+      break
+    fi
   done
 fi
 if [ -z "${VERSION:-}" ]; then
   echo "[ERROR] VERSION not set. Pass it: ./deploy-on-ec2.sh <VERSION>" >&2
-  echo "        (or set $SSM_PARAM / place deploy.version next to this script)" >&2
+  echo "        (or set $SSM_PARAM / run once so workdir/.env has the tag / place deploy.version next to this script)" >&2
   exit 1
 fi
 # The tag goes into an S3 key and a Docker tag; refuse anything outside a
 # conservative tag alphabet.
 case "$VERSION" in
   ""|*[!A-Za-z0-9._-]*|[.-]*|*[.-])
-    echo "[ERROR] invalid VERSION: $VERSION" >&2
+    echo "[ERROR] invalid VERSION: $VERSION (from ${VERSION_SOURCE:-unknown})" >&2
     exit 1
     ;;
 esac
 
 # --- logging -----------------------------------------------------------------
 LOG_DIR="${LOG_DIR:-/var/log/ghost-deploy}"
-if ! mkdir -p "$LOG_DIR" 2>/dev/null; then
+# 配備は root（SSM）でも ubuntu でも走る。root が作った 0755 の dir は ubuntu から
+# 書けないので、書けるかどうかまで見る（tee が失敗すると以降のログが消える）。
+if ! { mkdir -p "$LOG_DIR" 2>/dev/null && [ -w "$LOG_DIR" ]; }; then
   LOG_DIR="$DIR/logs"
   mkdir -p "$LOG_DIR"
 fi
 LOG="$LOG_DIR/backend-$(date +%Y%m%dT%H%M%S%z).log"
 exec > >(tee -a "$LOG") 2>&1
-echo "[INFO] deploy start tenant=$TENANT version=$VERSION dir=$DIR log=$LOG"
+echo "[INFO] deploy start tenant=$TENANT version=$VERSION (from ${VERSION_SOURCE:-unknown}) dir=$DIR log=$LOG"
 
 # --- backend compose env ------------------------------------------------------
 # The backend compose file interpolates ${GHOST_MYSQL_*} / ${GHOST_S3_*} /
@@ -96,17 +127,62 @@ fi
 if [ -n "$ENV_FILE" ]; then
   SAFE_ENV="$(mktemp)"
   chmod 600 "$SAFE_ENV"
-  grep -vE '^[[:space:]]*(export[[:space:]]+)?GHOST_IMAGE_TAG=' "$ENV_FILE" \
+  grep -vE '^[[:space:]]*(export[[:space:]]+)?(GHOST_IMAGE_TAG|TENANT)=' "$ENV_FILE" \
     | grep -E '^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=' \
     | sed -E 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*/\2=/' \
     > "$SAFE_ENV" || true
   echo "GHOST_IMAGE_TAG=$VERSION" >> "$SAFE_ENV"
+  # テナント名（メールのロゴ <front>/brand/<TENANT>/…）は、この配布のテナント（SSM で渡す TENANT）だけを正にする。
+  # 下で export するので compose の ${TENANT} はシェルの値になり、env-prd.sh に書いた TENANT は使われない。
+  # 混乱しないよう、env-prd.sh の TENANT 行は上の grep で外し（GHOST_IMAGE_TAG と同じ）、配布のテナントを 1 行だけ書く
+  echo "TENANT=$TENANT" >> "$SAFE_ENV"
   COMPOSE=(docker compose --env-file "$SAFE_ENV")
   trap 'rm -f "$SAFE_ENV"' EXIT
   echo "[INFO] using compose env file: $ENV_FILE (sanitized)"
 fi
 
 export GHOST_IMAGE_TAG="$VERSION"
+export TENANT
+
+# 手で `docker compose down/up` を叩くときにも同じイメージタグが要る。
+# 配備は --env-file で一時ファイル（秘密を含む）を渡しているため、SSM で入った
+# 素のシェルには GHOST_IMAGE_TAG が無く、`${GHOST_IMAGE_TAG:?...}` で落ちる。
+# compose と同じディレクトリに「タグだけ」の .env を置き、手動操作でも同じタグを
+# 引けるようにする（秘密は書かない）。
+#
+# **検証が通ってから**書く。途中で失敗したときに .env だけ新 tag になると、手動の
+# `docker compose` が存在しない／未稼働の tag を指してしまう。symlink はたどらず、
+# 同一 dir の temp から mv で置き換える。
+write_tag_env() {
+  if [ -L "$DIR/.env" ]; then
+    echo "[FATAL] $DIR/.env is a symlink; refusing to write" >&2
+    return 1
+  fi
+  # 固定名だと、deploy user が先に symlink を置いて root に任意ファイルを書かせられる。
+  # mktemp は O_EXCL で作るので、置かれた symlink をたどらない。
+  TMP="$(mktemp "$DIR/.env.tmp.XXXXXX")" || {
+    echo "[FATAL] cannot create a temp file in $DIR" >&2
+    return 1
+  }
+  # source しても効くよう export を付ける（compose の .env も export を受ける）。
+  # TENANT も書く（手動の compose でもメールのロゴのテナントが同じになるように。秘密ではない）
+  if ! printf 'export GHOST_IMAGE_TAG=%s\nexport TENANT=%s\n' "$VERSION" "$TENANT" > "$TMP"; then
+    rm -f "$TMP"
+    echo "[FATAL] cannot write $DIR/.env (owner: $(ls -ld "$DIR" | awk '{print $3}'))" >&2
+    return 1
+  fi
+  chmod 0644 "$TMP"
+  # root（SSM）で配備したあとでも ubuntu の手動実行が .env を書けるようにする。
+  chown "${DEPLOY_USER:-ubuntu}:${DEPLOY_USER:-ubuntu}" "$TMP" 2>/dev/null || true
+  # この script は set -e ではないので、mv の失敗を自分で拾って後片付けする。
+  # rename は directory entry を置き換えるので、置かれた symlink をたどらない。
+  if ! mv -fT "$TMP" "$DIR/.env"; then
+    rm -f "$TMP"
+    echo "[FATAL] cannot replace $DIR/.env (owner: $(ls -ld "$DIR" | awk '{print $3}'))" >&2
+    return 1
+  fi
+  echo "[INFO] wrote $DIR/.env (GHOST_IMAGE_TAG=$VERSION) for manual docker compose"
+}
 
 # --- download the image --------------------------------------------------------
 # Always load from S3 by default: a tag can be rebuilt and re-uploaded with
@@ -155,6 +231,19 @@ case "$IMG" in
   "$IMAGE_NAME:$VERSION") ;;
   *) echo "[FATAL] $SERVICE_NAME is not running $IMAGE_NAME:$VERSION" >&2; exit 1 ;;
 esac
+
+# メールのロゴのテナント。compose の ghost に `- TENANT=${TENANT}` が無いと届かない（配布は止めない。ロゴが共通の画像になるだけ）
+RUNNING_TENANT="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CID" 2>/dev/null | sed -n 's/^TENANT=//p' | head -n1)"
+if [ -z "$RUNNING_TENANT" ]; then
+  echo "[WARN] $SERVICE_NAME has no TENANT: add \`- TENANT=\${TENANT}\` to the ghost service's environment in $DIR's compose file (mail logo falls back to the common image)" >&2
+elif [ "$RUNNING_TENANT" != "$TENANT" ]; then
+  echo "[WARN] $SERVICE_NAME has TENANT=$RUNNING_TENANT, not this deploy's $TENANT: the compose file (or its env_file) sets another value; make it \`- TENANT=\${TENANT}\` in the ghost service's environment (mails show $RUNNING_TENANT's logo)" >&2
+else
+  echo "[INFO] $SERVICE_NAME has TENANT=$RUNNING_TENANT"
+fi
+
+# 検証が通ったので、手動 compose 用の tag を確定する。
+write_tag_env || exit 1
 
 # --- mandatory post-deploy log ------------------------------------------------
 echo "=== docker compose ps ==="

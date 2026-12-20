@@ -7,6 +7,7 @@ const storage = require('../../adapters/storage');
 const ObjectId = require('bson-objectid').default;
 const socialMediaAssets = require('./utils/social-media-assets');
 const staffScope = require('./utils/staff-scope');
+const {isAdminUser, canLinkAssetToChartJob} = require('./utils/asset-write-access');
 
 const ALLOWED_INCLUDES = ['user', 'group'];
 
@@ -107,12 +108,9 @@ const deriveJobStatus = (steps) => {
     return 'queued';
 };
 
-// System admin (Owner / Administrator / Admin). Super Editor is not: it reads
-// and manages jobs of newsroom (no-group / public-group) projects (see browse /
-// assertRowAccess / assertProjectAccess); everything else it does as a
-// normal user.
-// @ts-ignore
-const isAdminUser = async userId => (await staffScope.getStaffScope(userId)).isSystemAdmin;
+// isAdminUser (utils/asset-write-access): system admin (Owner / Administrator / Admin). Super Editor is not:
+// it reads and manages jobs of newsroom (no-group / public-group) projects (see browse /
+// assertRowAccess / assertProjectAccess); everything else it does as a normal user.
 
 // @ts-ignore
 const resolveTargetUserId = async (frame) => {
@@ -280,6 +278,32 @@ const loadModelOrThrow = async (id) => {
     }
 
     return model;
+};
+
+// link-assets: may this job's worker reuse (re-point, rename, remove) an existing gallery row?
+// - Only a chart row or a direct upload (owner_scope chart_jobs / user / group, no other job's id): a row of another
+//   job family (news, video, deepzoom, content bundle, ...) is never reused, whoever owns it.
+// - Then the same owner rule as destroyAsset: the job owner is the row's uploader or the owner of the chart job that
+//   made it; or the job owner is a system admin. An owner-less (integration) job reuses owner-less rows only.
+const RELINKABLE_OWNER_SCOPES = ['chart_jobs', 'user', 'group'];
+const OTHER_JOB_ID_COLUMNS = ['news_job_id', 'video_job_id', 'dzi_job_id', 'content_bundle_job_id'];
+const canRelinkAsset = async (knex, asset, jobUserId) => {
+    if (!RELINKABLE_OWNER_SCOPES.includes(asset.owner_scope) || OTHER_JOB_ID_COLUMNS.some(c => asset[c])) {
+        return false;
+    }
+    if (!jobUserId) {
+        return !asset.user_id;
+    }
+    if (String(asset.user_id || '') === String(jobUserId)) {
+        return true;
+    }
+    if (asset.chart_job_id) {
+        const madeBy = await knex(TABLE).where({id: asset.chart_job_id}).first('user_id');
+        if (madeBy?.user_id && String(madeBy.user_id) === String(jobUserId)) {
+            return true;
+        }
+    }
+    return isAdminUser(jobUserId);
 };
 
 // @ts-ignore
@@ -569,10 +593,30 @@ const controller = {
                 const assetUrls = [payloadInput.source_path, payloadInput.preview_url]
                     .map(u => String(u || '').trim())
                     .filter(u => /^https?:\/\//i.test(u));
+                // Only rows the job owner may delete directly (canLinkAssetToChartJob:
+                // the uploader, the owner of the chart job that made the row, a
+                // system admin — not a mere group writer): a known URL must never
+                // pull someone else's asset into this job (destroy would then
+                // delete it). An owner-less (integration) job stamps owner-less
+                // assets only, as dzi does.
+                const ownerId = targetUserId || currentUserId || null;
                 if (jobId && assetUrls.length) {
-                    await models.Base.knex('social_media_assets')
+                    const knex = models.Base.knex;
+                    const rows = await knex('social_media_assets')
                         .whereIn('storage_url', assetUrls)
-                        .update({chart_job_id: jobId});
+                        .select('id', 'user_id', 'group_id', 'chart_job_id');
+                    const ids = [];
+                    for (const row of rows) {
+                        if (ownerId ? await canLinkAssetToChartJob(knex, row, ownerId) : !row.user_id) {
+                            ids.push(row.id);
+                        }
+                    }
+                    if (ids.length) {
+                        await knex('social_media_assets').whereIn('id', ids).update({chart_job_id: jobId});
+                    }
+                    if (ids.length < rows.length) {
+                        logging.info(`[social-ai-chart-jobs] job ${jobId}: ${rows.length - ids.length} asset(s) of someone else not linked`);
+                    }
                 }
             } catch (err) {
                 logging.warn(`[social-ai-chart-jobs] asset link failed for job ${added?.id}: ${err?.message || err}`);
@@ -733,8 +777,16 @@ const controller = {
                             cursor = listed?.nextCursor || null;
                         } while (cursor);
                     }
+                    // preview_url is caller-supplied and may name someone else's
+                    // file: delete it only when the job owner uploaded it (as
+                    // dzi; null-safe: an owner-less job, an owner-less row).
                     if (row.preview_url && typeof mediaStore.urlToPath === 'function') {
-                        await deleteKey(mediaStore.urlToPath(row.preview_url));
+                        const ownPreview = await knex('social_media_assets')
+                            .where({storage_url: row.preview_url, user_id: row.user_id})
+                            .first('id');
+                        if (ownPreview) {
+                            await deleteKey(mediaStore.urlToPath(row.preview_url));
+                        }
                     }
                 }
             } catch (err) {
@@ -747,18 +799,28 @@ const controller = {
             // working-area rows (storage_key …/jobs/{jobId}/…) are removed —
             // artifacts rows use stable paths that other jobs may reference and
             // must survive until project deletion. Legacy (project_id null) jobs
-            // own every row they created, so all of them are removed.
+            // own every row they created, so all of them are removed — but only
+            // the job owner's rows and owner-less (worker) rows; a row someone
+            // else uploaded (an older link) only loses its chart_job_id.
             try {
                 await knex('social_media_assets')
                     .where(function () {
                         if (row.project_id) {
                             this.whereRaw('storage_key LIKE ?', [`%/jobs/${row.id}/%`]);
                         } else {
-                            this.where('chart_job_id', row.id);
+                            this.where('chart_job_id', row.id).where(function () {
+                                this.whereNull('user_id');
+                                if (row.user_id) {
+                                    this.orWhere('user_id', row.user_id);
+                                }
+                            });
                         }
                     })
                     .orWhereRaw('storage_key LIKE ?', [`%gallery/chart_jobs/${row.id}/%`])
                     .del();
+                if (!row.project_id) {
+                    await knex('social_media_assets').where('chart_job_id', row.id).update({chart_job_id: null});
+                }
             } catch (err) {
                 logging.warn(`[social-ai-chart-jobs] asset row cleanup failed for job ${row.id}: ${err?.message || err}`);
             }
@@ -989,6 +1051,7 @@ const controller = {
                 ? payloadInput.removed_keys.map(String).map((s) => String(s).trim()).filter(Boolean)
                 : [];
             const mediaIds = [];
+            let skipped = 0;
 
             // Register worker-written S3 artifacts in social_media_assets +
             // social_ai_chart_job_media so the gallery can show them
@@ -1025,9 +1088,16 @@ const controller = {
                 // project_id keeps the row's existing value (null for new rows).
                 const jobProjectId = row.project_id || null;
 
+                if (existing && !(await canRelinkAsset(knex, existing, row.user_id))) {
+                    // Someone else's row or another job's row (canRelinkAsset): left as it is, not linked to this job.
+                    logging.warn(`[social-ai-chart-jobs] link-assets skipped ${storageKey} for job ${row.id}: row ${existing.id} is not this job's to reuse`);
+                    skipped += 1;
+                    continue;
+                }
                 if (existing) {
-                    // Same S3 key: latest publisher wins. chart_job_id is
-                    // re-pointed; user/group fall back to existing values.
+                    // Same S3 key: latest publisher wins (a row the job owner may
+                    // reuse). chart_job_id is re-pointed; user/group fall back to
+                    // existing values.
                     await knex('social_media_assets')
                         .where({id: existing.id})
                         .update({
@@ -1074,6 +1144,11 @@ const controller = {
                                 .first();
                             if (!dup) {
                                 throw err;
+                            }
+                            if (!(await canRelinkAsset(knex, dup, row.user_id))) {
+                                logging.warn(`[social-ai-chart-jobs] link-assets skipped ${storageKey} for job ${row.id}: row ${dup.id} is not this job's to reuse`);
+                                skipped += 1;
+                                continue;
                             }
                             await knex('social_media_assets')
                                 .where({id: dup.id})
@@ -1138,21 +1213,34 @@ const controller = {
             // payload (a key can be both in assets[] and removed_keys[] when a
             // later entry re-publishes the same path — the asset wins).
             const removedSet = new Set(removedKeys);
+            let removed = 0;
+            let removedSkipped = 0;
             for (const key of removedSet) {
                 const stillRegistered = assets.some((a) =>
                     String(a.storage_key || '').trim() === key);
                 if (stillRegistered) {
                     continue;
                 }
-                await knex('social_media_assets')
-                    .where({storage_key: key, owner_scope: 'chart_jobs'})
-                    .del();
+                // Only rows this job may reuse (canRelinkAsset): someone else's row stays.
+                const stale = await knex('social_media_assets')
+                    .where({storage_key: key, owner_scope: 'chart_jobs'});
+                for (const staleRow of stale) {
+                    if (await canRelinkAsset(knex, staleRow, row.user_id)) {
+                        await knex('social_media_assets').where({id: staleRow.id}).del();
+                        removed += 1;
+                    } else {
+                        logging.warn(`[social-ai-chart-jobs] link-assets kept ${key} for job ${row.id}: row ${staleRow.id} is not this job's to remove`);
+                        removedSkipped += 1;
+                    }
+                }
             }
 
             return {
                 media_ids: mediaIds,
                 count: mediaIds.length,
-                removed_count: removedKeys.length
+                skipped_count: skipped,
+                removed_count: removed,
+                removed_skipped_count: removedSkipped
             };
         }
     },

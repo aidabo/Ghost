@@ -52,6 +52,38 @@ COPY --chown=node:node ghost/core/core/server/data/migrations/hooks/init/after.j
 COPY --chown=node:node ghost/core/core/server/data/migrations/hooks/init/index.js ${GHOST_INSTALL}/current/core/server/data/migrations/hooks/init
 COPY --chown=node:node ghost/core/core/server/models ${GHOST_INSTALL}/current/core/server/models
 COPY --chown=node:node ghost/core/core/server/services/mail ${GHOST_INSTALL}/current/core/server/services/mail
+# スタッフのパスワードの 6 桁のコード（services/auth/password-reset-code.js）
+COPY --chown=node:node ghost/core/core/server/services/auth ${GHOST_INSTALL}/current/core/server/services/auth
+# 「アカウント作成」の招待の 6 桁の認証コード（Invites.add に 6 桁を入れる。services/auth/invitation-code.js と組）
+COPY --chown=node:node ghost/core/core/server/services/invites ${GHOST_INSTALL}/current/core/server/services/invites
+# 会員の 6 桁のコード（services/members の SingleUseTokenProvider・api・members-ssr・middleware）
+COPY --chown=node:node ghost/core/core/server/services/members ${GHOST_INSTALL}/current/core/server/services/members
+# メールのロゴを front のロゴに（services/lib/front-logo.js。無ければ今までの Ghost のロゴ）。使うところ:
+# 雛形を組む EmailContentGenerator（mail・api-version-compatibility の雛形）、取り込みの終わりのメール 2 つ、
+# スタッフの節目のメール（services/staff）。2FA のメールは services/auth/session（上の services/auth に入る）
+COPY --chown=node:node ghost/core/core/server/services/lib/front-logo.js ${GHOST_INSTALL}/current/core/server/services/lib/
+COPY --chown=node:node ghost/core/core/server/services/lib/EmailContentGenerator.js ${GHOST_INSTALL}/current/core/server/services/lib/
+# メールを画面の言葉（ja・en・zh）で作る t（services/lib/mail-i18n.js）。招待の文は services/invites/invite-mail-copy.js（invites は丸ごと COPY 済み）
+COPY --chown=node:node ghost/core/core/server/services/lib/mail-i18n.js ${GHOST_INSTALL}/current/core/server/services/lib/
+# api-version-compatibility の雛形（元のイメージには templates が無い）
+COPY --chown=node:node ghost/core/core/server/services/api-version-compatibility/templates ${GHOST_INSTALL}/current/core/server/services/api-version-compatibility/templates
+COPY --chown=node:node ghost/core/core/server/data/importer/email-template.js ${GHOST_INSTALL}/current/core/server/data/importer/
+# 取り込み完了のメールの呼ぶ側（t: mailT() を渡す。docs/mail-user-locale.md）
+COPY --chown=node:node ghost/core/core/server/data/importer/import-manager.js ${GHOST_INSTALL}/current/core/server/data/importer/
+# スタッフ通知のメール（件名・本文・3 言語）。雛形は全て（文言・t を変えた）
+COPY --chown=node:node ghost/core/core/server/services/staff/StaffServiceEmails.js ${GHOST_INSTALL}/current/core/server/services/staff/
+COPY --chown=node:node ghost/core/core/server/services/staff/email-templates ${GHOST_INSTALL}/current/core/server/services/staff/email-templates
+# コメント通知のメール（3 言語・受信者の言葉）。雛形は全て
+COPY --chown=node:node ghost/core/core/server/services/comments/CommentsServiceEmails.js ${GHOST_INSTALL}/current/core/server/services/comments/
+COPY --chown=node:node ghost/core/core/server/services/comments/email-templates ${GHOST_INSTALL}/current/core/server/services/comments/email-templates
+# どちらも回数の制限は brute.js と spam-prevention.js（codeAttempts）
+COPY --chown=node:node ghost/core/core/server/web/shared/middleware/brute.js ${GHOST_INSTALL}/current/core/server/web/shared/middleware
+# 家族・グループの招待（招待の group_id・登録したらそのグループへ・token で 1 件読む。jibunsee-react docs/planning/invite-links.md）
+COPY --chown=node:node ghost/core/core/server/services/invitations ${GHOST_INSTALL}/current/core/server/services/invitations
+# Users.js: hands tenant-wide background music (owner_scope 'bgm') to the site owner before a user is deleted
+# (front docs/planning/explainer-bgm-assets-plan.md §4).
+COPY --chown=node:node ghost/core/core/server/services/Users.js ${GHOST_INSTALL}/current/core/server/services/
+COPY --chown=node:node ghost/core/core/server/web/shared/middleware/api/spam-prevention.js ${GHOST_INSTALL}/current/core/server/web/shared/middleware/api
 COPY --chown=node:node ghost/core/core/server/services/stripe/StripeAPI.js ${GHOST_INSTALL}/current/core/server/services/stripe
 COPY --chown=node:node ghost/core/core/server/services/stripe/StripeService.js ${GHOST_INSTALL}/current/core/server/services/stripe
 COPY --chown=node:node ghost/core/core/server/services/stripe/WebhookController.js ${GHOST_INSTALL}/current/core/server/services/stripe
@@ -106,12 +138,16 @@ COPY --chown=node:node ghost/core/core/server/web/members/app.js ${GHOST_INSTALL
 COPY --chown=node:node ghost/core/core/shared/config/overrides.json ${GHOST_INSTALL}/current/core/shared/config/overrides.json
 COPY --chown=node:node ghost/core/core/boot.js ${GHOST_INSTALL}/current/core
 COPY --chown=node:node ghost/core/core/server/services/social-comments ${GHOST_INSTALL}/current/core/server/services/social-comments
+# メンション・推薦のメール（受信者の言葉。docs/mail-user-locale.md）
+COPY --chown=node:node ghost/core/core/server/services/mentions-email-report/service.js ${GHOST_INSTALL}/current/core/server/services/mentions-email-report/
+# ニュースレターの記事・サイトのリンクを front に（docs/mail-front-links.md §4.6）
+COPY --chown=node:node ghost/core/core/server/services/email-service/EmailServiceWrapper.js ${GHOST_INSTALL}/current/core/server/services/email-service/
+COPY --chown=node:node ghost/core/core/server/services/recommendations/RecommendationServiceWrapper.js ${GHOST_INSTALL}/current/core/server/services/recommendations/
 COPY --chown=node:node ghost/core/core/server/services/post-search-index ${GHOST_INSTALL}/current/core/server/services/post-search-index
 COPY --chown=node:node ghost/core/core/server/services/post-media-index ${GHOST_INSTALL}/current/core/server/services/post-media-index
 COPY --chown=node:node ghost/core/core/server/adapters/scheduling/post-scheduling/PostScheduler.js ${GHOST_INSTALL}/current/core/server/adapters/scheduling/post-scheduling
 COPY --chown=node:node ghost/core/core/server/lib/common ${GHOST_INSTALL}/current/core/server/lib/common
-COPY --chown=node:node ghost/core/core/server/lib/person-graph ${GHOST_INSTALL}/current/core/server/lib/person-graph
-COPY --chown=node:node ghost/core/core/server/lib/person-story ${GHOST_INSTALL}/current/core/server/lib/person-story
+# lib/person-graph・lib/person-story は古い person の API と一緒に消した（2026-11-28）
 COPY --chown=node:node ghost/core/core/server/lib/lexical.js ${GHOST_INSTALL}/current/core/server/lib
 
 # Install dependencies as node user
@@ -135,6 +171,79 @@ COPY --chown=node:node ghost/members-api/lib/controllers/MemberController.js ${G
 COPY --chown=node:node ghost/members-api/lib/controllers/RouterController.js ${GHOST_INSTALL}/current/node_modules/@tryghost/members-api/lib/controllers/
 COPY --chown=node:node ghost/members-api/lib/repositories/MemberRepository.js ${GHOST_INSTALL}/current/node_modules/@tryghost/members-api/lib/repositories/
 COPY --chown=node:node ghost/members-api/lib/services/PaymentsService.js ${GHOST_INSTALL}/current/node_modules/@tryghost/members-api/lib/services/
+# 会員の 6 桁のコード: includeOTC を渡す members-api.js、6 桁をメールに入れる magic-link、メールの言葉（i18n）
+COPY --chown=node:node ghost/members-api/lib/members-api.js ${GHOST_INSTALL}/current/node_modules/@tryghost/members-api/lib/
+COPY --chown=node:node ghost/magic-link/lib/MagicLink.js ${GHOST_INSTALL}/current/node_modules/@tryghost/magic-link/lib/
+# 会員のメールを画面の言葉で: front が送る locale を読む小さな関数（RouterController・MemberController が使う）
+COPY --chown=node:node ghost/members-api/lib/screen-locale.js ${GHOST_INSTALL}/current/node_modules/@tryghost/members-api/lib/
+# ニュースレターの記事・サイトのリンクを front に（node_modules は上の再インストールで作り直されるので、その後に重ねる）
+COPY --chown=node:node ghost/email-service/lib/EmailRenderer.js ${GHOST_INSTALL}/current/node_modules/@tryghost/email-service/lib/
+COPY --chown=node:node ghost/i18n/locales ${GHOST_INSTALL}/current/node_modules/@tryghost/i18n/locales
+# 6 桁のコード（スタッフ・会員）のファイルがイメージに入っているか、ビルドの時に確かめる
+# （COPY は書いたものだけを上書きするので、書き忘れると配布先で起動しない。#62・#63 で 2 回起きかけた）
+RUN set -eux; \
+    cd ${GHOST_INSTALL}/current; \
+    test -f core/server/services/auth/password-reset-code.js; \
+    test -f core/server/services/auth/invitation-code.js; \
+    grep -q invitationCode core/server/services/invites/Invites.js; \
+    grep -q inviteCodeVerifyPerEmail core/server/web/shared/middleware/brute.js; \
+    grep -q inviteInfoPerIp core/server/web/shared/middleware/brute.js; \
+    grep -q "status: 'accepted'" core/server/services/invitations/accept.js; \
+    test -f core/server/services/invitations/group-invite.js; \
+    test -f core/server/data/migrations/versions/5.116/2026-11-15-00-00-00-add-invites-group-id.js; \
+    test -f core/server/api/endpoints/utils/media-avatar-payload.js; \
+    test -f core/server/data/migrations/versions/5.116/2026-11-30-00-00-00-add-media-job-cost-columns.js; \
+    grep -q media_avatar core/server/api/endpoints/social-ai-media-jobs.js; \
+    test -f core/server/api/endpoints/utils/video-job-payload.js; \
+    grep -q VIDEO_JOB_I2V_ENABLED core/server/api/endpoints/utils/video-job-payload.js; \
+    grep -q VIDEO_JOB_T2V_ENABLED core/server/api/endpoints/utils/video-job-payload.js; \
+    test -f core/server/api/endpoints/utils/video-job-budget.js; \
+    grep -q VIDEO_JOB_MONTHLY_MAX_COST_USD core/server/api/endpoints/utils/video-job-budget.js; \
+    grep -q getSiteUrl node_modules/@tryghost/email-service/lib/EmailRenderer.js; \
+    test -f core/server/api/endpoints/utils/video-asset-access.js; \
+    test -f core/server/api/endpoints/utils/video-limits.js; \
+    test -f core/server/api/endpoints/social-ai-video-jobs.js; \
+    test -f core/server/data/migrations/versions/5.116/2026-11-25-00-00-06-add-video-job-cost-columns.js; \
+    test -f core/server/api/endpoints/utils/explainer-payload.js; \
+    test -f core/server/api/endpoints/utils/explainer-math.js; \
+    test -f core/server/api/endpoints/utils/bgm-tracks.js; \
+    test -f core/server/api/endpoints/social-bgm.js; \
+    test -f core/server/data/migrations/versions/5.116/2026-12-06-00-00-00-add-social-bgm-tracks-table.js; \
+    grep -q "owner_scope: 'bgm'" core/server/services/Users.js; \
+    node -e "for (const p of ['video-job-payload','video-job-budget','media-avatar-payload','video-asset-access','video-limits','explainer-payload','explainer-math','bgm-tracks']) require('./core/server/api/endpoints/utils/' + p)"; \
+    grep -q 'group_id: {type' core/server/data/schema/schema.js; \
+    test -f core/server/services/members/SingleUseTokenProvider.js; \
+    grep -q memberOtcVerifyPerRef core/server/web/shared/middleware/brute.js; \
+    grep -q codeAttempts core/server/web/shared/middleware/api/spam-prevention.js; \
+    grep -q createWithRef node_modules/@tryghost/magic-link/lib/MagicLink.js; \
+    test -f node_modules/@tryghost/members-api/lib/screen-locale.js; \
+    grep -q screenLocale node_modules/@tryghost/members-api/lib/controllers/RouterController.js; \
+    grep -q screenLocale node_modules/@tryghost/members-api/lib/controllers/MemberController.js; \
+    grep -q 'locale ? \[otc, locale\]' node_modules/@tryghost/magic-link/lib/MagicLink.js; \
+    grep -q tFor core/server/services/members/api.js; \
+    grep -q includeOTC node_modules/@tryghost/members-api/lib/members-api.js; \
+    grep -q includeOTC node_modules/@tryghost/members-api/lib/controllers/RouterController.js; \
+    test -f core/server/services/lib/front-logo.js; \
+    grep -q my_config core/server/services/lib/front-logo.js; \
+    grep -q frontLogoUrl core/server/services/lib/EmailContentGenerator.js; \
+    grep -q toFrontUrl core/server/services/lib/EmailContentGenerator.js; \
+    grep -q 'toFront(resetLink)' core/server/services/mail/templates/invite-user.html; \
+    if grep -rqE 'process\.env\.' core/server/services/mail/templates/; then echo 'mail templates still read process.env directly' >&2; exit 1; fi; \
+    test -f core/server/services/lib/mail-i18n.js; \
+    grep -q inviteMailCopy core/server/services/invites/Invites.js; \
+    grep -q copy.lead core/server/services/mail/templates/invite-user.html; \
+    grep -q 'Click here to activate your account' node_modules/@tryghost/i18n/locales/ja/ghost.json; \
+    grep -q frontLogoUrl core/server/services/mail/templates/invite-user.html; \
+    for f in invite-user invite-user-by-api-key reset-password; do \
+      test -f "core/server/services/mail/templates/$f.html"; \
+      if grep -qE "is using Ghost|No idea what Ghost is|Welcome to Ghost|ghost\.org\"" "core/server/services/mail/templates/$f.html"; then echo "$f.html still mentions Ghost" >&2; exit 1; fi; \
+    done; \
+    grep -q frontLogoUrl core/server/services/api-version-compatibility/templates/generic-mismatch.html; \
+    grep -q getFrontLogoUrl core/server/data/importer/email-template.js; \
+    grep -q getFrontLogoUrl core/server/services/members/importer/email-template.js; \
+    grep -q siteIconOrFrontLogo core/server/services/auth/session/index.js; \
+    grep -q siteIconOrFrontLogo core/server/services/staff/StaffServiceEmails.js; \
+    grep -q logoUrl core/server/services/staff/email-templates/new-milestone-received.hbs
 
 WORKDIR $GHOST_INSTALL
 VOLUME $GHOST_CONTENT

@@ -1,53 +1,113 @@
 const api = require('../../../../api').endpoints;
-const models = require('../../../../models');
 const {http} = require('@tryghost/api-framework');
 const bodyParser = require('body-parser');
 const mw = require('./middleware');
 const contentProducts = require('../../../../api/endpoints/content-products-admin');
 const memberPostSearch = require('../../../../api/endpoints/member-post-search');
-
-const createOrUpdatePost = async (req, res, next) => {
-    try {
-        const payload = req.body?.posts?.[0] || req.body?.post?.[0];
-        if (!payload || !payload.slug) {
-            return res.status(400).json({errors: [{message: 'Post payload with slug is required.'}]});
-        }
-
-        const existing = await models.Post.findOne({slug: payload.slug}, {context: {internal: true}});
-        const options = {context: {internal: true}};
-        const saved = existing
-            ? await models.Post.edit(payload, {id: existing.id, context: {internal: true}})
-            : await models.Post.add(payload, options);
-
-        return res.status(existing ? 200 : 201).json({posts: [saved.toJSON ? saved.toJSON() : saved]});
-    } catch (error) {
-        return next(error);
-    }
-};
-
-const createOrUpdateGalleryAsset = async (req, res, next) => {
-    try {
-        const payload = req.body?.persongalleryassets?.[0] || req.body?.asset?.[0] || req.body?.galleryassets?.[0];
-        if (!payload || !payload.person_id || !payload.asset_key) {
-            return res.status(400).json({errors: [{message: 'person_id and asset_key are required.'}]});
-        }
-
-        const existing = await models.PersonGalleryAsset.findOne({person_id: payload.person_id, asset_key: payload.asset_key}, {context: {internal: true}});
-        const options = {context: {internal: true}};
-        const saved = existing
-            ? await models.PersonGalleryAsset.edit(payload, {id: existing.id, context: {internal: true}})
-            : await models.PersonGalleryAsset.add(payload, options);
-
-        return res.status(existing ? 200 : 201).json({persongalleryassets: [saved.toJSON ? saved.toJSON() : saved]});
-    } catch (error) {
-        return next(error);
-    }
-};
+const postReads = require('../../../../api/endpoints/post-reads');
+const jichitaiOfficers = require('../../../../api/endpoints/jichitai-officers');
+const jichitaiFees = require('../../../../api/endpoints/jichitai-fees');
+const jichitaiAiPhotoReads = require('../../../../api/endpoints/jichitai-ai-photo-reads');
+const jichitaiDeposits = require('../../../../api/endpoints/jichitai-deposits');
+const jichitaiDonations = require('../../../../api/endpoints/jichitai-donations');
+const jichitaiSchedule = require('../../../../api/endpoints/jichitai-schedule');
+const jichitaiEventShifts = require('../../../../api/endpoints/jichitai-event-shifts');
+const jichitaiBudgets = require('../../../../api/endpoints/jichitai-budgets');
+const jichitaiCleaning = require('../../../../api/endpoints/jichitai-cleaning');
+const {requireDeskRole} = require('../../../../api/endpoints/utils/jichitai-desk-role');
 
 /**
  * @returns {import('express').Router}
  */
 module.exports = function customApiRoutes(router) {
+    // Post の既読の集計（人数だけ。誰が読んだかは返さない）
+    router.get('/post-reads/:post_id', mw.authAdminApi, postReads.summary);
+
+    // 自治会の役員の名簿（机）。電話はここに置く（my_config には置かない）。
+    // authAdminApi は「ログイン」しか見ないので、電話・メモを扱うこの口は requireDeskRole で役割も絞る
+    // （Contributor・Author は不可。会長・会計などの役職では絞らない）。
+    router.get('/jichitai/officers', mw.authAdminApi, requireDeskRole, jichitaiOfficers.deskList);
+    router.post('/jichitai/officers', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiOfficers.add);
+    router.put('/jichitai/officers/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiOfficers.edit);
+    router.del('/jichitai/officers/:id', mw.authAdminApi, requireDeskRole, jichitaiOfficers.destroy);
+
+    // 自治会の会費（机。staff セッション＋役割）。お金の決まりは 5.4（下書き → 提出 → 確定、訂正は取り消しの行）
+    router.get('/jichitai/households', mw.authAdminApi, requireDeskRole, jichitaiFees.householdsList);
+    router.post('/jichitai/households', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.householdAdd);
+    router.put('/jichitai/households/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.householdEdit);
+    router.del('/jichitai/households/:id', mw.authAdminApi, requireDeskRole, jichitaiFees.householdDestroy);
+
+    router.get('/jichitai/fee-rounds', mw.authAdminApi, requireDeskRole, jichitaiFees.roundsList);
+    router.post('/jichitai/fee-rounds', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.roundAdd);
+    router.put('/jichitai/fee-rounds/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.roundEdit);
+
+    router.get('/jichitai/deposits', mw.authAdminApi, requireDeskRole, jichitaiDeposits.deskList);
+    router.post('/jichitai/deposits', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiDeposits.add);
+    router.put('/jichitai/deposits/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiDeposits.edit);
+    router.del('/jichitai/deposits/:id', mw.authAdminApi, requireDeskRole, jichitaiDeposits.destroy);
+
+    // AI で読んだ写真の回数（費用の歯止め。上限は Host の環境変数）
+    router.get('/jichitai/ai-photo-reads', mw.authAdminApi, requireDeskRole, jichitaiAiPhotoReads.deskGet);
+    router.post('/jichitai/ai-photo-reads', bodyParser.json({limit: '8kb'}), mw.authAdminApi, requireDeskRole, jichitaiAiPhotoReads.reserve);
+
+    router.get('/jichitai/fee-payments', mw.authAdminApi, requireDeskRole, jichitaiFees.paymentsList);
+    router.post('/jichitai/fee-payments', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.paymentAdd);
+    router.put('/jichitai/fee-payments/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.paymentEdit);
+    router.post('/jichitai/fee-payments/:id/submit', mw.authAdminApi, requireDeskRole, jichitaiFees.paymentSubmit);
+    router.post('/jichitai/fee-payments/:id/return', mw.authAdminApi, requireDeskRole, jichitaiFees.paymentReturn);
+    router.post('/jichitai/fee-payments/:id/confirm', mw.authAdminApi, requireDeskRole, jichitaiFees.paymentConfirm);
+    router.post('/jichitai/fee-payments/:id/reverse', mw.authAdminApi, requireDeskRole, jichitaiFees.paymentReverse);
+
+    // 会員と世帯の結び（机）。会員は Ghost の member（1 人 1 世帯）
+    router.get('/jichitai/member-households', mw.authAdminApi, requireDeskRole, jichitaiFees.memberHouseholdsList);
+    router.put('/jichitai/member-households/:member_id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiFees.memberHouseholdSet);
+    router.del('/jichitai/member-households/:member_id', mw.authAdminApi, requireDeskRole, jichitaiFees.memberHouseholdDelete);
+
+    // 自治会の年間予定・ToDo・理事会の出欠（机。staff＋役割）。レジュメの本文は下書きの Post（#理事会）
+    router.get('/jichitai/schedule-entries', mw.authAdminApi, requireDeskRole, jichitaiSchedule.entriesList);
+    router.post('/jichitai/schedule-entries', bodyParser.json({limit: '64kb'}), mw.authAdminApi, requireDeskRole, jichitaiSchedule.entryAdd);
+    router.post('/jichitai/schedule-entries/copy', bodyParser.json({limit: '16kb'}), mw.authAdminApi, requireDeskRole, jichitaiSchedule.entriesCopy);
+    router.put('/jichitai/schedule-entries/:id', bodyParser.json({limit: '64kb'}), mw.authAdminApi, requireDeskRole, jichitaiSchedule.entryEdit);
+    router.del('/jichitai/schedule-entries/:id', mw.authAdminApi, requireDeskRole, jichitaiSchedule.entryDestroy);
+
+    router.get('/jichitai/todos', mw.authAdminApi, requireDeskRole, jichitaiSchedule.todosList);
+    router.post('/jichitai/todos', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiSchedule.todoAdd);
+    router.put('/jichitai/todos/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiSchedule.todoEdit);
+    router.post('/jichitai/todos/:id/done', mw.authAdminApi, requireDeskRole, jichitaiSchedule.todoDone);
+    router.post('/jichitai/todos/:id/open', mw.authAdminApi, requireDeskRole, jichitaiSchedule.todoOpen);
+    router.del('/jichitai/todos/:id', mw.authAdminApi, requireDeskRole, jichitaiSchedule.todoDestroy);
+
+    router.get('/jichitai/meetings/:post_id/attendance', mw.authAdminApi, requireDeskRole, jichitaiSchedule.attendanceList);
+    router.put('/jichitai/meetings/:post_id/attendance/:officer_id', bodyParser.json({limit: '8kb'}), mw.authAdminApi, requireDeskRole, jichitaiSchedule.attendanceSet);
+
+    // 行事の当日表（時刻 × 何を × 役割。公開は is_public の行だけ）
+    router.get('/jichitai/events/:post_id/shifts', mw.authAdminApi, requireDeskRole, jichitaiEventShifts.list);
+    router.post('/jichitai/events/:post_id/shifts', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiEventShifts.add);
+    router.put('/jichitai/events/:post_id/shifts/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiEventShifts.edit);
+    router.del('/jichitai/events/:post_id/shifts/:id', mw.authAdminApi, requireDeskRole, jichitaiEventShifts.destroy);
+
+    // 予算（行事別）。机だけ（年度 × 科目 × 行事）。実績は出納帳から数える
+    router.get('/jichitai/budgets', mw.authAdminApi, requireDeskRole, jichitaiBudgets.list);
+    router.post('/jichitai/budgets', bodyParser.json({limit: '16kb'}), mw.authAdminApi, requireDeskRole, jichitaiBudgets.add);
+    router.post('/jichitai/budgets/copy', bodyParser.json({limit: '8kb'}), mw.authAdminApi, requireDeskRole, jichitaiBudgets.copy);
+    router.get('/jichitai/budgets/report', mw.authAdminApi, requireDeskRole, jichitaiBudgets.report);
+    router.put('/jichitai/budgets/:id', bodyParser.json({limit: '16kb'}), mw.authAdminApi, requireDeskRole, jichitaiBudgets.edit);
+    router.del('/jichitai/budgets/:id', mw.authAdminApi, requireDeskRole, jichitaiBudgets.destroy);
+
+    // 清掃の当番（自治会館清掃。計画 jichitai-budget-cleaning-plan §2）。
+    // 日付 × 班 で 1 行。公開しない（役員だけ）
+    router.get('/jichitai/cleaning', mw.authAdminApi, requireDeskRole, jichitaiCleaning.list);
+    router.post('/jichitai/cleaning', bodyParser.json({limit: '16kb'}), mw.authAdminApi, requireDeskRole, jichitaiCleaning.add);
+    router.post('/jichitai/cleaning/copy', bodyParser.json({limit: '8kb'}), mw.authAdminApi, requireDeskRole, jichitaiCleaning.copy);
+    router.put('/jichitai/cleaning/:id', bodyParser.json({limit: '16kb'}), mw.authAdminApi, requireDeskRole, jichitaiCleaning.edit);
+    router.del('/jichitai/cleaning/:id', mw.authAdminApi, requireDeskRole, jichitaiCleaning.destroy);
+
+    // 花代（寄付）。公開の口は is_public の行だけ・名前は publish_donor_name の行だけ
+    router.get('/jichitai/donations', mw.authAdminApi, requireDeskRole, jichitaiDonations.list);
+    router.post('/jichitai/donations', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiDonations.add);
+    router.put('/jichitai/donations/:id', bodyParser.json({limit: '32kb'}), mw.authAdminApi, requireDeskRole, jichitaiDonations.edit);
+    router.del('/jichitai/donations/:id', mw.authAdminApi, requireDeskRole, jichitaiDonations.destroy);
+
     // Update member last_seen_at via the existing LastSeenAtUpdater (throttled to once/day).
     // Called by the Next.js host when a subscriber member views a page, since the Ghost
     // monolithic frontend middleware (site.js) is bypassed in our Next.js setup.
@@ -184,6 +244,8 @@ module.exports = function customApiRoutes(router) {
     router.get('/social/gallery/job-projects', mw.authAdminApi, http(api.socialGallery.jobProjects));
     router.get('/social/gallery/job-projects/', mw.authAdminApi, http(api.socialGallery.jobProjects));
     // Delete ONE gallery asset (social_media_assets) by id — chart-job gallery delete icon.
+    router.put('/social/gallery/assets/:id/name', mw.authAdminApi, http(api.socialGallery.renameAsset));
+    router.put('/social/gallery/assets/:id/name/', mw.authAdminApi, http(api.socialGallery.renameAsset));
     router.delete('/social/gallery/assets/:id', mw.authAdminApi, http(api.socialGallery.destroyAsset));
     router.delete('/social/gallery/assets/:id/', mw.authAdminApi, http(api.socialGallery.destroyAsset));
     router.get('/social/gallery/user', mw.authAdminApi, http(api.socialGallery.user));
@@ -211,6 +273,119 @@ module.exports = function customApiRoutes(router) {
     router.put('/social/gallery/tag', mw.authAdminApi, http(api.socialGallery.updateTag));
     router.put('/social/gallery/tag/', mw.authAdminApi, http(api.socialGallery.updateTag));
 
+    // ## photo albums（思い出のアルバム。memory-album-plan §8・§9）
+    router.get('/social/photo-albums', mw.authAdminApi, http(api.socialPhotoAlbums.browse));
+    router.get('/social/photo-albums/', mw.authAdminApi, http(api.socialPhotoAlbums.browse));
+    router.post('/social/photo-albums', mw.authAdminApi, http(api.socialPhotoAlbums.add));
+    router.post('/social/photo-albums/', mw.authAdminApi, http(api.socialPhotoAlbums.add));
+    router.get('/social/photo-albums/:id', mw.authAdminApi, http(api.socialPhotoAlbums.read));
+    router.get('/social/photo-albums/:id/', mw.authAdminApi, http(api.socialPhotoAlbums.read));
+    router.put('/social/photo-albums/:id', mw.authAdminApi, http(api.socialPhotoAlbums.edit));
+    router.put('/social/photo-albums/:id/', mw.authAdminApi, http(api.socialPhotoAlbums.edit));
+    router.del('/social/photo-albums/:id', mw.authAdminApi, http(api.socialPhotoAlbums.destroy));
+    router.del('/social/photo-albums/:id/', mw.authAdminApi, http(api.socialPhotoAlbums.destroy));
+    // PDF のジョブ（§7 のやり方 B・PR 4）。作る・確かめるはアルバムの口、worker の口は social/ai/album/jobs
+    router.post('/social/photo-albums/:id/pdf-job', mw.authAdminApi, http(api.socialPhotoAlbums.pdfJob));
+    router.post('/social/photo-albums/:id/pdf-job/', mw.authAdminApi, http(api.socialPhotoAlbums.pdfJob));
+    router.get('/social/photo-albums/:id/pdf', mw.authAdminApi, http(api.socialPhotoAlbums.pdf));
+    router.get('/social/photo-albums/:id/pdf/', mw.authAdminApi, http(api.socialPhotoAlbums.pdf));
+    router.post('/social/ai/album/jobs/claim', mw.authAdminApi, http(api.socialAiAlbumJobs.claim));
+    router.post('/social/ai/album/jobs/claim/', mw.authAdminApi, http(api.socialAiAlbumJobs.claim));
+    router.post('/social/ai/album/jobs/content', mw.authAdminApi, http(api.socialAiAlbumJobs.content));
+    router.post('/social/ai/album/jobs/content/', mw.authAdminApi, http(api.socialAiAlbumJobs.content));
+    router.post('/social/ai/album/jobs/:id/progress', mw.authAdminApi, http(api.socialAiAlbumJobs.progress));
+    router.post('/social/ai/album/jobs/:id/complete', mw.authAdminApi, http(api.socialAiAlbumJobs.complete));
+    router.post('/social/ai/album/jobs/:id/fail', mw.authAdminApi, http(api.socialAiAlbumJobs.fail));
+
+    // 印刷の依頼（郵送。memory-album-plan §8・PR 5）。頼むのはアルバムを作った人、見る・状態を変えるのは管理者
+    router.get('/social/album-print-orders', mw.authAdminApi, http(api.socialAlbumPrintOrders.browse));
+    router.get('/social/album-print-orders/', mw.authAdminApi, http(api.socialAlbumPrintOrders.browse));
+    router.post('/social/album-print-orders', mw.authAdminApi, http(api.socialAlbumPrintOrders.add));
+    router.post('/social/album-print-orders/', mw.authAdminApi, http(api.socialAlbumPrintOrders.add));
+    router.get('/social/album-print-orders/:id', mw.authAdminApi, http(api.socialAlbumPrintOrders.read));
+    router.get('/social/album-print-orders/:id/', mw.authAdminApi, http(api.socialAlbumPrintOrders.read));
+    router.put('/social/album-print-orders/:id', mw.authAdminApi, http(api.socialAlbumPrintOrders.edit));
+    router.put('/social/album-print-orders/:id/', mw.authAdminApi, http(api.socialAlbumPrintOrders.edit));
+    router.get('/social/album-print-orders/:id/pdf', mw.authAdminApi, http(api.socialAlbumPrintOrders.pdf));
+    router.get('/social/album-print-orders/:id/pdf/', mw.authAdminApi, http(api.socialAlbumPrintOrders.pdf));
+
+    // ## receipts（領収書。システム共通。1 行 = 1 枚）
+    // 固定の語（confirm）は /:id より前に置く。
+    // 図解動画の BGM（テナント共通）。front docs/planning/explainer-bgm-assets-plan.md
+    router.get('/social/gallery/bgm', mw.authAdminApi, http(api.socialBgm.browse));
+    router.get('/social/gallery/bgm/', mw.authAdminApi, http(api.socialBgm.browse));
+    router.put('/social/gallery/bgm/:id', mw.authAdminApi, http(api.socialBgm.edit));
+    router.put('/social/gallery/bgm/:id/', mw.authAdminApi, http(api.socialBgm.edit));
+    router.del('/social/gallery/bgm/:id', mw.authAdminApi, http(api.socialBgm.destroy));
+    router.del('/social/gallery/bgm/:id/', mw.authAdminApi, http(api.socialBgm.destroy));
+    router.get('/social/receipts', mw.authAdminApi, http(api.socialReceipts.browse));
+    router.get('/social/receipts/', mw.authAdminApi, http(api.socialReceipts.browse));
+    router.post('/social/receipts', mw.authAdminApi, http(api.socialReceipts.add));
+    router.post('/social/receipts/', mw.authAdminApi, http(api.socialReceipts.add));
+    router.post('/social/receipts/:id/confirm', mw.authAdminApi, http(api.socialReceipts.confirm));
+    // ひな型は固定の語（template）。/:id より前に置く（template を領収書の id として拾わない）
+    router.get('/social/receipts/template', mw.authAdminApi, http(api.socialReceiptTemplate.read));
+    router.get('/social/receipts/template/', mw.authAdminApi, http(api.socialReceiptTemplate.read));
+    router.put('/social/receipts/template', mw.authAdminApi, http(api.socialReceiptTemplate.edit));
+    router.put('/social/receipts/template/', mw.authAdminApi, http(api.socialReceiptTemplate.edit));
+    router.del('/social/receipts/template', mw.authAdminApi, http(api.socialReceiptTemplate.destroy));
+    router.del('/social/receipts/template/', mw.authAdminApi, http(api.socialReceiptTemplate.destroy));
+    router.get('/social/receipts/:id', mw.authAdminApi, http(api.socialReceipts.read));
+    router.get('/social/receipts/:id/', mw.authAdminApi, http(api.socialReceipts.read));
+    router.put('/social/receipts/:id', mw.authAdminApi, http(api.socialReceipts.edit));
+    router.put('/social/receipts/:id/', mw.authAdminApi, http(api.socialReceipts.edit));
+
+    // ## social ai receipt jobs（領収書のまとめ読み。receipts-common-plan 10.14）
+    // 固定の語（claim）は /:id より前に置く。
+    router.get('/social/ai/receipt/jobs', mw.authAdminApi, http(api.socialAiReceiptJobs.browse));
+    router.get('/social/ai/receipt/jobs/', mw.authAdminApi, http(api.socialAiReceiptJobs.browse));
+    router.post('/social/ai/receipt/jobs', mw.authAdminApi, http(api.socialAiReceiptJobs.add));
+    router.post('/social/ai/receipt/jobs/', mw.authAdminApi, http(api.socialAiReceiptJobs.add));
+    router.post('/social/ai/receipt/jobs/claim', mw.authAdminApi, http(api.socialAiReceiptJobs.claim));
+    router.post('/social/ai/receipt/jobs/claim/', mw.authAdminApi, http(api.socialAiReceiptJobs.claim));
+    router.get('/social/ai/receipt/jobs/:id', mw.authAdminApi, http(api.socialAiReceiptJobs.read));
+    router.get('/social/ai/receipt/jobs/:id/', mw.authAdminApi, http(api.socialAiReceiptJobs.read));
+    router.put('/social/ai/receipt/jobs/:id', mw.authAdminApi, http(api.socialAiReceiptJobs.progress));
+    router.put('/social/ai/receipt/jobs/:id/', mw.authAdminApi, http(api.socialAiReceiptJobs.progress));
+    router.post('/social/ai/receipt/jobs/:id/complete', mw.authAdminApi, http(api.socialAiReceiptJobs.complete));
+    router.post('/social/ai/receipt/jobs/:id/fail', mw.authAdminApi, http(api.socialAiReceiptJobs.fail));
+    router.delete('/social/ai/receipt/jobs/:id', mw.authAdminApi, http(api.socialAiReceiptJobs.destroy));
+    router.delete('/social/ai/receipt/jobs/:id/', mw.authAdminApi, http(api.socialAiReceiptJobs.destroy));
+
+    // ## jichitai ledger（自治会の出納帳。確定した領収書の受け渡し。receipts-common-plan 10.16）
+    // 固定の語（accounts）と一覧を /:id より前に置く。
+    router.get('/jichitai/ledger/entries', mw.authAdminApi, http(api.jichitaiLedger.browse));
+    router.get('/jichitai/ledger/entries/', mw.authAdminApi, http(api.jichitaiLedger.browse));
+    router.post('/jichitai/ledger/entries', mw.authAdminApi, http(api.jichitaiLedger.add));
+    router.post('/jichitai/ledger/entries/', mw.authAdminApi, http(api.jichitaiLedger.add));
+    router.get('/jichitai/ledger/accounts', mw.authAdminApi, http(api.jichitaiLedger.accounts));
+    router.post('/jichitai/ledger/accounts', mw.authAdminApi, http(api.jichitaiLedger.addAccount));
+    router.post('/jichitai/ledger/accounts/', mw.authAdminApi, http(api.jichitaiLedger.addAccount));
+    router.get('/jichitai/ledger/years', mw.authAdminApi, http(api.jichitaiLedger.years));
+    router.get('/jichitai/ledger/years/', mw.authAdminApi, http(api.jichitaiLedger.years));
+    router.post('/jichitai/ledger/years', mw.authAdminApi, http(api.jichitaiLedger.addYear));
+    router.post('/jichitai/ledger/years/', mw.authAdminApi, http(api.jichitaiLedger.addYear));
+    router.get('/jichitai/ledger/entries/:id', mw.authAdminApi, http(api.jichitaiLedger.read));
+    router.get('/jichitai/ledger/entries/:id/', mw.authAdminApi, http(api.jichitaiLedger.read));
+
+    // ## social ledger（出納帳（全テナント共通）。receipts-common-plan 10.17・段階 5d-1）
+    // jichitai の出納帳と同じ中身。表だけ social_ledger_* を使う。
+    // 固定の語（accounts）と一覧を /:id より前に置く。
+    router.get('/social/ledger/entries', mw.authAdminApi, http(api.socialLedger.browse));
+    router.get('/social/ledger/entries/', mw.authAdminApi, http(api.socialLedger.browse));
+    router.post('/social/ledger/entries', mw.authAdminApi, http(api.socialLedger.add));
+    router.post('/social/ledger/entries/', mw.authAdminApi, http(api.socialLedger.add));
+    router.get('/social/ledger/accounts', mw.authAdminApi, http(api.socialLedger.accounts));
+    router.get('/social/ledger/accounts/', mw.authAdminApi, http(api.socialLedger.accounts));
+    router.post('/social/ledger/accounts', mw.authAdminApi, http(api.socialLedger.addAccount));
+    router.post('/social/ledger/accounts/', mw.authAdminApi, http(api.socialLedger.addAccount));
+    router.get('/social/ledger/years', mw.authAdminApi, http(api.socialLedger.years));
+    router.get('/social/ledger/years/', mw.authAdminApi, http(api.socialLedger.years));
+    router.post('/social/ledger/years', mw.authAdminApi, http(api.socialLedger.addYear));
+    router.post('/social/ledger/years/', mw.authAdminApi, http(api.socialLedger.addYear));
+    router.get('/social/ledger/entries/:id', mw.authAdminApi, http(api.socialLedger.read));
+    router.get('/social/ledger/entries/:id/', mw.authAdminApi, http(api.socialLedger.read));
+
     // ## ai chats
     router.get('/social/ai/chats', mw.authAdminApi, http(api.socialAiChats.browse));
     router.get('/social/ai/chats/:id', mw.authAdminApi, http(api.socialAiChats.read));
@@ -229,12 +404,13 @@ module.exports = function customApiRoutes(router) {
 
     // ## ai reminders
     router.get('/social/ai/reminders', mw.authAdminApi, http(api.socialAiReminders.browse));
+    // 固定の語（dispatch）は /:id より前に置く。後ろだと id=dispatch の read になり 422 になる。
+    router.get('/social/ai/reminders/dispatch', mw.authAdminApi, http(api.socialAiReminderDispatch.browse));
     router.get('/social/ai/reminders/:id', mw.authAdminApi, http(api.socialAiReminders.read));
     router.post('/social/ai/reminders', mw.authAdminApi, http(api.socialAiReminders.add));
     router.put('/social/ai/reminders/:id', mw.authAdminApi, http(api.socialAiReminders.edit));
     router.get('/social/ai/reminder-events', mw.authAdminApi, http(api.socialAiReminderEvents.browse));
     router.post('/social/ai/reminder-events', mw.authAdminApi, http(api.socialAiReminderEvents.add));
-    router.get('/social/ai/reminders/dispatch', mw.authAdminApi, http(api.socialAiReminderDispatch.browse));
     router.get('/social/ai/user-phones', mw.authAdminApi, http(api.socialAiUserPhones.browse));
     router.post('/social/ai/user-phones', mw.authAdminApi, http(api.socialAiUserPhones.add));
     router.put('/social/ai/user-phones', mw.authAdminApi, http(api.socialAiUserPhones.edit));
@@ -275,6 +451,8 @@ module.exports = function customApiRoutes(router) {
     router.post('/social/ai/chart/jobs', mw.authAdminApi, http(api.socialAiChartJobs.add));
     router.post('/social/ai/chart/jobs/:id/cancel', mw.authAdminApi, http(api.socialAiChartJobs.cancel));
     router.post('/social/ai/chart/jobs/claim', mw.authAdminApi, http(api.socialAiChartJobs.claim));
+    // 家族ページの初期化（家族と既定projectの自動作成。docs の bootstrap 設計）
+    router.post('/social/family/bootstrap', mw.authAdminApi, http(api.socialFamily.bootstrap));
     router.post('/social/ai/chart/jobs/:id/progress', mw.authAdminApi, http(api.socialAiChartJobs.progress));
     router.post('/social/ai/chart/jobs/:id/complete', mw.authAdminApi, http(api.socialAiChartJobs.complete));
     router.post('/social/ai/chart/jobs/:id/fail', mw.authAdminApi, http(api.socialAiChartJobs.fail));
@@ -302,6 +480,27 @@ module.exports = function customApiRoutes(router) {
     router.post('/social/ai/news/jobs/:id/link-assets', mw.authAdminApi, http(api.socialAiNewsJobs.linkAssets));
     router.post('/social/ai/news/jobs/:id/cancel', mw.authAdminApi, http(api.socialAiNewsJobs.cancel));
     router.del('/social/ai/news/jobs/:id', mw.authAdminApi, http(api.socialAiNewsJobs.destroy));
+
+    // Video family (front repo docs/planning/video-job-runner-plan.md). Same shape
+    // as news: claim / progress / complete / fail / link-assets are for the worker
+    // integration only. Literal paths (claim, consents) come before `:id`.
+    router.get('/social/ai/video/jobs', mw.authAdminApi, http(api.socialAiVideoJobs.browse));
+    router.post('/social/ai/video/jobs', mw.authAdminApi, http(api.socialAiVideoJobs.add));
+    router.post('/social/ai/video/jobs/claim', mw.authAdminApi, http(api.socialAiVideoJobs.claim));
+    router.get('/social/ai/video/budget', mw.authAdminApi, http(api.socialAiVideoJobs.budget));
+    router.get('/social/ai/video/consents', mw.authAdminApi, http(api.socialAiAvatarConsents.browse));
+    router.post('/social/ai/video/consents', mw.authAdminApi, http(api.socialAiAvatarConsents.add));
+    router.get('/social/ai/video/consents/:id', mw.authAdminApi, http(api.socialAiAvatarConsents.read));
+    router.post('/social/ai/video/consents/:id/revoke', mw.authAdminApi, http(api.socialAiAvatarConsents.revoke));
+    router.get('/social/ai/video/jobs/:id', mw.authAdminApi, http(api.socialAiVideoJobs.read));
+    router.post('/social/ai/video/jobs/:id/progress', mw.authAdminApi, http(api.socialAiVideoJobs.progress));
+    router.post('/social/ai/video/jobs/:id/complete', mw.authAdminApi, http(api.socialAiVideoJobs.complete));
+    router.post('/social/ai/video/jobs/:id/fail', mw.authAdminApi, http(api.socialAiVideoJobs.fail));
+    router.post('/social/ai/video/jobs/:id/link-assets', mw.authAdminApi, http(api.socialAiVideoJobs.linkAssets));
+    router.post('/social/ai/video/jobs/:id/input-assets', mw.authAdminApi, http(api.socialAiVideoJobs.inputAssets));
+    router.post('/social/ai/video/jobs/:id/reserve-cost', mw.authAdminApi, http(api.socialAiVideoJobs.reserveCost));
+    router.post('/social/ai/video/jobs/:id/cancel', mw.authAdminApi, http(api.socialAiVideoJobs.cancel));
+    router.del('/social/ai/video/jobs/:id', mw.authAdminApi, http(api.socialAiVideoJobs.destroy));
     // Staff read (NewsAgent / desk), drafts included. Kept outside
     // `/broadcast-selections/:id` so "staff" can never be read as a Post id.
     router.get('/social/ai/news/staff/broadcast-selections', mw.authAdminApi, http(api.socialAiNewsBroadcastSelections.staffBrowse));
@@ -343,72 +542,6 @@ module.exports = function customApiRoutes(router) {
     router.put('/estate/properties/:id', mw.authAdminApi, http(api.estateProperties.edit));
     router.del('/estate/properties/:id', mw.authAdminApi, http(api.estateProperties.destroy));
 
-    // ## person story admin routes
-    router.get('/person/stories', mw.authAdminApi, http(api.personStories.browse));
-    router.get('/person/stories/:id', mw.authAdminApi, http(api.personStories.read));
-    router.post('/person/stories', mw.authAdminApi, http(api.personStories.add));
-    router.put('/person/stories/:id', mw.authAdminApi, http(api.personStories.edit));
-    router.del('/person/stories/:id', mw.authAdminApi, http(api.personStories.destroy));
-
-    // ## person graph admin routes
-    router.post('/person/graph/posts', mw.authAdminApi, createOrUpdatePost);
-    router.post('/person/graph/gallery-assets', mw.authAdminApi, createOrUpdateGalleryAsset);
-
-    router.get('/person/persons', mw.authAdminApi, http(api.persons.browse));
-    router.get('/person/persons/:id', mw.authAdminApi, http(api.persons.read));
-    router.get('/person/persons/:id/graph', mw.authAdminApi, http(api.persons.graph));
-    router.post('/person/persons', mw.authAdminApi, http(api.persons.add));
-    router.put('/person/persons/:id', mw.authAdminApi, http(api.persons.edit));
-    router.del('/person/persons/:id', mw.authAdminApi, http(api.persons.destroy));
-
-    router.get('/person/roles', mw.authAdminApi, http(api.personRoles.browse));
-    router.get('/person/roles/:id', mw.authAdminApi, http(api.personRoles.read));
-    router.post('/person/roles', mw.authAdminApi, http(api.personRoles.add));
-    router.put('/person/roles/:id', mw.authAdminApi, http(api.personRoles.edit));
-    router.del('/person/roles/:id', mw.authAdminApi, http(api.personRoles.destroy));
-
-    router.get('/person/life-events', mw.authAdminApi, http(api.personLifeEvents.browse));
-    router.get('/person/life-events/:id', mw.authAdminApi, http(api.personLifeEvents.read));
-    router.post('/person/life-events', mw.authAdminApi, http(api.personLifeEvents.add));
-    router.put('/person/life-events/:id', mw.authAdminApi, http(api.personLifeEvents.edit));
-    router.del('/person/life-events/:id', mw.authAdminApi, http(api.personLifeEvents.destroy));
-
-    router.get('/person/story-series', mw.authAdminApi, http(api.personStorySeries.browse));
-    router.get('/person/story-series/:id', mw.authAdminApi, http(api.personStorySeries.read));
-    router.post('/person/story-series', mw.authAdminApi, http(api.personStorySeries.add));
-    router.put('/person/story-series/:id', mw.authAdminApi, http(api.personStorySeries.edit));
-    router.del('/person/story-series/:id', mw.authAdminApi, http(api.personStorySeries.destroy));
-
-    router.get('/person/story-episodes', mw.authAdminApi, http(api.personStoryEpisodes.browse));
-    router.get('/person/story-episodes/:id', mw.authAdminApi, http(api.personStoryEpisodes.read));
-    router.post('/person/story-episodes', mw.authAdminApi, http(api.personStoryEpisodes.add));
-    router.put('/person/story-episodes/:id', mw.authAdminApi, http(api.personStoryEpisodes.edit));
-    router.del('/person/story-episodes/:id', mw.authAdminApi, http(api.personStoryEpisodes.destroy));
-
-    router.get('/person/relations', mw.authAdminApi, http(api.personRelations.browse));
-    router.get('/person/relations/:id', mw.authAdminApi, http(api.personRelations.read));
-    router.post('/person/relations', mw.authAdminApi, http(api.personRelations.add));
-    router.put('/person/relations/:id', mw.authAdminApi, http(api.personRelations.edit));
-    router.del('/person/relations/:id', mw.authAdminApi, http(api.personRelations.destroy));
-
-    router.get('/person/post-relations', mw.authAdminApi, http(api.personPostRelations.browse));
-    router.get('/person/post-relations/:id', mw.authAdminApi, http(api.personPostRelations.read));
-    router.post('/person/post-relations', mw.authAdminApi, http(api.personPostRelations.add));
-    router.put('/person/post-relations/:id', mw.authAdminApi, http(api.personPostRelations.edit));
-    router.del('/person/post-relations/:id', mw.authAdminApi, http(api.personPostRelations.destroy));
-
-    router.get('/person/gallery-assets', mw.authAdminApi, http(api.personGalleryAssets.browse));
-    router.get('/person/gallery-assets/:id', mw.authAdminApi, http(api.personGalleryAssets.read));
-    router.post('/person/gallery-assets', mw.authAdminApi, createOrUpdateGalleryAsset);
-    router.put('/person/gallery-assets/:id', mw.authAdminApi, createOrUpdateGalleryAsset);
-    router.del('/person/gallery-assets/:id', mw.authAdminApi, http(api.personGalleryAssets.destroy));
-
-    router.get('/person/media', mw.authAdminApi, http(api.personMedia.browse));
-    router.post('/person/media', mw.authAdminApi, http(api.personMedia.add));
-    router.get('/person/media/:id', mw.authAdminApi, http(api.personMedia.read));
-    router.put('/person/media/:id', mw.authAdminApi, http(api.personMedia.edit));
-    router.del('/person/media/:id', mw.authAdminApi, http(api.personMedia.destroy));
-
     router.get('/estate/properties/:propertyId/posts', mw.authAdminApi, http(api.estatePropertyPosts.browse));
     router.post('/estate/properties/:propertyId/posts', mw.authAdminApi, http(api.estatePropertyPosts.add));
     router.del('/estate/properties/:propertyId/posts/:id', mw.authAdminApi, http(api.estatePropertyPosts.destroy));
@@ -446,13 +579,6 @@ module.exports = function customApiRoutes(router) {
     router.post('/estate/property-translations', mw.authAdminApi, http(api.estatePropertyTranslations.add));
     router.put('/estate/property-translations/:id', mw.authAdminApi, http(api.estatePropertyTranslations.edit));
     router.del('/estate/property-translations/:id', mw.authAdminApi, http(api.estatePropertyTranslations.destroy));
-
-    // ## publish content admin routes
-    router.get('/publish/content', mw.authAdminApi, http(api.publishContent.browse));
-    router.get('/publish/content/:id', mw.authAdminApi, http(api.publishContent.read));
-    router.post('/publish/content', mw.authAdminApi, http(api.publishContent.add));
-    router.put('/publish/content/:id', mw.authAdminApi, http(api.publishContent.edit));
-    router.del('/publish/content/:id', mw.authAdminApi, http(api.publishContent.destroy));
 
     return router;
 };

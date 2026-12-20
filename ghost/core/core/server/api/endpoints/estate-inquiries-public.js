@@ -64,6 +64,9 @@ async function collectStaffEmails(propertyIds, agentUserId) {
             .join('users as u', 's.user_id', 'u.id')
             .whereIn('s.property_id', propertyIds)
             .whereNotNull('u.email')
+            .orderBy('s.property_id', 'asc')
+            .orderBy('s.is_primary', 'desc')
+            .orderBy('s.sort_order', 'asc')
             .select('s.property_id', 's.is_primary', 'u.email')
         : [];
 
@@ -107,6 +110,38 @@ async function collectStaffEmails(propertyIds, agentUserId) {
     return [...emails.values()];
 }
 
+// Customer replies must follow the staff selected for this inquiry, not the
+// incidental order of the notification recipient list. Persist the result so a
+// resend keeps the original destination even if staff assignments later change.
+async function resolveCustomerReplyTo(propertyIds, agentUserId) {
+    const selectedUserId = String(agentUserId || '').trim();
+    if (selectedUserId) {
+        const selectedUser = await db.knex('users')
+            .where({id: selectedUserId, status: 'active'})
+            .whereNotNull('email')
+            .first('email');
+        if (selectedUser && selectedUser.email) {
+            return String(selectedUser.email).trim();
+        }
+    }
+
+    const primaryPropertyId = Array.isArray(propertyIds) ? propertyIds[0] : null;
+    if (primaryPropertyId) {
+        const rows = await db.knex('estate_property_staff as s')
+            .join('users as u', 's.user_id', 'u.id')
+            .where('s.property_id', primaryPropertyId)
+            .whereNotNull('u.email')
+            .orderBy('s.is_primary', 'desc')
+            .orderBy('s.sort_order', 'asc')
+            .select('s.is_primary', 'u.email');
+        if (rows.length > 0 && rows[0].email) {
+            return String(rows[0].email).trim();
+        }
+    }
+
+    return String(process.env.ESTATE_AGENT_INBOX || '').trim();
+}
+
 function renderPropertyListHtml(inquiryProperties) {
     const items = inquiryProperties.map((property) => {
         const name = escapeHtml(property.property_name || property.property_id);
@@ -139,8 +174,30 @@ async function recordNotificationStatus(inquiryId, status) {
     }
 }
 
+// The resolved staff Reply-To is needed for resend, but it must never be
+// returned by the public Content API. Keep notification success/failure visible
+// to the form while removing the recipient address from the response metadata.
+function toPublicInquiry(inquiry) {
+    const value = inquiry && typeof inquiry.toJSON === 'function' ? inquiry.toJSON() : {...inquiry};
+    let metadata = value.metadata;
+    if (typeof metadata === 'string') {
+        try {
+            metadata = JSON.parse(metadata);
+        } catch (err) {
+            metadata = null;
+        }
+    }
+    if (metadata && typeof metadata === 'object' && metadata.notifications?.customer) {
+        const notifications = {...metadata.notifications};
+        notifications.customer = {...notifications.customer};
+        delete notifications.customer.replyTo;
+        value.metadata = JSON.stringify({...metadata, notifications});
+    }
+    return value;
+}
+
 // Customer confirmation email (also reused by the resend action). Never throws.
-async function sendCustomerConfirmationEmail(mailer, inquiry, inquiryProperties) {
+async function sendCustomerConfirmationEmail(mailer, inquiry, inquiryProperties, replyTo) {
     const reference = inquiry.reference_code || '';
     const isValuation = inquiry.inquiry_type === 'valuation';
     const subject = isValuation
@@ -152,6 +209,9 @@ async function sendCustomerConfirmationEmail(mailer, inquiry, inquiryProperties)
     try {
         await mailer.send({
             to: inquiry.email,
+            // Let the customer reply directly to the resolved staff mailbox.
+            // When no staff is resolved, callers may pass ESTATE_AGENT_INBOX.
+            ...(replyTo ? {replyTo} : {}),
             subject,
             html: `
                 <p>${escapeHtml(inquiry.name || '')} 様</p>
@@ -181,9 +241,11 @@ async function sendInquiryNotifications({inquiryId, inquiry, inquiryProperties, 
         ? `<p><strong>対象物件:</strong></p>${propertyListHtml}`
         : '';
     const status = {staff: null, customer: null};
+    let staffEmails = [];
+    let customerReplyTo = '';
 
     try {
-        const staffEmails = await collectStaffEmails(propertyIds, agentUserId);
+        staffEmails = await collectStaffEmails(propertyIds, agentUserId);
         if (staffEmails.length > 0) {
             await mailer.send({
                 to: staffEmails.join(', '),
@@ -208,8 +270,16 @@ async function sendInquiryNotifications({inquiryId, inquiry, inquiryProperties, 
         status.staff = {ok: false, error: err.message};
     }
 
+    try {
+        customerReplyTo = await resolveCustomerReplyTo(propertyIds, agentUserId);
+    } catch (err) {
+        logging.error(err);
+        customerReplyTo = String(process.env.ESTATE_AGENT_INBOX || '').trim();
+    }
+
     if (inquiry.email) {
-        status.customer = await sendCustomerConfirmationEmail(mailer, inquiry, inquiryProperties);
+        const customer = await sendCustomerConfirmationEmail(mailer, inquiry, inquiryProperties, customerReplyTo);
+        status.customer = {...customer, replyTo: customerReplyTo || null};
     }
 
     await recordNotificationStatus(inquiryId, status);
@@ -313,10 +383,11 @@ const controller = {
             await sendInquiryNotifications({inquiryId, inquiry: data, inquiryProperties, propertyIds: requestedIds, agentUserId})
                 .catch(err => logging.error(err));
 
-            return models.EstateInquiry.findOne(
+            const savedInquiry = await models.EstateInquiry.findOne(
                 {id: inquiryId},
                 {...frame.options, withRelated: ['inquiryProperties']}
             );
+            return toPublicInquiry(savedInquiry);
         }
     },
 
@@ -337,7 +408,7 @@ const controller = {
 
             const row = await db.knex('estate_inquiries')
                 .where('id', id)
-                .first('id', 'name', 'email', 'reference_code', 'metadata');
+                .first('id', 'name', 'email', 'property_id', 'reference_code', 'metadata');
             if (!row) {
                 throw new errors.NotFoundError({
                     message: tpl(messages.inquiryNotFound)
@@ -376,21 +447,37 @@ const controller = {
                 .where('inquiry_id', id)
                 .select('property_id', 'internal_inquiry_id', 'property_name', 'address');
 
+            const storedReplyTo = metadata?.notifications?.customer?.replyTo;
+            let customerReplyTo = typeof storedReplyTo === 'string' ? storedReplyTo.trim() : '';
+            if (!customerReplyTo) {
+                try {
+                    customerReplyTo = await resolveCustomerReplyTo(row.property_id ? [row.property_id] : [], null);
+                } catch (err) {
+                    logging.error(err);
+                    customerReplyTo = String(process.env.ESTATE_AGENT_INBOX || '').trim();
+                }
+            }
+
             const mailer = new GhostMailer();
             const customer = await sendCustomerConfirmationEmail(
                 mailer,
                 {name: row.name, email, reference_code: row.reference_code},
-                properties
+                properties,
+                customerReplyTo
             );
 
             metadata.confirmationResendCount = resendCount + 1;
-            metadata.notifications = {...(metadata.notifications || {}), customer};
+            metadata.notifications = {
+                ...(metadata.notifications || {}),
+                customer: {...customer, replyTo: customerReplyTo || null}
+            };
             await db.knex('estate_inquiries').where('id', id).update({metadata: JSON.stringify(metadata)});
 
-            return models.EstateInquiry.findOne(
+            const resentInquiry = await models.EstateInquiry.findOne(
                 {id},
                 {...frame.options, withRelated: ['inquiryProperties']}
             );
+            return toPublicInquiry(resentInquiry);
         }
     }
 };

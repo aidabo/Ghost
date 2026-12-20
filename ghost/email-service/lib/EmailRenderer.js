@@ -124,6 +124,7 @@ class EmailRenderer {
     #imageSize;
     #urlUtils;
     #getPostUrl;
+    #getSiteUrl;
     #storageUtils;
 
     #handlebars;
@@ -149,6 +150,7 @@ class EmailRenderer {
      * @param {{urlFor(type: string, optionsOrAbsolute, absolute): string, isSiteUrl(url, context): boolean}} dependencies.urlUtils
      * @param {{isLocalImage(url: string): boolean}} dependencies.storageUtils
      * @param {(post: Post) => string} dependencies.getPostUrl
+     * @param {() => string} [dependencies.getSiteUrl] サイトのトップ（省略すると urlUtils.urlFor('home', true)）
      * @param {object} dependencies.linkReplacer
      * @param {object} dependencies.linkTracking
      * @param {object} dependencies.memberAttributionService
@@ -167,6 +169,7 @@ class EmailRenderer {
         urlUtils,
         storageUtils,
         getPostUrl,
+        getSiteUrl,
         linkReplacer,
         linkTracking,
         memberAttributionService,
@@ -184,6 +187,7 @@ class EmailRenderer {
         this.#urlUtils = urlUtils;
         this.#storageUtils = storageUtils;
         this.#getPostUrl = getPostUrl;
+        this.#getSiteUrl = getSiteUrl || (() => this.#urlUtils.urlFor('home', true));
         this.#linkReplacer = linkReplacer;
         this.#linkTracking = linkTracking;
         this.#memberAttributionService = memberAttributionService;
@@ -1067,7 +1071,7 @@ class EmailRenderer {
         const data = {
             site: {
                 title: this.#settingsCache.get('title'),
-                url: this.#urlUtils.urlFor('home', true),
+                url: this.#getSiteUrl(),
                 iconUrl: this.#settingsCache.get('icon') ?
                     this.#urlUtils.urlFor('image', {
                         image: this.#settingsCache.get('icon')

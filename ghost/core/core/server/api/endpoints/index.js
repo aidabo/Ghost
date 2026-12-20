@@ -326,12 +326,60 @@ module.exports = {
         return apiFramework.pipeline(require('./social-ai-chart-jobs'), localUtils);
     },
 
+    get socialFamily() {
+        return apiFramework.pipeline(require('./social-family'), localUtils);
+    },
+
+    get socialBgm() {
+        return apiFramework.pipeline(require('./social-bgm'), localUtils);
+    },
+
+    get socialAiAlbumJobs() {
+        return apiFramework.pipeline(require('./social-ai-album-jobs'), localUtils);
+    },
+
+    get socialAlbumPrintOrders() {
+        return apiFramework.pipeline(require('./social-album-print-orders'), localUtils);
+    },
+
+    get socialPhotoAlbums() {
+        return apiFramework.pipeline(require('./social-photo-albums'), localUtils);
+    },
+
+    get socialReceipts() {
+        return apiFramework.pipeline(require('./social-receipts'), localUtils);
+    },
+
+    get socialReceiptTemplate() {
+        return apiFramework.pipeline(require('./social-receipt-template'), localUtils);
+    },
+
+    get socialAiReceiptJobs() {
+        return apiFramework.pipeline(require('./social-ai-receipt-jobs'), localUtils);
+    },
+
+    get jichitaiLedger() {
+        return apiFramework.pipeline(require('./jichitai-ledger'), localUtils);
+    },
+
+    get socialLedger() {
+        return apiFramework.pipeline(require('./social-ledger'), localUtils);
+    },
+
     get socialAiContentBundleJobs() {
         return apiFramework.pipeline(require('./social-ai-content-bundle-jobs'), localUtils);
     },
 
     get socialAiNewsJobs() {
         return apiFramework.pipeline(require('./social-ai-news-jobs'), localUtils);
+    },
+
+    get socialAiVideoJobs() {
+        return apiFramework.pipeline(require('./social-ai-video-jobs'), localUtils);
+    },
+
+    get socialAiAvatarConsents() {
+        return apiFramework.pipeline(require('./social-ai-avatar-consents'), localUtils);
     },
 
     get socialAiNewsBroadcastSelections() {
@@ -404,62 +452,6 @@ module.exports = {
         return apiFramework.pipeline(require('./estate-property-translations'), localUtils);
     },
 
-    // person story admin endpoints
-    get personStories() {
-        return apiFramework.pipeline(require('./person-stories'), localUtils);
-    },
-
-    // person graph admin endpoints
-    get persons() {
-        return apiFramework.pipeline(require('./person-graph').persons, localUtils);
-    },
-
-    // publish content admin endpoints
-    get publishContent() {
-        return apiFramework.pipeline(require('./publish-content'), localUtils);
-    },
-
-    get personRoles() {
-        return apiFramework.pipeline(require('./person-graph').personroles, localUtils);
-    },
-
-    get personLifeEvents() {
-        return apiFramework.pipeline(require('./person-graph').personlifeevents, localUtils);
-    },
-
-    get personStorySeries() {
-        return apiFramework.pipeline(require('./person-graph').personstoryseries, localUtils);
-    },
-
-    get personStoryEpisodes() {
-        return apiFramework.pipeline(require('./person-graph').personstoryepisodes, localUtils);
-    },
-
-    get personRelations() {
-        return apiFramework.pipeline(require('./person-graph').personrelations, localUtils);
-    },
-
-    get personPostRelations() {
-        return apiFramework.pipeline(require('./person-graph').personpostrelations, localUtils);
-    },
-
-    get personGalleryAssets() {
-        return apiFramework.pipeline(require('./person-graph').persongalleryassets, localUtils);
-    },
-
-    get personGraphPosts() {
-        return apiFramework.pipeline(require('./person-graph-posts'), localUtils);
-    },
-
-    get personGraphGalleryAssets() {
-        return apiFramework.pipeline(require('./person-graph-gallery-assets'), localUtils);
-    },
-
-    // person media admin endpoints
-    get personMedia() {
-        return apiFramework.pipeline(require('./person-media'), localUtils);
-    },
-
     /**
      * Content API Controllers
      *
@@ -529,6 +521,11 @@ module.exports = {
         return apiFramework.pipeline(require('./social-ai-projects-public'), localUtils, 'content');
     },
 
+    // 行事の写真（公開の口）。グループの id でだけ引く（名前では引かない）
+    get socialGalleryGroupPublic() {
+        return apiFramework.pipeline(require('./social-gallery-group-public'), localUtils, 'content');
+    },
+
     // post search index (public: published + public only)
     get postsSearchIndexPublic() {
         return apiFramework.pipeline(require('./posts-search-index-public'), localUtils, 'content');
@@ -549,49 +546,6 @@ module.exports = {
 
     get estateAgentContactPublic() {
         return apiFramework.pipeline(require('./estate-agent-contact-public'), localUtils, 'content');
-    },
-
-    // person story content endpoints
-    get personStoriesPublic() {
-        return apiFramework.pipeline(require('./person-stories-public'), localUtils, 'content');
-    },
-
-    // person graph content endpoints
-    get personsPublic() {
-        return apiFramework.pipeline(require('./person-graph-public').persons, localUtils, 'content');
-    },
-
-    get personRolesPublic() {
-        return apiFramework.pipeline(require('./person-graph-public').personroles, localUtils, 'content');
-    },
-
-    get personLifeEventsPublic() {
-        return apiFramework.pipeline(require('./person-graph-public').personlifeevents, localUtils, 'content');
-    },
-
-    get personStorySeriesPublic() {
-        return apiFramework.pipeline(require('./person-graph-public').personstoryseries, localUtils, 'content');
-    },
-
-    get personStoryEpisodesPublic() {
-        return apiFramework.pipeline(require('./person-graph-public').personstoryepisodes, localUtils, 'content');
-    },
-
-    get personRelationsPublic() {
-        return apiFramework.pipeline(require('./person-graph-public').personrelations, localUtils, 'content');
-    },
-
-    get personPostRelationsPublic() {
-        return apiFramework.pipeline(require('./person-graph-public').personpostrelations, localUtils, 'content');
-    },
-
-    get personGalleryAssetsPublic() {
-        return apiFramework.pipeline(require('./person-graph-public').persongalleryassets, localUtils, 'content');
-    },
-
-    // publish content public endpoints
-    get publishContentPublic() {
-        return apiFramework.pipeline(require('./publish-content-public'), localUtils, 'content');
     }
 
 };

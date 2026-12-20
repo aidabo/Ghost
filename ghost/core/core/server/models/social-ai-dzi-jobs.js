@@ -17,6 +17,16 @@ const SocialAiDziJob = ghostBookshelf.Model.extend({
         };
     },
 
+    // claim の鍵は claim の応答だけで渡す。アルバムの DZI は worker id も出さない（memory-album-plan §13）
+    toJSON(unfilteredOptions) {
+        const attrs = ghostBookshelf.Model.prototype.toJSON.call(this, unfilteredOptions);
+        delete attrs.claim_token;
+        if (attrs.album_id) {
+            attrs.claim_worker_id = null;
+        }
+        return attrs;
+    },
+
     user() {
         return this.belongsTo('User', 'user_id');
     },

@@ -307,6 +307,8 @@ module.exports = {
         canonical_url: {type: 'string', maxlength: 2000, nullable: true},
         accent_color: {type: 'string', maxlength: 50, nullable: true},
         classification: {type: 'string', maxlength: 100, nullable: true},
+        // イベントのタグの見られる範囲: social_groups.id（null＝公開）。jibunsee-react docs/planning/event-group-plan.md G1
+        group_id: {type: 'string', maxlength: 24, nullable: true, index: true},
         created_at: {type: 'dateTime', nullable: false},
         created_by: {type: 'string', maxlength: 24, nullable: false},
         updated_at: {type: 'dateTime', nullable: true},
@@ -329,11 +331,14 @@ module.exports = {
             maxlength: 50,
             nullable: false,
             defaultTo: 'pending',
-            validations: {isIn: [['pending', 'sent']]}
+            // accepted: 登録が済んだ招待（消さずに残し、招待の画面の履歴に「登録済み」と出す。jibunsee-react docs/planning/invite-links.md）
+            validations: {isIn: [['pending', 'sent', 'accepted']]}
         },
         token: {type: 'string', maxlength: 191, nullable: false, unique: true},
         email: {type: 'string', maxlength: 191, nullable: false, unique: true, validations: {isEmail: true}},
         expires: {type: 'bigInteger', nullable: false},
+        // 家族・グループの招待: 登録したらこのグループに入る（無ければ一般ユーザーの招待。jibunsee-react docs/planning/invite-links.md の D3）
+        group_id: {type: 'string', maxlength: 24, nullable: true},
         created_at: {type: 'dateTime', nullable: false},
         created_by: {type: 'string', maxlength: 24, nullable: false},
         updated_at: {type: 'dateTime', nullable: true},
@@ -454,6 +459,8 @@ module.exports = {
         expertise: {type: 'string', maxlength: 191, nullable: true, validations: {isLength: {max: 50}}},
         note: {type: 'string', maxlength: 2000, nullable: true},
         geolocation: {type: 'string', maxlength: 2000, nullable: true},
+        // 画面の言葉（ja・en・zh）。メールの言葉に使う（docs/mail-user-locale.md）。公開の口には出さない
+        locale: {type: 'string', maxlength: 6, nullable: true},
         enable_comment_notifications: {type: 'boolean', nullable: false, defaultTo: true},
         email_count: {type: 'integer', unsigned: true, nullable: false, defaultTo: 0},
         email_opened_count: {type: 'integer', unsigned: true, nullable: false, defaultTo: 0},
@@ -1320,6 +1327,9 @@ module.exports = {
         thumbnail_storage_key: {type: 'string', maxlength: 2000, nullable: true},
         thumbnail_url: {type: 'string', maxlength: 2000, nullable: true},
         original_filename: {type: 'string', maxlength: 1000, nullable: true},
+        // Display name (alias) a person gives the file. The S3 object and original_filename stay as they are;
+        // lists show display_name first. Null = show original_filename.
+        display_name: {type: 'string', maxlength: 1000, nullable: true},
         asset_type: {type: 'string', maxlength: 50, nullable: false, index: true},
         owner_scope: {type: 'string', maxlength: 20, nullable: false, index: true},
         user_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'users.id', cascadeDelete: true},
@@ -1352,6 +1362,11 @@ module.exports = {
         // the job's asset rows are linked. Cleanup is handled explicitly by the
         // news-jobs destroy endpoint and by the JOB_FAMILIES project cascade.
         news_job_id: {type: 'string', maxlength: 24, nullable: true, index: true},
+        // Video-job artifact link (video family, separate from news/chart). A plain
+        // indexed link, NOT a FK, for the same reason as news_job_id: the worker
+        // writes the artifact before the job's asset rows are linked. Cleanup is
+        // explicit (video-jobs destroy endpoint and the JOB_FAMILIES project cascade).
+        video_job_id: {type: 'string', maxlength: 24, nullable: true, index: true},
         // Plain indexed link to social_ai_chart_projects (NOT a FK, same reasoning
         // as chart_job_id). Lets project-scoped gallery, direct project uploads and
         // the "clear project artifacts" action target rows by project_id directly.
@@ -1371,7 +1386,169 @@ module.exports = {
         // Same for news jobs (2026-09-29-00-00-03-add-news-job-assets-unique-key.js).
         '@@UNIQUE_CONSTRAINTS@@': [
             ['chart_job_id', 'storage_key_hash'],
-            ['news_job_id', 'storage_key_hash']
+            ['news_job_id', 'storage_key_hash'],
+            // 2026-11-25-00-00-04-add-video-job-assets-unique-key.js (default knex name,
+            // so a fresh DB and a migrated DB carry the same index name).
+            ['video_job_id', 'storage_key_hash']
+        ]
+    },
+
+    // 図解動画の BGM（テナント共通）。曲は social_media_assets の行（owner_scope 'bgm'）、ここは曲の情報。
+    // front docs/planning/explainer-bgm-assets-plan.md。migration: 2026-12-06-00-00-00-add-social-bgm-tracks-table.js
+    social_bgm_tracks: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        // 1 曲に 1 行。曲（行）を消すと情報も消える。
+        asset_id: {type: 'string', maxlength: 24, nullable: false, unique: true, references: 'social_media_assets.id', cascadeDelete: true},
+        title: {type: 'string', maxlength: 191, nullable: true},
+        author: {type: 'string', maxlength: 191, nullable: true},
+        source_url: {type: 'string', maxlength: 2000, nullable: true},
+        license: {type: 'string', maxlength: 2000, nullable: true},
+        credit_required: {type: 'boolean', nullable: true},
+        checked_at: {type: 'string', maxlength: 10, nullable: true},
+        seconds: {type: 'float', nullable: true},
+        lufs: {type: 'float', nullable: true},
+        // 上げた人（記録だけ。人を消しても曲は残すので外部キーにしない）
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: true}
+    },
+    // 領収書（システム共通）。1 行 = 1 枚。画像は social_media_assets の行で asset_id は一意。
+    // migration: 2026-12-02-00-00-00-add-social-receipts-table.js
+    social_receipts: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        // 画像を消しても確定した行は残す（会計の証拠）。asset_id は null になる。
+        asset_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'social_media_assets.id', setNullDelete: true},
+        project_id: {type: 'string', maxlength: 24, nullable: true, index: true},
+        status: {type: 'string', maxlength: 32, nullable: false, defaultTo: 'uploaded', index: true},
+        doc_date: {type: 'string', maxlength: 10, nullable: true, index: true},
+        payee: {type: 'string', maxlength: 500, nullable: true},
+        amount: {type: 'integer', nullable: true},
+        tax_amount: {type: 'integer', nullable: true},
+        tax_kind: {type: 'string', maxlength: 16, nullable: true},
+        tax_inclusive: {type: 'boolean', nullable: true},
+        category: {type: 'string', maxlength: 24, nullable: true, index: true},
+        memo: {type: 'string', maxlength: 1000, nullable: true},
+        confidence: {type: 'float', nullable: true},
+        extract_error: {type: 'string', maxlength: 32, nullable: true},
+        raw_json: {type: 'text', maxlength: 1000000, nullable: true},
+        source: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'ai'},
+        // 退職などで人が消えても領収書は残す。created_by_user_id は null になる。
+        created_by_user_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'users.id', setNullDelete: true},
+        confirmed_by_kind: {type: 'string', maxlength: 16, nullable: true},
+        confirmed_by_id: {type: 'string', maxlength: 24, nullable: true},
+        confirmed_at: {type: 'dateTime', nullable: true},
+        reversal_of: {type: 'string', maxlength: 24, nullable: true, index: true},
+        reversed_at: {type: 'dateTime', nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            ['status', 'doc_date'],
+            ['doc_date', 'created_at'],
+            ['category', 'doc_date']
+        ],
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['asset_id']
+        ]
+    },
+
+    // 顧客のひな型 Excel の対応表（1 テナント 1 行。計画 4.3・段階 4b）。
+    // ひな型の本体は gallery（social_media_assets）に置き、ここは指すだけ。singleton の UNIQUE で 1 行しか作れない。
+    social_receipt_templates: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        singleton: {type: 'integer', nullable: false, defaultTo: 1},
+        format_json: {type: 'text', maxlength: 1000000, fieldtype: 'medium', nullable: false},
+        template_asset_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'social_media_assets.id', setNullDelete: true},
+        updated_by_user_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'users.id', setNullDelete: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['singleton']
+        ]
+    },
+
+    social_ai_receipt_jobs: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        // queued → running → completed / failed。取り消しは queued だけ cancelled。
+        status: {type: 'string', maxlength: 32, nullable: false, defaultTo: 'queued', index: true},
+        // 読む social_receipts.id の配列（JSON の文字列。20 枚まで）。
+        receipt_ids: {type: 'text', maxlength: 1000000, nullable: false},
+        total: {type: 'integer', nullable: false, defaultTo: 0},
+        done: {type: 'integer', nullable: false, defaultTo: 0},
+        needs_review: {type: 'integer', nullable: false, defaultTo: 0},
+        failed: {type: 'integer', nullable: false, defaultTo: 0},
+        // 読めなかった理由の種類だけ（vision / timeout / fetch / unknown）。
+        error: {type: 'string', maxlength: 50, nullable: true},
+        // 枚ごとの結果（JSON の文字列。10.5 の extract と同じ形）。
+        result: {type: 'text', maxlength: 1000000, nullable: true},
+        // 退職などで人が消えてもジョブの記録は残す。user_id は null になる。
+        user_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'users.id', setNullDelete: true},
+        updated_by: {type: 'string', maxlength: 24, nullable: false},
+        // そのジョブを持っている worker（fencing）。取り直したら上書きする。
+        claim_worker_id: {type: 'string', maxlength: 100, nullable: true},
+        claim_expires_at: {type: 'dateTime', nullable: true},
+        started_at: {type: 'dateTime', nullable: true},
+        finished_at: {type: 'dateTime', nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            ['status', 'created_at'],
+            ['user_id', 'created_at']
+        ]
+    },
+
+    // 出納帳（全テナント共通。段階 5d-1 で jichitai_* から広げた）。
+    // 列の形は旧 jichitai_ledger_* と同じ（旧表は 5d-3 で削除）。migration: 2026-12-03-00-00-00-add-social-ledger-tables.js
+    social_ledger_accounts: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        name: {type: 'string', maxlength: 100, nullable: false},
+        fiscal_year: {type: 'integer', nullable: false, index: true},
+        sort_order: {type: 'integer', nullable: false, defaultTo: 0},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['name', 'fiscal_year']
+        ]
+    },
+
+    social_ledger_fiscal_years: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        fiscal_year: {type: 'integer', nullable: false, index: true},
+        start_month: {type: 'integer', nullable: false, defaultTo: 4},
+        opening_balance: {type: 'integer', nullable: false, defaultTo: 0},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['fiscal_year']
+        ]
+    },
+
+    social_ledger_entries: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        fiscal_year: {type: 'integer', nullable: false},
+        entry_date: {type: 'string', maxlength: 10, nullable: false, index: true},
+        // expense（支出）| income（収入）。
+        kind: {type: 'string', maxlength: 16, nullable: false},
+        // 科目を消しても行は残す（会計の証拠）。account_id は null になる。
+        account_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'social_ledger_accounts.id', setNullDelete: true},
+        // 行事（花火大会・盆踊りなど）。任意。
+        event: {type: 'string', maxlength: 100, nullable: true},
+        amount: {type: 'integer', nullable: false},
+        memo: {type: 'string', maxlength: 500, nullable: true},
+        // 渡した領収書。一意で、同じ領収書を二重に渡さない。
+        receipt_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'social_receipts.id', setNullDelete: true},
+        // receipt（領収書から）| manual（手で入れた）。
+        source: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'manual'},
+        created_by: {type: 'string', maxlength: 24, nullable: true, references: 'users.id', setNullDelete: true},
+        updated_by: {type: 'string', maxlength: 24, nullable: false},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            ['fiscal_year', 'entry_date'],
+            ['account_id', 'entry_date'],
+            ['event', 'entry_date']
+        ],
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['receipt_id']
         ]
     },
 
@@ -1534,6 +1711,13 @@ module.exports = {
         // Generic project container (plain indexed, NOT a FK — cascade handled
         // explicitly by the project destroy endpoint).
         project_id: {type: 'string', maxlength: 24, nullable: true, index: true},
+        // media_avatar jobs count in the monthly video budget like video jobs
+        // (api/endpoints/utils/video-job-budget.js). Translations leave them
+        // empty (no cost_month = counted in no month).
+        cost_month: {type: 'string', maxlength: 7, nullable: true, index: true},
+        cost_estimate_micros: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        cost_reserved_micros: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        cost_actual_micros: {type: 'integer', nullable: true, unsigned: true},
         created_at: {type: 'dateTime', nullable: false},
         created_by: {type: 'string', maxlength: 24, nullable: false, references: 'users.id', cascadeDelete: true},
         updated_at: {type: 'dateTime', nullable: false},
@@ -1800,15 +1984,29 @@ module.exports = {
         source_updated_at: {type: 'dateTime', nullable: true},
         indexed_at: {type: 'dateTime', nullable: false},
         // The sort/filter composites (price×area, rent×area, area×price,
-        // age×price, featured) are NOT declared here: MySQL caps identifiers at
-        // 64 characters and commands.js only supports the auto-generated
-        // `<table>_<cols>_index` name, which for these would be 68-76 chars and
-        // fail with ER_TOO_LONG_IDENT. They are created in
-        // migrations/hooks/init/after.js under the same short names the
-        // migrations use. Keep the two in sync.
+        // age×price, featured) remain in migrations/hooks/init/after.js because
+        // their short names and repair behavior are mirrored by existing
+        // migrations and verification logic. Moving them requires a coordinated
+        // migration change.
         '@@INDEXES@@': [
             ['status', 'property_type'],
             ['city', 'ward']
+        ]
+    },
+
+    estate_property_search_index_i18n: {
+        property_id: {type: 'string', maxlength: 24, nullable: false, references: 'estate_properties.id'},
+        locale: {type: 'string', maxlength: 10, nullable: false},
+        searchable_text: {type: 'text', maxlength: 65535, nullable: true},
+        normalized_text: {type: 'text', maxlength: 65535, nullable: true},
+        title_text: {type: 'text', maxlength: 10000, nullable: true},
+        translation_text: {type: 'text', maxlength: 65535, nullable: true},
+        indexed_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            ['property_id', 'locale']
+        ],
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['property_id', 'locale']
         ]
     },
 
@@ -1958,352 +2156,6 @@ module.exports = {
         updated_at: {type: 'dateTime', nullable: true}
     },
 
-    person_stories: {
-        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        slug: {type: 'string', maxlength: 191, nullable: false, unique: true},
-        title: {type: 'string', maxlength: 2000, nullable: false},
-        subject: {type: 'string', maxlength: 191, nullable: false},
-        gallery_path: {type: 'string', maxlength: 2000, nullable: true},
-        subject_type: {
-            type: 'string',
-            maxlength: 50,
-            nullable: false,
-            defaultTo: 'person',
-            validations: {
-                isIn: [['person', 'author', 'legend', 'character']]
-            }
-        },
-        language: {
-            type: 'string',
-            maxlength: 10,
-            nullable: false,
-            defaultTo: 'zh',
-            validations: {
-                isIn: [['zh', 'ja', 'en']]
-            }
-        },
-        summary: {type: 'text', maxlength: 5000, nullable: true},
-        chapter_count: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
-        volume_count: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
-        time_span: {type: 'string', maxlength: 191, nullable: true},
-        geography: {type: 'string', maxlength: 500, nullable: true},
-        source_path: {type: 'string', maxlength: 2000, nullable: true},
-        timeline_html_path: {type: 'string', maxlength: 2000, nullable: true},
-        themes_json: {type: 'text', maxlength: 1000000000, fieldtype: 'long', nullable: true},
-        structural_notes_json: {type: 'text', maxlength: 1000000000, fieldtype: 'long', nullable: true},
-        structure_outline_json: {type: 'text', maxlength: 1000000000, fieldtype: 'long', nullable: true},
-        reading_order_json: {type: 'text', maxlength: 1000000000, fieldtype: 'long', nullable: true},
-        source_kind: {
-            type: 'string',
-            maxlength: 50,
-            nullable: false,
-            defaultTo: 'seed',
-            validations: {
-                isIn: [['seed', 'registered']]
-            }
-        },
-        status: {
-            type: 'string',
-            maxlength: 50,
-            nullable: false,
-            defaultTo: 'published',
-            validations: {
-                isIn: [['draft', 'published', 'archived']]
-            }
-        },
-        sort_order: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
-        created_at: {type: 'dateTime', nullable: false},
-        updated_at: {type: 'dateTime', nullable: true},
-        '@@INDEXES@@': [
-            ['status', 'updated_at'],
-            ['subject'],
-            ['subject_type', 'subject'],
-            ['source_kind', 'status']
-        ]
-    },
-
-    publish_posts: {
-        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        post_id: {type: 'string', maxlength: 24, nullable: false, unique: true, references: 'posts.id'},
-        content_type: {
-            type: 'string',
-            maxlength: 50,
-            nullable: false,
-            defaultTo: 'news',
-            validations: {
-                isIn: [['news', 'government', 'publication', 'comic', 'entertainment']]
-            }
-        },
-        section: {type: 'string', maxlength: 200, nullable: true},
-        featured: {type: 'bool', nullable: false, defaultTo: false},
-        metadata_json: {type: 'text', maxlength: 1000000000, fieldtype: 'long', nullable: true},
-        sort_order: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
-        created_at: {type: 'dateTime', nullable: false},
-        updated_at: {type: 'dateTime', nullable: true},
-        '@@INDEXES@@': [
-            ['content_type'],
-            ['featured'],
-            ['content_type', 'section']
-        ]
-    },
-
-    persons: {
-        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        slug: {type: 'string', maxlength: 191, nullable: false, unique: true},
-        name: {type: 'string', maxlength: 2000, nullable: false},
-        display_name: {type: 'string', maxlength: 2000, nullable: true},
-        gallery_path: {type: 'string', maxlength: 2000, nullable: true},
-        subject_type: {
-            type: 'string',
-            maxlength: 50,
-            nullable: false,
-            defaultTo: 'person',
-            validations: {
-                isIn: [['person', 'author', 'legend', 'character']]
-            }
-        },
-        language: {
-            type: 'string',
-            maxlength: 10,
-            nullable: false,
-            defaultTo: 'zh',
-            validations: {
-                isIn: [['zh', 'ja', 'en']]
-            }
-        },
-        bio_summary: {type: 'text', maxlength: 5000, nullable: true},
-        status: {
-            type: 'string',
-            maxlength: 50,
-            nullable: false,
-            defaultTo: 'draft',
-            validations: {
-                isIn: [['draft', 'published', 'archived']]
-            }
-        },
-        sort_order: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
-        created_at: {type: 'dateTime', nullable: false},
-        updated_at: {type: 'dateTime', nullable: true},
-        '@@INDEXES@@': [
-            ['status', 'updated_at'],
-            ['subject_type', 'status'],
-            ['language', 'status']
-        ]
-    },
-
-    person_roles: {
-        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        person_id: {type: 'string', maxlength: 24, nullable: false, references: 'persons.id', cascadeDelete: true},
-        role_key: {type: 'string', maxlength: 191, nullable: false},
-        role_label: {type: 'string', maxlength: 500, nullable: true},
-        is_primary: {type: 'bool', nullable: false, defaultTo: false},
-        role_order: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
-        status: {
-            type: 'string',
-            maxlength: 50,
-            nullable: false,
-            defaultTo: 'draft',
-            validations: {
-                isIn: [['draft', 'published', 'archived']]
-            }
-        },
-        created_at: {type: 'dateTime', nullable: false},
-        updated_at: {type: 'dateTime', nullable: true},
-        '@@INDEXES@@': [
-            ['person_id', 'role_order'],
-            ['person_id', 'role_key'],
-            ['status']
-        ],
-        '@@UNIQUE INDEXES@@': [
-            ['person_id', 'role_key']
-        ]
-    },
-
-    person_life_events: {
-        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        person_id: {type: 'string', maxlength: 24, nullable: false, references: 'persons.id', cascadeDelete: true},
-        event_key: {type: 'string', maxlength: 191, nullable: true},
-        title: {type: 'string', maxlength: 500, nullable: false},
-        event_type: {type: 'string', maxlength: 50, nullable: false, defaultTo: 'milestone'},
-        description: {type: 'text', maxlength: 5000, nullable: true},
-        happened_at: {type: 'dateTime', nullable: true},
-        place: {type: 'string', maxlength: 500, nullable: true},
-        sort_order: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
-        status: {
-            type: 'string',
-            maxlength: 50,
-            nullable: false,
-            defaultTo: 'draft',
-            validations: {
-                isIn: [['draft', 'published', 'archived']]
-            }
-        },
-        created_at: {type: 'dateTime', nullable: false},
-        updated_at: {type: 'dateTime', nullable: true},
-        '@@INDEXES@@': [
-            ['person_id', 'sort_order'],
-            ['person_id', 'happened_at'],
-            ['status']
-        ]
-    },
-
-    person_story_series: {
-        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        person_id: {type: 'string', maxlength: 24, nullable: false, references: 'persons.id', cascadeDelete: true},
-        slug: {type: 'string', maxlength: 191, nullable: false},
-        title: {type: 'string', maxlength: 2000, nullable: false},
-        summary: {type: 'text', maxlength: 5000, nullable: true},
-        origin_story_slug: {type: 'string', maxlength: 191, nullable: true},
-        series_type: {type: 'string', maxlength: 50, nullable: false, defaultTo: 'narrative'},
-        sort_order: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
-        status: {
-            type: 'string',
-            maxlength: 50,
-            nullable: false,
-            defaultTo: 'draft',
-            validations: {
-                isIn: [['draft', 'published', 'archived']]
-            }
-        },
-        created_at: {type: 'dateTime', nullable: false},
-        updated_at: {type: 'dateTime', nullable: true},
-        '@@INDEXES@@': [
-            ['person_id', 'sort_order'],
-            ['status']
-        ],
-        '@@UNIQUE INDEXES@@': [
-            ['person_id', 'slug']
-        ]
-    },
-
-    person_story_episodes: {
-        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        person_id: {type: 'string', maxlength: 24, nullable: false, references: 'persons.id', cascadeDelete: true},
-        series_id: {type: 'string', maxlength: 24, nullable: false, references: 'person_story_series.id', cascadeDelete: true},
-        slug: {type: 'string', maxlength: 191, nullable: false},
-        title: {type: 'string', maxlength: 2000, nullable: false},
-        summary: {type: 'text', maxlength: 5000, nullable: true},
-        episode_no: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
-        episode_type: {
-            type: 'string',
-            maxlength: 50,
-            nullable: false,
-            defaultTo: 'chapter',
-            validations: {
-                isIn: [['chapter', 'supplement', 'afterword', 'timeline']]
-            }
-        },
-        post_id: {type: 'string', maxlength: 24, nullable: true, references: 'posts.id', cascadeDelete: true},
-        published_at: {type: 'dateTime', nullable: true},
-        sort_order: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
-        status: {
-            type: 'string',
-            maxlength: 50,
-            nullable: false,
-            defaultTo: 'draft',
-            validations: {
-                isIn: [['draft', 'published', 'archived']]
-            }
-        },
-        created_at: {type: 'dateTime', nullable: false},
-        updated_at: {type: 'dateTime', nullable: true},
-        '@@INDEXES@@': [
-            ['series_id', 'episode_no'],
-            ['person_id', 'sort_order'],
-            ['post_id'],
-            ['status']
-        ],
-        '@@UNIQUE INDEXES@@': [
-            ['series_id', 'slug']
-        ]
-    },
-
-    person_relations: {
-        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        person_id: {type: 'string', maxlength: 24, nullable: false, references: 'persons.id', cascadeDelete: true},
-        related_person_id: {type: 'string', maxlength: 24, nullable: false, references: 'persons.id', cascadeDelete: true},
-        relation_key: {type: 'string', maxlength: 191, nullable: false},
-        relation_label: {type: 'string', maxlength: 500, nullable: true},
-        relation_direction: {
-            type: 'string',
-            maxlength: 50,
-            nullable: false,
-            defaultTo: 'bidirectional',
-            validations: {
-                isIn: [['outgoing', 'incoming', 'bidirectional']]
-            }
-        },
-        sort_order: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
-        status: {
-            type: 'string',
-            maxlength: 50,
-            nullable: false,
-            defaultTo: 'draft',
-            validations: {
-                isIn: [['draft', 'published', 'archived']]
-            }
-        },
-        created_at: {type: 'dateTime', nullable: false},
-        updated_at: {type: 'dateTime', nullable: true},
-        '@@INDEXES@@': [
-            ['person_id', 'relation_key'],
-            ['related_person_id', 'relation_key'],
-            ['status']
-        ],
-        '@@UNIQUE INDEXES@@': [
-            ['person_id', 'related_person_id', 'relation_key']
-        ]
-    },
-
-    person_post_relations: {
-        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        person_id: {type: 'string', maxlength: 24, nullable: false, references: 'persons.id', cascadeDelete: true},
-        post_id: {type: 'string', maxlength: 24, nullable: false, references: 'posts.id', cascadeDelete: true},
-        relation_key: {type: 'string', maxlength: 191, nullable: false},
-        relation_label: {type: 'string', maxlength: 500, nullable: true},
-        sort_order: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
-        status: {
-            type: 'string',
-            maxlength: 50,
-            nullable: false,
-            defaultTo: 'draft',
-            validations: {
-                isIn: [['draft', 'published', 'archived']]
-            }
-        },
-        created_at: {type: 'dateTime', nullable: false},
-        updated_at: {type: 'dateTime', nullable: true},
-        '@@INDEXES@@': [
-            ['person_id', 'relation_key'],
-            ['post_id', 'relation_key'],
-            ['status']
-        ],
-        '@@UNIQUE INDEXES@@': [
-            ['person_id', 'post_id', 'relation_key']
-        ]
-    },
-
-    person_media: {
-        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        person_id: {type: 'string', maxlength: 24, nullable: false, references: 'persons.id', cascadeDelete: true},
-        series_id: {type: 'string', maxlength: 24, nullable: true, references: 'person_story_series.id'},
-        media_id: {type: 'string', maxlength: 24, nullable: false, references: 'social_media_assets.id'},
-        media_role: {
-            type: 'string',
-            maxlength: 50,
-            nullable: false,
-            defaultTo: 'supplemental',
-            validations: {
-                isIn: [['cover', 'chapter', 'timeline', 'supplemental', 'source', 'profile']]
-            }
-        },
-        sort_order: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
-        caption: {type: 'string', maxlength: 500, nullable: true},
-        is_primary: {type: 'bool', nullable: true, defaultTo: false},
-        created_at: {type: 'dateTime', nullable: false},
-        updated_at: {type: 'dateTime', nullable: true}
-    },
-
     social_ai_dzi_jobs: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
         user_id: {type: 'string', maxlength: 24, nullable: true, references: 'users.id', setNullDelete: true, index: true},
@@ -2337,6 +2189,12 @@ module.exports = {
         updated_by: {type: 'string', maxlength: 24, nullable: false, references: 'users.id', cascadeDelete: true},
         started_at: {type: 'dateTime', nullable: true},
         completed_at: {type: 'dateTime', nullable: true},
+        // 思い出アルバムの PDF から自動で作った DZI（front docs/planning/memory-album-plan.md §13・PR 8）。
+        // source_path は album-pdf:<pdf_key>。外部キーにしない（アルバムを消した後もタイルを消す行が残る）。
+        // 人の一覧・公開には出さない。migration: 2026-12-13-00-00-04-add-social-ai-dzi-jobs-album-id.js
+        album_id: {type: 'string', maxlength: 24, nullable: true, index: true},
+        // claim の応答だけで渡す鍵（推測できない）。アルバムの DZI の progress・complete・fail・DELETE に要る。read・一覧には出さない
+        claim_token: {type: 'string', maxlength: 36, nullable: true},
         '@@INDEXES@@': [
             ['status'],
             ['user_id', 'status'],
@@ -2404,10 +2262,17 @@ module.exports = {
         status: {type: 'string', maxlength: 50, nullable: false, defaultTo: 'draft', index: true},
         user_id: {type: 'string', maxlength: 24, nullable: true, references: 'users.id', setNullDelete: true, index: true},
         group_id: {type: 'string', maxlength: 24, nullable: true, references: 'social_groups.id', setNullDelete: true},
+        // 家族の「既定 project」。既定の project だけ group_id と同じ値を持ち、
+        // それ以外は NULL（MySQL の UNIQUE は NULL を複数許すので、1家族に1つだけ既定を持てる）。
+        // 値の設定は bootstrap endpoint だけ（docs/planning/simple-family-page-bootstrap-design.md）。
+        default_group_id: {type: 'string', maxlength: 24, nullable: true, references: 'social_groups.id', setNullDelete: true},
         created_at: {type: 'dateTime', nullable: false},
         created_by: {type: 'string', maxlength: 24, nullable: false, references: 'users.id', cascadeDelete: true},
         updated_at: {type: 'dateTime', nullable: false},
         updated_by: {type: 'string', maxlength: 24, nullable: false, references: 'users.id', cascadeDelete: true},
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['default_group_id']
+        ],
         '@@INDEXES@@': [
             ['user_id', 'status']
         ]
@@ -2565,6 +2430,386 @@ module.exports = {
             ['news_job_id', 'role', 'sort_order'],
             ['news_job_id', 'item_key'],
             ['item_key', 'source_kind']
+        ]
+    },
+
+    // Video family (2026-11-25, docs/planning/video-job-runner-plan.md in the front
+    // repo). Images + script → voice → (optional) talking face → Remotion render.
+    // A SEPARATE FAMILY from news/media/chart: own table, own asset link column
+    // (social_media_assets.video_job_id), own junction, own owner_scope
+    // ('video_jobs') and own S3 prefix. `payload` holds the template input (scenes,
+    // lines, voice, avatar); `items` is the per-line work list the worker reports.
+    // `avatar_consent_id` is lifted out of the payload so revoking a consent can
+    // find (and cancel) the open jobs that use it.
+    social_ai_video_jobs: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        type: {type: 'string', maxlength: 100, nullable: false, defaultTo: 'video-render'},
+        status: {type: 'string', maxlength: 50, nullable: false, defaultTo: 'queued'},
+        progress: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        current_step_id: {type: 'string', maxlength: 191, nullable: true},
+        status_message: {type: 'string', maxlength: 500, nullable: true},
+        steps: {type: 'text', maxlength: 1000000, fieldtype: 'long', nullable: true},
+        items: {type: 'text', maxlength: 1000000, fieldtype: 'long', nullable: true},
+        payload: {type: 'text', maxlength: 1000000, fieldtype: 'long', nullable: true},
+        result: {type: 'text', maxlength: 1000000, fieldtype: 'long', nullable: true},
+        artifacts: {type: 'text', maxlength: 1000000, fieldtype: 'long', nullable: true},
+        error_code: {type: 'string', maxlength: 100, nullable: true},
+        error_message: {type: 'text', nullable: true},
+        project_id: {type: 'string', maxlength: 24, nullable: true, index: true},
+        base_job_id: {type: 'string', maxlength: 24, nullable: true, index: true},
+        avatar_consent_id: {type: 'string', maxlength: 24, nullable: true, index: true},
+        // Monthly budget (api/endpoints/utils/video-job-budget.js): micro-USD,
+        // the month in the site timezone. Added by migration
+        // 2026-11-25-00-00-06-add-video-job-cost-columns.
+        cost_month: {type: 'string', maxlength: 7, nullable: true, index: true},
+        cost_estimate_micros: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        cost_reserved_micros: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        cost_actual_micros: {type: 'integer', nullable: true, unsigned: true},
+        user_id: {type: 'string', maxlength: 24, nullable: true, references: 'users.id', setNullDelete: true, index: true},
+        group_id: {type: 'string', maxlength: 24, nullable: true, references: 'social_groups.id', setNullDelete: true},
+        scope_type: {type: 'string', maxlength: 50, nullable: false, defaultTo: 'user'},
+        claim_worker_id: {type: 'string', maxlength: 191, nullable: true},
+        claim_expires_at: {type: 'dateTime', nullable: true},
+        claim_generation: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        claim_token: {type: 'string', maxlength: 36, nullable: true},
+        retry_count: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        created_at: {type: 'dateTime', nullable: false},
+        created_by: {type: 'string', maxlength: 24, nullable: false, references: 'users.id', cascadeDelete: true},
+        updated_at: {type: 'dateTime', nullable: false},
+        updated_by: {type: 'string', maxlength: 24, nullable: false, references: 'users.id', cascadeDelete: true},
+        started_at: {type: 'dateTime', nullable: true},
+        completed_at: {type: 'dateTime', nullable: true},
+        '@@INDEXES@@': [
+            ['status'],
+            ['type', 'status'],
+            ['project_id', 'status'],
+            ['user_id', 'status'],
+            ['status', 'claim_expires_at']
+        ]
+    },
+
+    // One row per month of the video budget, locked (SELECT … FOR UPDATE) by every
+    // budget check of that month so two checks cannot both pass
+    // (api/endpoints/utils/video-job-budget.js). The month's use is the jobs'
+    // rows plus what deleted jobs left here.
+    social_ai_video_cost_months: {
+        month: {type: 'string', maxlength: 7, nullable: false, primary: true},
+        // What deleted jobs of the month cost and how many of them were videos:
+        // deleting a job (or its project) never gives the budget back.
+        removed_cost_micros: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        removed_jobs: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        created_at: {type: 'dateTime', nullable: false}
+    },
+
+    // Video-job ↔ media junction. `item_key` is the line / scene key the artifact
+    // belongs to (one voice and one face clip per line).
+    social_ai_video_job_media: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        video_job_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'social_ai_video_jobs.id', cascadeDelete: true},
+        media_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'social_media_assets.id', cascadeDelete: true},
+        role: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'output', index: true},
+        source_kind: {type: 'string', maxlength: 20, nullable: true},
+        step_id: {type: 'string', maxlength: 64, nullable: true},
+        item_key: {type: 'string', maxlength: 191, nullable: true, index: true},
+        sort_order: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        caption: {type: 'string', maxlength: 2000, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            ['video_job_id', 'role', 'sort_order'],
+            ['video_job_id', 'item_key']
+        ]
+    },
+
+    // Consent to use a person's face photo as a video avatar (plan §7.2). A record,
+    // never deleted: revoking sets revoked_at, blocks new jobs and cancels open
+    // jobs that use it. `uses` is a JSON array: 'video_avatar' (show the photo in a
+    // video) and 'lipsync' (send the photo and the script's voice to the external
+    // lip-sync AI). `photo_asset_id` is a plain link to social_media_assets (NOT a
+    // FK): the consent record must outlive the photo. `user_id` is a plain column
+    // for the same reason (deleting the staff user must not delete the record).
+    social_ai_avatar_consents: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        photo_asset_id: {type: 'string', maxlength: 24, nullable: false, index: true},
+        subject_name: {type: 'string', maxlength: 191, nullable: false},
+        consented_by_name: {type: 'string', maxlength: 191, nullable: true},
+        consented_at: {type: 'dateTime', nullable: false},
+        uses: {type: 'text', maxlength: 65535, nullable: true},
+        note: {type: 'text', maxlength: 65535, nullable: true},
+        user_id: {type: 'string', maxlength: 24, nullable: false, index: true},
+        revoked_at: {type: 'dateTime', nullable: true},
+        revoked_by: {type: 'string', maxlength: 24, nullable: true},
+        revoke_reason: {type: 'string', maxlength: 500, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        created_by: {type: 'string', maxlength: 24, nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        updated_by: {type: 'string', maxlength: 24, nullable: false},
+        '@@INDEXES@@': [
+            ['user_id', 'revoked_at']
+        ]
+    },
+
+    // 会員が Post を読んだ記録（会員ごとに 1 行。どの機能の記事でも使える共通の仕組み）
+    // 一意は (post_id, member_id) を DB の一意制約で守る。API は重複したときに何もしない（既存行を返す）。
+    // 記事・会員を消したら行も消える（cascadeDelete。個人情報を残さない）。
+    members_post_reads: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        post_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'posts.id', cascadeDelete: true},
+        member_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'members.id', cascadeDelete: true},
+        read_at: {type: 'dateTime', nullable: false},
+        created_at: {type: 'dateTime', nullable: false},
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['post_id', 'member_id']
+        ]
+    },
+
+    // 自治会の役員の名簿（表示のためだけ。権限の判定には使わない）
+    // 電話は tel_consent（本人の同意）がある行だけを、会員・役員のセッションで返す。
+    jichitai_officers: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        role: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
+        name: {type: 'string', maxlength: 191, nullable: false},
+        tel: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
+        tel_consent: {type: 'bool', nullable: false, defaultTo: false},
+        note: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+        term: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
+        sort_order: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false}
+    },
+
+    // 自治会の世帯（識別だけ。住所・連絡先は持たない）
+    jichitai_households: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        name: {type: 'string', maxlength: 191, nullable: false},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['name']
+        ]
+    },
+
+    // 会員と世帯の結び（1 世帯に複数の会員。1 人は 1 世帯）
+    jichitai_member_households: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        member_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'members.id', cascadeDelete: true},
+        household_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'jichitai_households.id', cascadeDelete: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['member_id']
+        ]
+    },
+
+    // 会費の回（年 3 回の集金）
+    jichitai_fee_rounds: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        year: {type: 'integer', nullable: false, unsigned: true},
+        round: {type: 'integer', nullable: false, unsigned: true},
+        name: {type: 'string', maxlength: 191, nullable: false},
+        amount: {type: 'integer', nullable: true, unsigned: true},
+        due_on: {type: 'dateTime', nullable: true},
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['year', 'round']
+        ]
+    },
+
+    // 会費の支払い（世帯 × 回。下書き → 提出 → 確定。訂正は金額が負の取り消しの行）
+    jichitai_fee_payments: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        round_id: {type: 'string', maxlength: 24, nullable: false, references: 'jichitai_fee_rounds.id'},
+        household_id: {type: 'string', maxlength: 24, nullable: false, references: 'jichitai_households.id'},
+        amount: {type: 'integer', nullable: true},
+        method: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'cash'},
+        paid_on: {type: 'dateTime', nullable: true},
+        band_name: {type: 'string', maxlength: 191, nullable: true},
+        memo: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+        status: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'draft'},
+        reversal_of: {type: 'string', maxlength: 24, nullable: true},
+        reversed_at: {type: 'dateTime', nullable: true},
+        created_by_kind: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'staff'},
+        created_by_id: {type: 'string', maxlength: 24, nullable: true},
+        confirmed_by_kind: {type: 'string', maxlength: 20, nullable: true},
+        confirmed_by_id: {type: 'string', maxlength: 24, nullable: true},
+        confirmed_at: {type: 'dateTime', nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            [['round_id', 'status'], 'jichitai_fee_payments_round_status_idx'],
+            ['household_id']
+        ]
+    },
+
+    // 会費の入金（銀行への入金。計画 5.3）。回ごとに複数行。手数料は引いて突き合わせる
+    jichitai_deposits: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        round_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'jichitai_fee_rounds.id', cascadeDelete: true},
+        received_on: {type: 'dateTime', nullable: false},
+        amount: {type: 'integer', nullable: false, unsigned: true},
+        fee: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        memo: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            [['round_id', 'received_on'], 'jichitai_deposits_round_received_idx']
+        ]
+    },
+
+    // AI で読んだ写真の枚数（月ごとの合計。領収書・花代で同じ数。
+    // 1 か月の上限は Host が環境変数 AI_PHOTO_MONTHLY_LIMIT で見る。0 は無制限）
+    jichitai_ai_photo_months: {
+        month: {type: 'string', maxlength: 7, nullable: false, primary: true},
+        used: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        updated_at: {type: 'dateTime', nullable: false}
+    },
+
+    // 自治会の年間予定（役員向け。is_public の行だけ公開の口が返す）
+    jichitai_schedule_entries: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        fiscal_year: {type: 'integer', nullable: false, unsigned: true},
+        date: {type: 'dateTime', nullable: false},
+        start_time: {type: 'string', maxlength: 5, nullable: true},
+        end_time: {type: 'string', maxlength: 5, nullable: true},
+        title: {type: 'string', maxlength: 191, nullable: false},
+        kind: {type: 'string', maxlength: 40, nullable: false, defaultTo: ''},
+        place: {type: 'string', maxlength: 191, nullable: true},
+        note: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+        is_public: {type: 'bool', nullable: false, defaultTo: false},
+        post_id: {type: 'string', maxlength: 24, nullable: true},
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            [['fiscal_year', 'date'], 'jichitai_schedule_entries_year_date_idx'],
+            ['is_public']
+        ]
+    },
+
+    // 自治会の予算（行事別）。科目 × 行事の予算を年度ごとに持つ（docs/planning/jichitai-budget-cleaning-plan.md）。
+    // 実績は持たない（social_ledger_entries から数える）。event の '' は通年
+    // （NULL にしない: 一意（年度・科目・行事）を DB で守るため）
+    jichitai_budgets: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        fiscal_year: {type: 'integer', nullable: false, index: true},
+        category: {type: 'string', maxlength: 191, nullable: false},
+        event: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
+        amount: {type: 'integer', unsigned: true, nullable: false, defaultTo: 0},
+        note: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            ['fiscal_year', 'category'],
+            ['fiscal_year', 'event']
+        ],
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['fiscal_year', 'category', 'event']
+        ]
+    },
+
+    // 自治会の清掃の当番（docs/planning/jichitai-budget-cleaning-plan.md）。
+    // 日付 × 班 で 1 行。年間予定（jichitai_schedule_entries）の「自治会館清掃」とは別に持つ
+    // （予定は住民向けの日付、当番は役員の割り当て）。氏名・連絡先は持たない（班の名前だけ）。公開しない。
+    jichitai_cleaning_duties: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        fiscal_year: {type: 'integer', nullable: false, index: true},
+        // 清掃の日（'YYYY-MM-DD'。出納帳の entry_date と同じく文字で持つ）。
+        date: {type: 'string', maxlength: 10, nullable: false, index: true},
+        band_name: {type: 'string', maxlength: 191, nullable: false},
+        note: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            ['fiscal_year', 'date']
+        ],
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['date', 'band_name']
+        ]
+    },
+
+    // 自治会の ToDo
+    jichitai_todos: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        title: {type: 'string', maxlength: 191, nullable: false},
+        assignee: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
+        due_on: {type: 'dateTime', nullable: true},
+        status: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'open'},
+        done_at: {type: 'dateTime', nullable: true},
+        meeting_post_id: {type: 'string', maxlength: 24, nullable: true},
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            ['status'],
+            ['due_on']
+        ]
+    },
+
+    // 理事会の出欠（レジュメの本文は Post）
+    jichitai_meeting_attendance: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        meeting_post_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'posts.id', cascadeDelete: true},
+        officer_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'jichitai_officers.id', cascadeDelete: true},
+        status: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'absent'},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['meeting_post_id', 'officer_id']
+        ]
+    },
+
+    // 自治会の花代（寄付）。公開の口は is_public の行だけ。名前は publish_donor_name の行だけ
+    jichitai_donations: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        event: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
+        donor_name: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
+        amount: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        kind: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'cash'},
+        item: {type: 'string', maxlength: 191, nullable: true},
+        note: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+        is_public: {type: 'bool', nullable: false, defaultTo: false},
+        received_on: {type: 'dateTime', nullable: true},
+        // 班（「1班」など。自由入力。NULL は班なし）。写真を撮ったときに選ぶ
+        band_name: {type: 'string', maxlength: 191, nullable: true},
+        // 読んだ封筒の写真（gallery の asset。外部キーではない）。自分の画像なら project は問わない
+        photo_asset_id: {type: 'string', maxlength: 24, nullable: true},
+        // 写真の中身の SHA-256（同じ写真を二重に登録しないための照合。asset の id は上げるたびに変わる）
+        photo_sha256: {type: 'string', maxlength: 64, nullable: true},
+        // 名前も公開するか（2026-12-06 の決定）。is_public とは別の印で、既定は出さない。
+        // 既存の is_public の行が遡って名前を出さないように、専用の列にする
+        publish_donor_name: {type: 'bool', nullable: false, defaultTo: false},
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            ['event'],
+            ['is_public'],
+            ['band_name']
+        ]
+    },
+
+    // 行事の当日表（時刻 × 何を × 役割。is_public の行だけ公開の口が返す）
+    jichitai_event_shifts: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        event_post_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'posts.id', cascadeDelete: true},
+        date: {type: 'dateTime', nullable: true},
+        start_time: {type: 'string', maxlength: 5, nullable: false},
+        end_time: {type: 'string', maxlength: 5, nullable: true},
+        title: {type: 'string', maxlength: 191, nullable: false},
+        note: {type: 'string', maxlength: 500, nullable: false, defaultTo: ''},
+        roles: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+        // 担当者の名前（JSON 配列の文字列。読めなければカンマ・読点でも読む。
+        // 公開の印の行だけ公開の口が返す。2026-12-06 の決定）
+        assignees: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+        is_public: {type: 'bool', nullable: false, defaultTo: false},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            ['event_post_id', 'is_public']
         ]
     },
 
@@ -2772,6 +3017,100 @@ module.exports = {
             ['user_id', 'group_id', 'created_at'],
             ['reminder_id', 'answered_at']
         ]
+    },
+
+    // 思い出のアルバム（冊子・1 枚もの）。front docs/planning/memory-album-plan.md §8・§9。
+    // 範囲は group_id（家族）・event_tag_id（イベントのタグ。slug は event-）・project_id のどれか 1 つ。
+    // 写真は参照だけ（content の JSON に Post の id と画像の URL）。PDF・動画は S3 の公開しない key（ギャラリーの行にしない）。
+    // migration: 2026-12-13-00-00-01-add-social-photo-albums-table.js
+    social_photo_albums: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        // 作った人（記録。人を消してもイベントのアルバムは残すので外部キーにしない）
+        owner_id: {type: 'string', maxlength: 24, nullable: false, index: true},
+        // 家族のグループを消したら、そのアルバムも消える
+        group_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'social_groups.id', cascadeDelete: true},
+        event_tag_id: {type: 'string', maxlength: 24, nullable: true, index: true},
+        project_id: {type: 'string', maxlength: 24, nullable: true, index: true},
+        title: {type: 'string', maxlength: 191, nullable: false},
+        // book | poster
+        kind: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'book'},
+        template: {type: 'string', maxlength: 64, nullable: false},
+        // a4-landscape など
+        paper: {type: 'string', maxlength: 32, nullable: false},
+        // ページ・写真の参照・文字・色・字体（JSON の文字列。API は 512 KB まで）
+        content: {type: 'text', maxlength: 1000000, fieldtype: 'medium', nullable: false},
+        pdf_key: {type: 'string', maxlength: 500, nullable: true},
+        video_key: {type: 'string', maxlength: 500, nullable: true},
+        // draft | rendering | ready | stale
+        status: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'draft'},
+        // イベントのページに載せるか（イベントのアルバムだけ）
+        event_published: {type: 'boolean', nullable: false, defaultTo: false},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false}
+    },
+
+    // 思い出アルバムの PDF のジョブ（front docs/planning/memory-album-plan.md §7 のやり方 B・PR 4）。
+    // PDF は S3 の公開しない albums/<album_id>/<job id>.pdf。アルバムの行の pdf_key が今の PDF（ジョブの行を消しても PDF は残る）。
+    // migration: 2026-12-13-00-00-02-add-social-ai-album-jobs-table.js
+    social_ai_album_jobs: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        // アルバム（外部キーにしない。アルバムを消した後も片付けのジョブが album_id を持つ）
+        album_id: {type: 'string', maxlength: 24, nullable: false, index: true},
+        // 頼んだ人（片付けのジョブは null）
+        user_id: {type: 'string', maxlength: 24, nullable: true, index: true},
+        // render（PDF を作る）| cleanup（アルバムを消した後に S3 の albums/<id>/ を消す）
+        action: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'render'},
+        // queued | running | completed | failed | cancelled
+        status: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'queued', index: true},
+        paper: {type: 'string', maxlength: 32, nullable: true},
+        // 頼んだ人の画面の言葉（ja・en・zh）。印刷用のページを同じ言葉で開く（日付・「n ページ」など）
+        locale: {type: 'string', maxlength: 8, nullable: true},
+        // 作るときに固めた、写真の元（JSON の配列: Post の id と、プロジェクトのギャラリーの画像の `gallery:<asset id>`）。
+        // 印刷用のページはこの中の、今も見られるものだけを読む
+        post_ids: {type: 'text', maxlength: 65535, nullable: true},
+        progress: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        pdf_key: {type: 'string', maxlength: 500, nullable: true},
+        page_count: {type: 'integer', nullable: true, unsigned: true},
+        error: {type: 'string', maxlength: 64, nullable: true},
+        attempts: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
+        // 印刷用のページを開く鍵（claim のときに作る。そのジョブだけ・読むだけ・15 分）。ハッシュ（sha256）だけを持つ
+        access_key_hash: {type: 'string', maxlength: 64, nullable: true, index: true},
+        access_key_expires_at: {type: 'dateTime', nullable: true},
+        claim_worker_id: {type: 'string', maxlength: 100, nullable: true},
+        claim_expires_at: {type: 'dateTime', nullable: true},
+        started_at: {type: 'dateTime', nullable: true},
+        finished_at: {type: 'dateTime', nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false}
+    },
+
+    // 思い出アルバムの印刷の依頼（郵送）。front docs/planning/memory-album-plan.md §8・§11 の 2・9（PR 5）。
+    // 頼めるのはアルバムを作った人だけ。見る・状態を変えるのは管理者（頼んだ人は自分の依頼を読むだけ）。
+    // migration: 2026-12-13-00-00-03-add-social-album-print-orders-table.js
+    social_album_print_orders: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        // アルバム（外部キーにしない。アルバムを消しても依頼は残す。題名は album_title に写す）
+        album_id: {type: 'string', maxlength: 24, nullable: false, index: true},
+        album_title: {type: 'string', maxlength: 191, nullable: false},
+        // 頼んだ人（アルバムを作った人）
+        requester_id: {type: 'string', maxlength: 24, nullable: false, index: true},
+        // 依頼のときの PDF（S3 の公開しない albums/<album_id>/<job id>.pdf）。依頼が終わるまで worker は消さない
+        pdf_key: {type: 'string', maxlength: 500, nullable: true},
+        // お届け先（個人の情報。依頼した人と管理者だけが見る。終わってから 90 日で消す）
+        recipient_name: {type: 'string', maxlength: 191, nullable: true},
+        postal_code: {type: 'string', maxlength: 16, nullable: true},
+        address: {type: 'string', maxlength: 500, nullable: true},
+        phone: {type: 'string', maxlength: 32, nullable: true},
+        copies: {type: 'integer', nullable: false, unsigned: true, defaultTo: 1},
+        // received | printing | sent | cancelled
+        status: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'received', index: true},
+        // 頼んだ人の画面の言葉（ja・en・zh。受け付けのメール）
+        locale: {type: 'string', maxlength: 8, nullable: true},
+        // sent / cancelled にした日（ここから 90 日でお届け先を消す）
+        finished_at: {type: 'dateTime', nullable: true},
+        address_deleted_at: {type: 'dateTime', nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false}
     }
 
 };

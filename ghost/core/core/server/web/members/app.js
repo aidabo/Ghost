@@ -13,6 +13,12 @@ const memberGallery = require('../../api/endpoints/member-gallery');
 const memberInvoices = require('../../api/endpoints/member-invoices');
 const contentProducts = require('../../api/endpoints/content-products');
 const memberPostSearch = require('../../api/endpoints/member-post-search');
+const memberPostReads = require('../../api/endpoints/member-post-reads');
+const jichitaiOfficers = require('../../api/endpoints/jichitai-officers');
+const jichitaiMemberFees = require('../../api/endpoints/jichitai-member-fees');
+const jichitaiDonations = require('../../api/endpoints/jichitai-donations');
+const jichitaiSchedule = require('../../api/endpoints/jichitai-schedule');
+const jichitaiEventShifts = require('../../api/endpoints/jichitai-event-shifts');
 const config = require('../../../shared/config');
 const {http} = require('@tryghost/api-framework');
 const api = require('../../api').endpoints;
@@ -70,6 +76,18 @@ module.exports = function setupMembersApp() {
     membersApp.get('/api/gallery', memberGallery.list);
     membersApp.delete('/api/gallery/:id', memberGallery.destroy);
     membersApp.get('/api/invoices', memberInvoices.list);
+    // Post の「読んだ」（会員セッション。何度送っても 1 行）
+    membersApp.post('/api/posts/:post_id/read', bodyParser.json({limit: '1kb'}), memberPostReads.markRead);
+    // 自治会の役員の窓口（未ログインは役職・名前だけ。会員は同意の行だけ電話つき）
+    membersApp.get('/api/jichitai/officers', jichitaiOfficers.publicList);
+    // 会員の「自分の世帯の会費」（会員セッション。ほかの世帯は返さない）
+    membersApp.get('/api/jichitai/fees', jichitaiMemberFees.mine);
+    // 自治会の年間予定（公開の印の行だけ。未ログインでも読める）
+    membersApp.get('/api/jichitai/schedule', jichitaiSchedule.publicSchedule);
+    // 行事の当日表（公開の印の行だけ。役割だけ・氏名なし）
+    membersApp.get('/api/jichitai/events/:post_id/shifts', jichitaiEventShifts.publicList);
+    // 花代（公開の印の行だけ。名前は publish_donor_name の行だけ）
+    membersApp.get('/api/jichitai/donations', jichitaiDonations.publicList);
     membersApp.get('/api/content-products', contentProducts.list);
     membersApp.get('/api/content-products/:slug', contentProducts.read);
     membersApp.post('/api/content-products/:id/checkout', bodyParser.json({limit: '1mb'}), contentProducts.checkout);
@@ -85,6 +103,16 @@ module.exports = function setupMembersApp() {
 
     membersApp.get('/api/integrity-token', middleware.createIntegrityToken);
 
+    // メールの 6 桁のコードで入る（middleware.verifyOTC）。数えるのは IP ごとと otcRef ごと
+    membersApp.post(
+        '/api/verify-otc',
+        bodyParser.json(),
+        middleware.verifyIntegrityToken,
+        shared.middleware.brute.memberOtcVerifyPerIp,
+        shared.middleware.brute.memberOtcVerifyPerRef,
+        middleware.verifyOTC
+    );
+
     // NOTE: this is wrapped in a function to ensure we always go via the getter
     membersApp.post(
         '/api/send-magic-link',
@@ -94,6 +122,8 @@ module.exports = function setupMembersApp() {
         shared.middleware.brute.membersAuthEnumeration,
         // Prevent brute forcing passwords for the same email address
         shared.middleware.brute.membersAuth,
+        // 6 桁つきで送るのは、メールごとに数える（brute.js memberOtcSendPerEmail）
+        shared.middleware.brute.memberOtcSendPerEmail,
         function lazySendMagicLinkMw(req, res, next) {
             return membersService.api.middleware.sendMagicLink(req, res, next);
         }

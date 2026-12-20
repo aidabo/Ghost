@@ -1,13 +1,13 @@
 module.exports = function (data) {
     // Be careful when you indent the email, because whitespaces are visible in emails!
     return `
-Congratulations!
+${data.t('Congratulations!')}
 
-You have a new paid member: "${data.memberData.name}"
+${data.t('You have a new paid member: {{name}}', {name: `"${data.memberData.name}"`})}
 
 ---
 
-Sent to ${data.toEmail} from ${data.siteDomain}.
-If you would no longer like to receive these notifications you can adjust your settings at ${data.staffUrl}.
+${data.t('Sent to {{email}} from {{domain}}.', {email: data.toEmail, domain: data.siteDomain})}
+${data.t('If you would no longer like to receive these notifications you can adjust your settings at {{url}}.', {url: data.staffUrl})}
     `;
 };

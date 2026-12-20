@@ -1,0 +1,154 @@
+{
+  "template_id": "explainer",
+  "template_version": 1,
+  "preset": "math",
+  "aspect": "16:9",
+  "lang": "ja",
+  "voice": {
+    "provider": "qwen",
+    "voice": "Ono Anna",
+    "tempo": 0.9
+  },
+  "scenes": [
+    {
+      "key": "s1",
+      "type": "title",
+      "title": "傾きってなに？",
+      "subtitle": "y = x² で考える",
+      "lines": [
+        {
+          "key": "m1",
+          "text": "坂の急さは、数で表せます。それが「傾き」です。"
+        }
+      ]
+    },
+    {
+      "key": "s2",
+      "type": "graph",
+      "fn": "x^2",
+      "x": [
+        -3,
+        3
+      ],
+      "y": [
+        -1,
+        9
+      ],
+      "grid": true,
+      "draw_at": "m2",
+      "point": {
+        "x": -1,
+        "show_at": "m3",
+        "moves": [
+          {
+            "to": 2,
+            "at": "m4",
+            "seconds": 2
+          },
+          {
+            "to": -2,
+            "at": "m4+2.5",
+            "seconds": 2
+          },
+          {
+            "to": 1,
+            "at": "m5",
+            "seconds": 0.8
+          },
+          {
+            "to": 2,
+            "at": "m5+2.2",
+            "seconds": 0.8
+          }
+        ]
+      },
+      "tangent": {
+        "show_at": "m3"
+      },
+      "readout": {
+        "text": "傾き",
+        "value": "slope",
+        "digits": 1,
+        "at": "m4"
+      },
+      "lines": [
+        {
+          "key": "m2",
+          "text": "y イコール x の 2 乗のグラフを描いてみましょう。お椀のような形の曲線です。"
+        },
+        {
+          "key": "m3",
+          "text": "曲線の上の 1 点で、曲線にそっと触れる直線、接線を引きます。"
+        },
+        {
+          "key": "m4",
+          "text": "点を右へ動かすと、接線はだんだん急になります。左へ動かすと、下がる向きになります。"
+        },
+        {
+          "key": "m5",
+          "text": "x が 1 のとき、傾きは 2。x が 2 のとき、傾きは 4。"
+        }
+      ]
+    },
+    {
+      "key": "s3",
+      "type": "formula",
+      "steps": [
+        {
+          "tex": "\\frac{(x+\\hl{h})^2 - x^2}{\\hl{h}}",
+          "at": "m7"
+        },
+        {
+          "tex": "= \\frac{2x\\hl{h} + \\hl{h}^2}{\\hl{h}}",
+          "at": "m8"
+        },
+        {
+          "tex": "= 2x + \\hl{h}",
+          "at": "m8+3"
+        },
+        {
+          "tex": "\\xrightarrow{\\;h \\to 0\\;} \\boxed{2x}",
+          "at": "m9"
+        }
+      ],
+      "lines": [
+        {
+          "key": "m6",
+          "text": "どうやら、傾きは x の 2 倍になっていそうです。式で確かめましょう。"
+        },
+        {
+          "key": "m7",
+          "text": "x から少しだけ、h 進んだ点までの傾きは、この分数で表せます。"
+        },
+        {
+          "key": "m8",
+          "text": "上を広げると 2xh 足す h の 2 乗。h で割ると 2x 足す h。"
+        },
+        {
+          "key": "m9",
+          "text": "h を 0 に近づけると、残るのは 2x。これが接線の傾きです。"
+        }
+      ]
+    },
+    {
+      "key": "s4",
+      "type": "summary",
+      "items": [
+        {
+          "text": "傾き = 接線の急さ",
+          "at": "m10"
+        },
+        {
+          "text": "y = x² の傾きは 2x",
+          "at": "m10+1.5"
+        }
+      ],
+      "lines": [
+        {
+          "key": "m10",
+          "text": "y = x² の傾きは 2x。点がどこにあっても、この式ですぐ分かります。"
+        }
+      ]
+    }
+  ]
+}

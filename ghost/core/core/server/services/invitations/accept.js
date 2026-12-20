@@ -44,7 +44,10 @@ async function accept(invitation) {
         roles: [invite.toJSON().role_id]
     }, options);
 
-    return invite.destroy(options);
+    // 招待は消さずに「登録済み」（accepted）として残す。招いた人の招待の画面の履歴に出し、
+    // 家族・グループの招待ならそこから 1 回押してグループに足す（jibunsee-react docs/planning/invite-links.md）。
+    // token はもう使えない（受ける・読む口は status: 'sent' だけを見る）
+    return models.Invite.edit({status: 'accepted'}, {...options, id: invite.id});
 }
 
 module.exports = accept;

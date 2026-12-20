@@ -190,6 +190,17 @@ class Users {
                 transacting: frameOptions.transacting
             });
 
+            // tenant-wide background music must not go with the person who uploaded it
+            // (social_media_assets.user_id cascades): hand it to the site owner first.
+            // front docs/planning/explainer-bgm-assets-plan.md §4.
+            const owner = await this.models.User.getOwnerUser({transacting: frameOptions.transacting});
+            if (owner && owner.id !== frameOptions.id) {
+                await this.models.Base.knex('social_media_assets')
+                    .transacting(frameOptions.transacting)
+                    .where({user_id: frameOptions.id, owner_scope: 'bgm'})
+                    .update({user_id: owner.id});
+            }
+
             // delete user
             try {
                 await this.models.ApiKey.destroy({

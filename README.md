@@ -1,6 +1,6 @@
 # Ghost 5.116.2 の fork（aidabo/Ghost）
 
-このシステムの **backend**。Ghost 5.116.2 に、人物・不動産・AI ジョブなどの独自テーブルと API を足した fork。
+このシステムの **backend**。Ghost 5.116.2 に、不動産・AI ジョブなどの独自テーブルと API を足した fork。
 3 つのサービス（familynews・thinkestate・mars-times）が同じこのコードを使う。フロント（`01-ghost-front`）と runner は、ここの Admin / Content API を使う。
 
 ## この文書の内容
@@ -201,9 +201,8 @@ flowchart LR
 | ソーシャル（グループ・コメント・ギャラリー・ページ部品など） | `social_groups`・`social_post_comments`・`social_components`・`social_media_assets` | `social-*.js` |
 | AI（チャット・リマインダー・端末・プロジェクトなど） | `social_ai_conversations`・`social_ai_reminders`・`social_ai_projects` | `social-ai-*.js` |
 | AI ジョブ（runner が処理する） | `social_ai_media_jobs`・`social_ai_chart_jobs`・`social_ai_news_jobs`・`social_ai_dzi_jobs`・`social_ai_content_bundle_jobs` | `social-ai-*-jobs.js` |
-| 人物・家系図 | `persons`・`person_relations`・`person_stories`・`person_media` | `person-*.js` |
 | 不動産（Estate） | `estate_properties`・`estate_inquiries`・`estate_settings`・`estate_dictionary_terms` | `estate-*.js` |
-| 公開コンテンツ・販売 | `publish_posts`・`content_products`・`member_entitlements` | `publish-content*.js`・`content-products*.js` |
+| 販売 | `content_products`・`member_entitlements` | `content-products*.js` |
 | 検索・記事のメディア | `post_search_index`・`post_media` | `posts-search-index*.js`・`member-post-search.js`・`post-media-*.js` |
 
 - テーブルは `ghost/core/core/server/data/schema/schema.js`、追加のマイグレーションは
@@ -282,14 +281,53 @@ yarn knex-migrator migrate   # 手元の DB に当てる。そのあと Ghost �
 
 ## 配布
 
-- `yarn deploy`（= `deploy.sh`）: `.docker/prd.Dockerfile` でイメージ `ghost:<deployVersion>` を作り、
-  `s3://60-legacy/deploy-image/ghost-<version>.tar.gz` に上げる。バージョンは `package.json` の `deployVersion`。
+- テナント別のコマンド（`--tenant` を固定したもの）:
+  - 60-think: `yarn deploy:60think` / `:build:up` / `:go` / `:verify`
+  - thinkestate: `yarn deploy:estate` / `:build:up` / `:go` / `:verify`
+  - 既定（tenant 省略）は 60-think。両方なら `--tenant all`。
+- テナントごとの profile / account は **`deploy-targets.json` の各テナント**に
+  `profile` / `account` として足す（未設定なら `deploy.env` の全体値）。
+
+  ```json
+  "60-think": { "profile": "<aws-profile>", "account": "<12桁>" }
+  ```
+
+  `profile` / `account` は上書きしたいときだけ書く（省略すれば `deploy.env` の全体値）。
+
+  - `deploy-targets.json` は gitignore。初回は `cp deploy-targets.example.json deploy-targets.json`
+  - 配布先は `instanceId` か `tags`（例 `{"System":"60-think","Role":"backend"}`）。
+    `instanceId` が無ければ **running のインスタンスをタグで探す**（1 台に絞れなければ中止）。
+    ASG は使っていないので、インスタンスの入れ替え時も `tags` のままでよい
+  - `workdir` / `ssmParam` は必須
+  - **S3 への upload は全体の `DEPLOY_AWS_PROFILE`、`DEPLOY_AWS_ACCOUNT` が必須**
+  - SSM の更新と account guard はテナントごとの値
+- 本番に触れず設定を確かめるとき: `yarn deploy:estate --dry-run`（tenant ごとの
+  profile / account が出る）
+- `yarn deploy`（all: build → upload → 配布 → verify）: `.docker/prd.Dockerfile` でイメージ
+  `ghost:<deployVersion>` を作り、`s3://60-legacy/deploy-image/ghost-<version>.tar.gz` に上げ、
+  既定テナント（60-think）へ配って確認する。バージョンは `package.json` の `deployVersion`。
+  frontend repo の `yarn deploy` と同じ並び（`--stage all`）。
+  - `yarn deploy:build:up` … build + S3 upload だけ（`deploy.sh`。SSM の version も更新）
+  - `yarn deploy:go` … 配布だけ（S3 の tar を EC2 で `docker load`）
+  - `yarn deploy:verify` … 確認だけ（read-only）
+  - thinkestate は `--tenant thinkestate` を足す（例 `yarn deploy:go --tenant thinkestate`）。
+    既定は 60-think だけ。両方なら `--tenant all`。
+  - **以前の `yarn deploy`（= `bash deploy.sh`、build + upload だけ）は、今の
+    `yarn deploy:build:up`。** 配布まで進むので、実行前に `yarn deploy --dry-run` で
+    何が起きるかを確認できる。配布は `[y/N]` で一度止まる（非対話は `--yes` が必要）。
+  - 実行例:
+    ```bash
+    yarn deploy --dry-run                    # 計画だけ（AWS を呼ばない）
+    yarn deploy:build:up                     # build + upload（配布しない）
+    yarn deploy:go --tenant all              # 両テナントへ配布
+    yarn deploy:go --version <tag>           # tag を明示して配布（rollback など）
+    yarn deploy --tenant thinkestate --yes   # 非対話で all
+    ```
   - 先に本番用の Admin のビルド（`yarn build`）が要る。`yarn dev` のあとの Admin のままだと `deploy.sh` が止まる
     （[docs/operations-docker-admin-build.md](docs/operations-docker-admin-build.md)）。
 - 本番のホストでは `deploy-on-ec2.sh <VERSION>` が、その tar を `docker load` して compose を起動し直す。
-- テナントへ配る `yarn deploy:backend --tenant <60-think|thinkestate>` は
+- テナントごとの環境変数・確認手順は
   [tenant/ghost-backend-deploy.md](https://github.com/aidabo/jibunsee-react/blob/main/docs/tenant/ghost-backend-deploy.md) にある。
-  **このコマンドはまだ main に入っていない**（ブランチ `private/feat/deploy-backend-command`）。
 - mars-times（janabiz）の backend は、フロント側の `yarn deploy:news:backend`（`01-ghost-front`）で配る。
 - 全体の順番（backend → frontend → worker）は [08-deploy.md](https://github.com/aidabo/jibunsee-react/blob/main/docs/development/08-deploy.md)。
 
@@ -305,6 +343,9 @@ yarn knex-migrator migrate   # 手元の DB に当てる。そのあと Ghost �
 
 ## 注意
 
+- `ghost/core/.yalc/@tryghost/*`（`admin-api-schema` など）を直したら、**手元では `yarn install --check-files` をしてから Ghost を再起動する。**
+  version が同じだと yarn は `node_modules` のコピーを入れ替えず、古いスキーマのまま動く（例: タグの `group_id` が検証で黙って落ちる。
+  `test/unit/api/endpoints/utils/validators/input/tags-group-id.test.js` が落ちる）。本番イメージは毎回入れ直すので当たらない。
 - 本番イメージは上流の `ghost:5.116.2-alpine` に、`.docker/prd.Dockerfile` の `COPY` に書いたファイルだけを重ねて作る。
   **`COPY` に無い場所に足したファイルは本番に入らない。** 新しいフォルダやサービスを足したら Dockerfile も直す。
 - 本番の S3 adapter はイメージではなく、ホストの content ボリューム（`/var/lib/ghost/content` に mount）から読まれる。

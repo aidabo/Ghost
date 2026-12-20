@@ -148,6 +148,55 @@ describe('staff-scope', function () {
         assert.equal(staffScope.publishedProjectOrOwnFilter(editorRead, 'u1'), '(user_id:u1,(status:published+(group_id:null,group_id:[0000000000000000000000a1])))');
     });
 
+    it('getProjectVisibility: why a project is in the user\'s projects list (the same rows the list shows)', async function () {
+        const SocialGroup = {
+            findOne: async ({id}) => ({id}),
+            // 'author' and 'contrib' read the family group.
+            canAccessGroup: async (group, userId, permission) => permission === 'read' && group.id === FAM && ['author', 'contrib'].includes(userId)
+        };
+        const scope = loadWith(helperPath, {User, SocialGroup, Base: {knex: publicGroupsKnex}});
+        const project = fields => ({user_id: 'editor-b', group_id: null, status: 'draft', ...fields});
+        const table = [
+            ['own draft', 'editor', project({user_id: 'editor'}), 'own'],
+            ['own project in a group the owner left', 'editor', project({user_id: 'editor', group_id: FAM}), 'own'],
+            ['family group project, read member', 'author', project({group_id: FAM}), 'group'],
+            ['published shared newsroom project only', 'author', project({status: 'published'}), 'published'],
+            ['published public group project only', 'contrib', project({status: 'published', group_id: PUB}), 'published'],
+            ['Super Editor on a draft newsroom project', 'se', project({}), 'admin'],
+            ['Super Editor on a family group project it is not in', 'se', project({group_id: FAM}), null],
+            ['admin on anything', 'admin', project({group_id: FAM}), 'admin'],
+            ['someone else\'s draft', 'author', project({}), null],
+            ['family group project, not a member', 'editor', project({group_id: FAM, status: 'published'}), null],
+            ['no user', null, project({status: 'published'}), null]
+        ];
+        for (const [label, userId, row, expected] of table) {
+            assert.equal(await scope.getProjectVisibility(userId, row), expected, label);
+        }
+        assert.equal(await scope.isEditorOrAbove('editor'), true);
+        assert.equal(await scope.isEditorOrAbove('se'), true);
+        assert.equal(await scope.isEditorOrAbove('owner'), true);
+        assert.equal(await scope.isEditorOrAbove('author'), false);
+        assert.equal(await scope.isEditorOrAbove('contrib'), false);
+        assert.equal(await scope.isEditorOrAbove(null), false);
+        // isOwnerOrAdmin は Owner / Administrator（legacy Admin も）だけ。Super Editor は不可（ひな型は下の isReceiptTemplateAdmin）
+        assert.equal(await scope.isOwnerOrAdmin('owner'), true);
+        assert.equal(await scope.isOwnerOrAdmin('admin'), true);
+        assert.equal(await scope.isOwnerOrAdmin('legacy'), true);
+        assert.equal(await scope.isOwnerOrAdmin('se'), false);
+        assert.equal(await scope.isOwnerOrAdmin('se-admin'), true);
+        assert.equal(await scope.isOwnerOrAdmin('editor'), false);
+        assert.equal(await scope.isOwnerOrAdmin(null), false);
+        // 領収書のひな型を変えられるのは Owner / Administrator（legacy Admin も）/ Super Editor（2026-12-05）。Editor は不可
+        assert.equal(await scope.isReceiptTemplateAdmin('owner'), true);
+        assert.equal(await scope.isReceiptTemplateAdmin('admin'), true);
+        assert.equal(await scope.isReceiptTemplateAdmin('legacy'), true);
+        assert.equal(await scope.isReceiptTemplateAdmin('se'), true);
+        assert.equal(await scope.isReceiptTemplateAdmin('se-admin'), true);
+        assert.equal(await scope.isReceiptTemplateAdmin('editor'), false);
+        assert.equal(await scope.isReceiptTemplateAdmin('author'), false);
+        assert.equal(await scope.isReceiptTemplateAdmin(null), false);
+    });
+
     it('builds an NQL scope a caller filter cannot widen', function () {
         const db = knex({client: 'mysql2'});
         const sql = filter => nql(filter).querySQL(db('t')).toString();
@@ -202,7 +251,8 @@ describe('Super Editor scope on knex-backed listings', function () {
         SocialGroup: {
             findOne: async ({id}) => ({id, get: () => 'active'}),
             // Only 'editor' is a member of the family group.
-            canAccessGroup: async (group, userId) => userId === 'editor' && String(group.id).toLowerCase() === FAM
+            canAccessGroup: async (group, userId) => userId === 'editor' && String(group.id).toLowerCase() === FAM,
+            ensureMediaFolderAlias: async () => 'alias'
         },
         SocialGroupMember: {
             canEditGroupContent: async ({authorId, userId}) => authorId === userId || ['owner', 'admin'].includes(userId)
@@ -229,9 +279,9 @@ describe('Super Editor scope on knex-backed listings', function () {
         await database.schema.createTable('social_media_assets', (table) => {
             table.string('id').primary();
             [
-                'storage_key', 'storage_url', 'thumbnail_url', 'thumbnail_storage_key', 'original_filename',
+                'storage_key', 'storage_url', 'thumbnail_url', 'thumbnail_storage_key', 'original_filename', 'display_name',
                 'asset_type', 'owner_scope', 'user_id', 'group_id', 'job_id', 'dzi_job_id', 'chart_job_id',
-                'content_bundle_job_id', 'news_job_id', 'project_id', 'social_chart_id', 'tag_id',
+                'content_bundle_job_id', 'news_job_id', 'video_job_id', 'project_id', 'social_chart_id', 'tag_id',
                 'created_at', 'updated_at'
             ].forEach(column => table.string(column));
         });
@@ -247,6 +297,9 @@ describe('Super Editor scope on knex-backed listings', function () {
         await database.schema.createTable('social_ai_news_job_media', (table) => {
             ['media_id', 'news_job_id', 'role', 'post_id'].forEach(column => table.string(column));
         });
+        await database.schema.createTable('social_ai_video_job_media', (table) => {
+            ['media_id', 'video_job_id', 'role', 'item_key'].forEach(column => table.string(column));
+        });
         await database.schema.createTable('estate_property_media', table => table.string('media_id'));
         await database.schema.createTable('social_groups', (table) => {
             table.string('id').primary();
@@ -260,7 +313,7 @@ describe('Super Editor scope on knex-backed listings', function () {
         ]);
         for (const name of [
             'social_ai_chart_jobs', 'social_ai_content_bundle_jobs', 'social_ai_media_jobs', 'social_ai_dzi_jobs',
-            'social_ai_projects', 'social_charts'
+            'social_ai_projects', 'social_charts', 'social_ai_video_jobs'
         ]) {
             await database.schema.createTable(name, (table) => {
                 table.string('id').primary();
@@ -343,7 +396,7 @@ describe('Super Editor scope on knex-backed listings', function () {
             {id: 'a-family-row', storage_key: 'k3', owner_scope: 'chart_jobs', group_id: FAM, created_at: '2000-01-01 00:00:03'},
             {id: 'u-other', storage_key: 'k4', owner_scope: 'user', user_id: 'editor', created_at: '2000-01-01 00:00:04'},
             {id: 'u-other-family', storage_key: 'k5', owner_scope: 'user', user_id: 'editor', group_id: FAM, created_at: '2000-01-01 00:00:05'},
-            {id: 'u-own', storage_key: 'k6', owner_scope: 'user', user_id: 'se', created_at: '2000-01-01 00:00:06'},
+            {id: 'u-own', storage_key: 'k6', owner_scope: 'user', user_id: 'se', original_filename: 'voice-1.webm', display_name: '母の話', created_at: '2000-01-01 00:00:06'},
             {id: 'a-pub-job', storage_key: 'k7', owner_scope: 'chart_jobs', chart_job_id: 'cj-pub', created_at: '2000-01-01 00:00:07'},
             {id: 'a-pub-row', storage_key: 'k8', owner_scope: 'chart_jobs', group_id: PUB, created_at: '2000-01-01 00:00:08'},
             {id: 'a-pub-row-family-job', storage_key: 'k9', owner_scope: 'chart_jobs', group_id: PUB, chart_job_id: 'cj-family', created_at: '2000-01-01 00:00:09'},
@@ -354,7 +407,10 @@ describe('Super Editor scope on knex-backed listings', function () {
             {id: 'a-dzi-family-project', storage_key: 'k12', owner_scope: 'chart_jobs', dzi_job_id: 'dz-open', created_at: '2000-01-01 00:00:12'},
             {id: 'a-junction-family', storage_key: 'k13', owner_scope: 'chart_jobs', created_at: '2000-01-01 00:00:13'},
             // F9: an archived public group is not a newsroom group.
-            {id: 'a-archived-pub', storage_key: 'k14', owner_scope: 'chart_jobs', chart_job_id: 'cj-archived-pub', created_at: '2000-01-01 00:00:14'}
+            {id: 'a-archived-pub', storage_key: 'k14', owner_scope: 'chart_jobs', chart_job_id: 'cj-archived-pub', created_at: '2000-01-01 00:00:14'},
+            // family group uploads (owner_scope group): one by the viewer, one by someone else
+            {id: 'g-own', storage_key: 'gallery/groups/f/voice-1.webm', owner_scope: 'group', group_id: FAM, user_id: 'editor', created_at: '2000-01-01 00:00:15'},
+            {id: 'g-other', storage_key: 'gallery/groups/f/photo.jpg', owner_scope: 'group', group_id: FAM, user_id: 'owner', created_at: '2000-01-01 00:00:16'}
         ]);
         await database('social_ai_news_jobs').insert([
             {id: 'n-open', user_id: 'editor', group_id: null, status: 'queued', updated_at: '2000-01-01 00:00:01'},
@@ -400,6 +456,27 @@ describe('Super Editor scope on knex-backed listings', function () {
         it('user gallery: Super Editor sees every no-group / public-group upload, others only their own no-group ones', async function () {
             assert.deepEqual(ids(await gallery.user.query(userFrame('se'))), ['u-other', 'u-other-pub', 'u-own']);
             assert.deepEqual(ids(await gallery.user.query(userFrame('editor'))), ['u-other']);
+        });
+
+        it('lists show the display name first, keep the uploaded file name, and say who may rename (the uploader)', async function () {
+            const items = (await gallery.user.query(userFrame('se'))).data;
+            const own = items.find(item => item.id === 'u-own');
+            assert.equal(own.name, '母の話');
+            assert.equal(own.display_name, '母の話');
+            assert.equal(own.original_filename, 'voice-1.webm');
+            assert.equal(own.can_rename, true);
+            // someone else's upload: visible to Super Editor, but not renamable by them
+            assert.equal(items.find(item => item.id === 'u-other').can_rename, false);
+        });
+
+        it('group gallery also says who may rename (the viewer\'s own upload only), and names fall back to the key', async function () {
+            const result = await gallery.group.query({options: {context: {user: 'editor'}}, data: {id: FAM}});
+            const byId = Object.fromEntries(result.data.map(item => [item.id, item]));
+            assert.deepEqual(Object.keys(byId).sort(), ['g-other', 'g-own']);
+            assert.equal(byId['g-own'].can_rename, true);
+            assert.equal(byId['g-other'].can_rename, false);
+            // no display name, no original file name: the last part of the key
+            assert.equal(byId['g-own'].name, 'voice-1.webm');
         });
     });
 
@@ -514,8 +591,9 @@ describe('Super Editor scope on knex-backed listings', function () {
             // Upper-case id is accepted and lower-cased (R5).
             const {options} = await browse(chartJobs, 'editor', {group_id: FAM.toUpperCase()});
             assert.equal(matches(options.filter, famRow), true);
-            // Without group_id, DZI / media listings are left as they are today.
-            assert.equal((await browse(dzi, 'editor')).options.filter, undefined);
+            // Without group_id, DZI / media listings are left as they are today
+            // (DZI only hides the album zoom jobs: memory-album-plan §13).
+            assert.equal((await browse(dzi, 'editor')).options.filter, 'album_id:null');
             assert.equal((await browse(media, 'editor')).options.filter, undefined);
         });
 

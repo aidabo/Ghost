@@ -27,6 +27,10 @@ const notImplemented = function notImplemented(req, res, next) {
     const allowlisted = {
         site: ['GET'],
         posts: ['GET', 'PUT', 'DELETE', 'POST'],
+        // Post の既読の集計（人数だけ）。統合キー（custom integration）でも GET できる。
+        // 注意: 許可は `post-reads` という範囲で効く。今後 /post-reads/... に GET を足すと、
+        // 統合キーからも自動で呼べる（人の情報を返す GET を足すときは、ここを見直す）
+        'post-reads': ['GET'],
         pages: ['GET', 'PUT', 'DELETE', 'POST'],
         images: ['POST'],
         webhooks: ['POST', 'PUT', 'DELETE'],
@@ -35,7 +39,8 @@ const notImplemented = function notImplemented(req, res, next) {
         labels: ['GET', 'PUT', 'DELETE', 'POST'],
         users: ['GET'],
         roles: ['GET'],
-        invites: ['POST'],
+        // GET: front のサーバーが招待の画面の履歴を読む（front の /api/invites/mine は、ログインしている人が送った招待だけに絞る）
+        invites: ['POST', 'GET'],
         themes: ['POST', 'PUT'],
         members: ['GET', 'PUT', 'DELETE', 'POST'],
         tiers: ['GET', 'PUT', 'POST'],
@@ -50,18 +55,7 @@ const notImplemented = function notImplemented(req, res, next) {
         settings: ['GET'],
         oembed: ['GET'],
         social: ['GET', 'POST', 'DELETE', 'PUT'],
-        publish: ['GET', 'POST', 'PUT', 'DELETE'],
-        // person: ['GET', 'POST', 'PUT', 'DELETE'],
-        // // 'person-stories': ['GET', 'POST', 'PUT', 'DELETE'],
-        // // 'person-graph': ['POST'],
-        // persons: ['GET', 'POST', 'PUT', 'DELETE'],
-        // 'person-roles': ['GET', 'POST', 'PUT', 'DELETE'],
-        // 'person-life-events': ['GET', 'POST', 'PUT', 'DELETE'],
-        // 'person-story-series': ['GET', 'POST', 'PUT', 'DELETE'],
-        // 'person-story-episodes': ['GET', 'POST', 'PUT', 'DELETE'],
-        // 'person-relations': ['GET', 'POST', 'PUT', 'DELETE'],
-        // 'person-post-relations': ['GET', 'POST', 'PUT', 'DELETE'],
-        // 'person-gallery-assets': ['GET', 'POST', 'PUT', 'DELETE']
+        publish: ['GET', 'POST', 'PUT', 'DELETE']
     };
 
     const match = req.url.match(/^\/([\w-]+)\/?/);

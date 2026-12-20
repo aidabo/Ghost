@@ -227,6 +227,27 @@ describe('MemberRepository', function () {
 
             MemberSubscribeEvent.add.calledTwice.should.be.true();
         });
+
+        it('keeps the screen language (locale) when updating a member', async function () {
+            // 画面の言葉（docs/mail-user-locale.md）。メールの言葉に使う
+            const repo = new MemberRepository({
+                Member,
+                MemberProductEvent,
+                productRepository,
+                stripeAPIService,
+                MemberSubscribeEventModel: MemberSubscribeEvent,
+                OfferRedemption: mockOfferRedemption
+            });
+
+            await repo.update({name: 'Alice', locale: 'ja'}, {
+                transacting: {executionPromise: Promise.resolve()},
+                context: {}
+            });
+
+            assert.equal(Member.edit.callCount, 1);
+            assert.equal(Member.edit.firstCall.args[0].locale, 'ja');
+            assert.equal(Member.edit.firstCall.args[0].name, 'Alice');
+        });
     });
 
     describe('linkSubscription', function (){

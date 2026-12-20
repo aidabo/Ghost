@@ -16,7 +16,14 @@ const nql = require('@tryghost/nql');
 const models = require('../../../models');
 
 const SYSTEM_ADMIN_ROLES = new Set(['Owner', 'Administrator', 'Admin']);
+// 領収書のひな型は Super Editor も変えられる（2026-12-05 の決定）
+const RECEIPT_TEMPLATE_ADMIN_ROLES = new Set([...SYSTEM_ADMIN_ROLES, 'Super Editor']);
+// イベント（event- のタグ）を管理できる人。アルバムを載せる（event_published）・ほかの人のアルバムも見る・直す（memory-album-plan §9・§11 の 5）
+const EVENT_MANAGER_ROLES = new Set([...SYSTEM_ADMIN_ROLES, 'Super Editor']);
+// イベントのアルバムを作れる人（Author 以上。イベントへの投稿と同じ。2026-12-13 の決め）。作った人は自分のを見る・直す・消せる
+const EVENT_ALBUM_MAKER_ROLES = new Set([...EVENT_MANAGER_ROLES, 'Editor', 'Author']);
 const NO_GROUP_READER_ROLES = new Set(['Super Editor']);
+const EDITOR_OR_ABOVE_ROLES = new Set(['Editor', 'Super Editor', 'Owner', 'Administrator', 'Admin']);
 const PUBLIC_GROUP_TYPE = 'public';
 
 const NO_SCOPE = Object.freeze({isSystemAdmin: false, isNoGroupReader: false, publicGroupIds: Object.freeze([])});
@@ -136,6 +143,87 @@ const isNewsroomJob = async (job, publicGroupIds = []) => {
     return !project || isNewsroomRow(project, publicGroupIds);
 };
 
+// Why a project is in the user's projects list (GET /social/ai/projects/ and the group listing), or null when it is
+// not: 'admin' (system admin, or a Super Editor on a newsroom project), 'own', 'group' (read member of the
+// project's group) or 'published' (only as a published shared newsroom project). `project` is a row or model with
+// user_id, group_id and status.
+const getProjectVisibility = async (userId, project) => {
+    if (!userId || !project) {
+        return null;
+    }
+    const scope = await getNewsroomReadScope(userId);
+    if (!scope) {
+        return null;
+    }
+    if (scope.isSystemAdmin) {
+        return 'admin';
+    }
+    if (String(getField(project, 'user_id') || '') === String(userId)) {
+        return 'own';
+    }
+    if (bypassesRowCheck(scope, project)) {
+        return 'admin';
+    }
+    const groupId = getGroupId(project);
+    if (groupId) {
+        // @ts-ignore
+        const group = await models.SocialGroup.findOne({id: groupId});
+        // @ts-ignore
+        if (group && await models.SocialGroup.canAccessGroup(group, userId, 'read')) {
+            return 'group';
+        }
+    }
+    if (canReadPublishedProject(scope, project)) {
+        return 'published';
+    }
+    return null;
+};
+
+// Editor or above: Editor, Super Editor, Administrator, Owner (and the legacy 'Admin').
+const isEditorOrAbove = async (userId) => {
+    if (!userId) {
+        return false;
+    }
+    // @ts-ignore
+    const user = await models.User.findOne({id: userId}, {withRelated: ['roles']});
+    return Boolean(user && (user.related('roles')?.models || []).some(role => EDITOR_OR_ABOVE_ROLES.has(role.get('name'))));
+};
+
+// Owner / Administrator only (and the legacy 'Admin').
+const isOwnerOrAdmin = async (userId) => {
+    if (!userId) {
+        return false;
+    }
+    // @ts-ignore
+    const user = await models.User.findOne({id: userId}, {withRelated: ['roles']});
+    return Boolean(user && (user.related('roles')?.models || []).some(role => SYSTEM_ADMIN_ROLES.has(role.get('name'))));
+};
+
+// 領収書のひな型を変えられる人（Owner / Administrator / Super Editor。2026-12-05 の決定）。
+const isReceiptTemplateAdmin = async (userId) => {
+    if (!userId) {
+        return false;
+    }
+    // @ts-ignore
+    const user = await models.User.findOne({id: userId}, {withRelated: ['roles']});
+    return Boolean(user && (user.related('roles')?.models || []).some(role => RECEIPT_TEMPLATE_ADMIN_ROLES.has(role.get('name'))));
+};
+
+const hasAnyRole = async (userId, roles) => {
+    if (!userId) {
+        return false;
+    }
+    // @ts-ignore
+    const user = await models.User.findOne({id: userId}, {withRelated: ['roles']});
+    return Boolean(user && (user.related('roles')?.models || []).some(role => roles.has(role.get('name'))));
+};
+
+// イベントを管理できる人（Owner / Administrator / Admin / Super Editor）。
+const isEventManager = userId => hasAnyRole(userId, EVENT_MANAGER_ROLES);
+
+// イベントのアルバムを作れる人（Author 以上）。
+const canMakeEventAlbum = userId => hasAnyRole(userId, EVENT_ALBUM_MAKER_ROLES);
+
 // Projects whose jobs a Super Editor must not list (non-public groups).
 const loadNonNewsroomProjectIds = async (scope) => {
     const query = models.Base.knex('social_ai_projects').whereNotNull('group_id');
@@ -200,6 +288,7 @@ const ASSET_GROUP_LINKS = [
     ['social_ai_dzi_jobs', 'job_id', false],
     ['social_ai_dzi_jobs', 'dzi_job_id', false],
     ['social_ai_news_jobs', 'news_job_id', true],
+    ['social_ai_video_jobs', 'video_job_id', true],
     ['social_ai_projects', 'project_id', false],
     ['social_charts', 'social_chart_id', false]
 ];
@@ -207,7 +296,8 @@ const ASSET_GROUP_LINKS = [
 // Junction tables that attach an asset to a job without a column on the asset.
 const ASSET_JOB_JUNCTIONS = [
     ['social_ai_chart_job_media', 'chart_job_id', 'social_ai_chart_jobs'],
-    ['social_ai_news_job_media', 'news_job_id', 'social_ai_news_jobs']
+    ['social_ai_news_job_media', 'news_job_id', 'social_ai_news_jobs'],
+    ['social_ai_video_job_media', 'video_job_id', 'social_ai_video_jobs']
 ];
 
 // Gallery (social_media_assets AS sma): a Super Editor (no-group reader) sees
@@ -341,6 +431,12 @@ module.exports = {
     canManageAsNewsroomEditor,
     canManageJobAsNewsroomEditor,
     getNewsroomReadScope,
+    getProjectVisibility,
+    isEditorOrAbove,
+    isOwnerOrAdmin,
+    isReceiptTemplateAdmin,
+    isEventManager,
+    canMakeEventAlbum,
     isNewsroomJob,
     loadProject,
     loadNonNewsroomProjectIds,

@@ -5,8 +5,14 @@ const errors = require('@tryghost/errors');
 const ObjectId = require('bson-objectid').default;
 const storage = require('../../adapters/storage');
 const models = require('../../models');
+const {loadChartPeople} = require('./utils/chart-people');
 const socialMediaAssets = require('./utils/social-media-assets');
 const staffScope = require('./utils/staff-scope');
+const bgmTracks = require('./utils/bgm-tracks');
+const permissionsService = require('../../services/permissions');
+const galleryKeyScope = require('./utils/gallery-key-scope');
+const {isAdminUser, canRenameAsset, canRetagAsset} = require('./utils/asset-write-access');
+const {orWhereJobOwnerScopes, whereOwnedBy, orWhereMadeForProject, whereInProject} = require('./utils/project-gallery-scope');
 
 const messages = {
     userRequired: 'No login user authentication, can not read gallery in this scope.',
@@ -34,13 +40,24 @@ const messages = {
     assetIdRequired: '`id` is required.',
     assetRowNotFound: 'Gallery asset not found: {id}.',
     noAssetPermission: 'You are not allowed to delete this gallery asset.',
+    noRenamePermission: 'Only the person who added this file can change its name.',
+    noTagPermission: 'You are not allowed to change the tag of this gallery file.',
+    noSyncPostPermission: 'You are not allowed to edit this post.',
+    displayNameTooLong: '`display_name` must be 200 characters or fewer.',
+    displayNameRequired: '`display_name` is required (send "" or null to clear it).',
     selectedBroadcastAsset: 'This gallery asset is selected for a virtual broadcast. Clear the broadcast selection before deleting it.',
     projectRequired: '`project_id` is required.',
     projectNotFound: 'Project not found: {projectId}.',
     noProjectPermission: 'You are not allowed to access this project gallery.',
     jobIdRequired: '`job_id` is required.',
     jobNotFound: 'Chart job not found: {jobId}.',
-    noJobPermission: 'You are not allowed to access this chart job gallery.'
+    noJobPermission: 'You are not allowed to access this job\'s gallery.',
+    invalidPathId: '`{name}` may only contain letters, digits, "-" and "_".',
+    storageNoScope: 'Configured storage adapter cannot place gallery uploads (no getTargetDir).',
+    keyOutOfScope: '`{field}` must be a file under {prefixes} (the area presign hands out for these values).',
+    keyBusy: 'Another upload is finishing with this storage key. Try again.',
+    keyUrlMismatch: '`{keyField}` and `{urlField}` must point at the same file of the media store.',
+    keyOwnedElsewhere: 'Another gallery asset already uses this storage key; it is not yours to overwrite.'
 };
 
 const TYPE_ALL = 'all';
@@ -52,9 +69,25 @@ const TYPE_FILE = 'file';
 const getCurrentUserId = frame => frame.options?.context?.user || null;
 const {getIntegrationId: getCurrentIntegrationId} = require('./utils/integration-context');
 
-// System admin (Owner / Administrator / Admin). Super Editor is not: it only
-// widens the gallery listings below (isNoGroupReader), writes as a normal user.
-const isAdminUser = async userId => (await staffScope.getStaffScope(userId)).isSystemAdmin;
+// isAdminUser (utils/asset-write-access): system admin (Owner / Administrator / Admin). Super Editor is not:
+// it only widens the gallery listings below (isNoGroupReader), writes as a normal user.
+
+// A project / chart job the caller may add files to (copy-to-project / copy-to-job): the caller's own row
+// (row.user_id), or a row of a group the caller may write (canAccessGroup 'write': an active member of an active
+// group, or an admin of a group that is not archived). A member who may only read the group, a group the caller
+// is not in, and a group that no longer exists are refused. Same rule as the content-bundle link-assets.
+const canWriteOwnOrGroupRow = async (row, userId) => {
+    if (String(row.user_id || '') === String(userId)) {
+        return true;
+    }
+    if (!row.group_id) {
+        return false;
+    }
+    // @ts-ignore
+    const group = await models.SocialGroup.findOne({id: row.group_id});
+    // @ts-ignore
+    return Boolean(group && await models.SocialGroup.canAccessGroup(group, userId, 'write'));
+};
 
 const assertCanReadRow = async ({frame, row}) => {
     const currentUserId = getCurrentUserId(frame);
@@ -349,20 +382,87 @@ const getFrameValue = (frame, key) => {
     return row?.[key] || body[key] || frame.options?.[key] || null;
 };
 
-const getSyncUrls = (frame, post) => {
-    const payloadUrls = getFrameValue(frame, 'urls');
-    if (Array.isArray(payloadUrls) && payloadUrls.length > 0) {
-        return payloadUrls.filter(url => typeof url === 'string');
+// store.urlToPath, but a URL it does not serve is null: LocalStorageBase throws for a URL on its host outside the
+// media area (an <a href> in the html), which must not turn sync-tags into a 500.
+const safeUrlToPath = (store, url) => {
+    try {
+        return store.urlToPath(url) || null;
+    } catch (err) {
+        return null;
     }
+};
 
+// A URL of the media store as its storage key, for comparing a URL of the body with one of the post:
+// `&amp;` of the html and percent-encoding do not change the key. null when the URL is not on the store.
+const toComparableKey = (store, url) => {
+    if (typeof url !== 'string' || typeof store.urlToPath !== 'function') {
+        return null;
+    }
+    const value = url.replace(/&amp;/gi, '&');
+    if (!value.startsWith(store.host)) {
+        return null;
+    }
+    const key = safeUrlToPath(store, value);
+    return key ? (decodeKey(key) || key) : null;
+};
+
+// The post's own URLs (feature_image, html, lexical). urls in the body only narrow them, matched by storage key:
+// a URL that is not in the post is dropped (droppedUrlCount), so sync-tags never makes or retags a row for a file
+// the post does not show.
+const getSyncUrls = (frame, post, store) => {
     const urls = new Set();
     if (post.get('feature_image')) {
         urls.add(post.get('feature_image'));
     }
 
-    extractUrlsFromHtml(post.get('html')).forEach(url => urls.add(url));
+    extractUrlsFromHtml(post.get('html')).forEach(url => urls.add(url.replace(/&amp;/gi, '&')));
     extractUrlsFromLexical(post.get('lexical')).forEach(url => urls.add(url));
-    return Array.from(urls);
+
+    const payloadUrls = getFrameValue(frame, 'urls');
+    if (!Array.isArray(payloadUrls) || payloadUrls.length === 0) {
+        return {urls: Array.from(urls), droppedUrlCount: 0};
+    }
+    const postUrlByKey = new Map();
+    urls.forEach((url) => {
+        const key = toComparableKey(store, url);
+        if (key && !postUrlByKey.has(key)) {
+            postUrlByKey.set(key, url);
+        }
+    });
+    const kept = new Set();
+    let droppedUrlCount = 0;
+    payloadUrls.forEach((url) => {
+        const key = toComparableKey(store, url);
+        if (key && postUrlByKey.has(key)) {
+            kept.add(postUrlByKey.get(key));
+        } else {
+            droppedUrlCount += 1;
+        }
+    });
+    return {urls: Array.from(kept), droppedUrlCount};
+};
+
+// A row may be stored under the percent-encoded or the decoded spelling of its key (finalize keeps the key of the
+// URL the client sent; a post may show the other spelling). Look under both so sync-tags never makes a second row.
+const keySpellings = (key) => {
+    const decoded = decodeKey(key) || key;
+    let encoded = decoded;
+    try {
+        encoded = encodeURI(decoded);
+    } catch (err) {
+        encoded = decoded;
+    }
+    return Array.from(new Set([key, decoded, encoded]));
+};
+
+const findRowBySpellings = async (knex, key, columns) => {
+    for (const spelling of keySpellings(key)) {
+        const row = await socialMediaAssets.findAssetRowByStorageKey(knex, spelling, columns);
+        if (row) {
+            return row;
+        }
+    }
+    return null;
 };
 
 const getPrimaryTag = (post) => {
@@ -394,6 +494,14 @@ const assertCanSyncPost = async (frame, post) => {
 
     const groupId = post.get('group_id');
     if (!groupId) {
+        // outside a group: whoever Ghost lets edit the post (its author, editors, admins)
+        try {
+            await permissionsService.canThis(frame.options.context).edit.post(post.id);
+        } catch (err) {
+            throw new errors.NoPermissionError({
+                message: tpl(messages.noSyncPostPermission)
+            });
+        }
         return;
     }
 
@@ -429,7 +537,7 @@ const syncAssetsFromPost = async (frame) => {
     // @ts-ignore
     const post = await models.Post.findOne({ id: postId }, {
         context: { internal: true },
-        withRelated: ['tags']
+        withRelated: ['tags', 'authors']
     });
 
     if (!post) {
@@ -441,8 +549,9 @@ const syncAssetsFromPost = async (frame) => {
     await assertCanSyncPost(frame, post);
 
     const selectedTag = mode === 'primary' ? getPrimaryTag(post) : null;
-    const urls = getSyncUrls(frame, post);
+    const {urls, droppedUrlCount} = getSyncUrls(frame, post, mediaStore);
     const keyToUrl = new Map();
+    const seenFiles = new Set();
     urls.forEach((url) => {
         if (typeof url !== 'string') {
             return;
@@ -453,9 +562,13 @@ const syncAssetsFromPost = async (frame) => {
         if (typeof mediaStore.urlToPath !== 'function') {
             return;
         }
-        const key = mediaStore.urlToPath(url);
-        if (key) {
+        const key = safeUrlToPath(mediaStore, url);
+        const sameFile = toComparableKey(mediaStore, url);
+        if (key && !(sameFile && seenFiles.has(sameFile))) {
             keyToUrl.set(key, url);
+            if (sameFile) {
+                seenFiles.add(sameFile);
+            }
         }
     });
 
@@ -465,8 +578,40 @@ const syncAssetsFromPost = async (frame) => {
 
     let updated = 0;
     let inserted = 0;
+    let skipped = 0;
+    let outOfArea = 0;
+    const callerId = frame.options?.context?.user;
+    // the post's authors: created_by and everyone in its authors
+    const authorIds = new Set([post.get('created_by'), ...(post.related('authors')?.toJSON?.() || []).map(author => author?.id)]
+        .filter(Boolean).map(String));
+    // A URL with no row becomes a row only when its key is in the post author's own area or the post's group's area
+    // (the areas presign / finalize hand out for them, same check as finalize): a key of someone else's area written
+    // into the post must not become a row that the author owns.
+    // An area whose alias cannot be read (deleted user or group) is not added: an empty alias must never widen the prefix.
+    let newRowAreas = null;
+    const getNewRowAreas = async () => {
+        if (newRowAreas) {
+            return newRowAreas;
+        }
+        const root = galleryKeyScope.mediaRootOf(mediaStore);
+        newRowAreas = [];
+        // every author of the post (created_by and the co-authors of posts_authors) has an own area
+        for (const id of authorIds) {
+            // @ts-ignore
+            const userAlias = await models.User.ensureMediaFolderAlias(id);
+            if (userAlias) {
+                newRowAreas.push({prefix: galleryKeyScope.buildAreaPrefix(root, 'gallery', 'users', userAlias), ownerScope: 'user', userId: id, groupId: null});
+            }
+        }
+        // @ts-ignore
+        const groupAlias = post.get('group_id') ? await models.SocialGroup.ensureMediaFolderAlias(post.get('group_id')) : null;
+        if (groupAlias) {
+            newRowAreas.push({prefix: galleryKeyScope.buildAreaPrefix(root, 'gallery', 'groups', groupAlias), ownerScope: 'group', userId: null, groupId: post.get('group_id')});
+        }
+        return newRowAreas;
+    };
     for (const key of keys) {
-        const existing = await socialMediaAssets.findAssetRowByStorageKey(knex, key, ['id']);
+        const existing = await findRowBySpellings(knex, key, ['id', 'user_id', 'group_id', 'chart_job_id']);
         const patch = {
             tag_id: selectedTag?.id || null,
             tag_slug: selectedTag?.slug || null,
@@ -474,8 +619,22 @@ const syncAssetsFromPost = async (frame) => {
         };
 
         if (existing) {
+            // only rows the caller may retag, or the post author's own: someone else's file shown in the post keeps its tag
+            const writable = authorIds.has(String(existing.user_id || '')) ||
+                await canRetagAsset(knex, existing, callerId);
+            if (!writable) {
+                skipped += 1;
+                continue;
+            }
             await knex('social_media_assets').where({ id: existing.id }).update(patch);
             updated += 1;
+            continue;
+        }
+
+        const decodedKey = decodeKey(key);
+        const area = decodedKey && (await getNewRowAreas()).find(a => galleryKeyScope.isKeyInAreas(key, [a.prefix]) && galleryKeyScope.isKeyInAreas(decodedKey, [a.prefix]));
+        if (!area) {
+            outOfArea += 1;
             continue;
         }
 
@@ -485,9 +644,9 @@ const syncAssetsFromPost = async (frame) => {
             storage_key_hash: socialMediaAssets.buildStorageKeyHash(key),
             storage_url: keyToUrl.get(key),
             asset_type: inferAssetTypeByKey(key),
-            owner_scope: post.get('group_id') ? 'group' : 'user',
-            user_id: post.get('created_by') || frame.options?.context?.user || null,
-            group_id: post.get('group_id') || null,
+            owner_scope: area.ownerScope,
+            user_id: area.userId || post.get('created_by') || frame.options?.context?.user || null,
+            group_id: area.groupId,
             tag_id: selectedTag?.id || null,
             tag_slug: selectedTag?.slug || null,
             created_at: now,
@@ -513,6 +672,9 @@ const syncAssetsFromPost = async (frame) => {
             synced_count: keys.length,
             updated_count: updated,
             inserted_count: inserted,
+            skipped_count: skipped,
+            dropped_url_count: droppedUrlCount,
+            out_of_area_count: outOfArea,
             category: selectedTag?.name || null,
             category_slug: selectedTag?.slug || null,
             mode
@@ -718,7 +880,53 @@ const listByPrefix = async (store, prefix, limit, nextCursor, type) => {
     };
 };
 
-const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, newsJobId, projectId, limit, nextCursor, type, orderBy, newsroomScope = null }) => {
+// The name lists show: the display name (alias) first, then the uploaded file name, then the last part of the key.
+const galleryItemName = row => String(row.display_name || '').trim() ||
+    String(row.original_filename || '').trim() ||
+    String(row.key || row.storage_key || '').split('/').filter(Boolean).pop() ||
+    null;
+
+// social_ai_video_job_media.role of each listed row that belongs to a video
+// job (media_id -> role). Read for the rows already listed, so the visibility
+// rules of the listing decide which rows get a role. 'output' wins when one
+// file is linked more than once.
+const loadVideoJobRoles = async (rows) => {
+    const roles = new Map();
+    const ids = rows.filter(row => row.video_job_id).map(row => String(row.id));
+    if (!ids.length) {
+        return roles;
+    }
+    const links = await models.Base.knex('social_ai_video_job_media as vjm')
+        .join('social_media_assets as vsma', function () {
+            this.on('vsma.id', 'vjm.media_id').andOn('vsma.video_job_id', 'vjm.video_job_id');
+        })
+        .whereIn('vjm.media_id', ids)
+        .select('vjm.media_id as media_id', 'vjm.role as role');
+    links.forEach((link) => {
+        const id = String(link.media_id);
+        if (!roles.has(id) || link.role === 'output') {
+            roles.set(id, link.role || null);
+        }
+    });
+    return roles;
+};
+
+// A video job's result stays after the job is deleted (H3 in
+// social-ai-video-jobs destroy), but its junction row goes with the job. The
+// project video area [<root>/]gallery/projects/<pid>/artifacts/video/ only ever
+// holds results (roleForArea there: output only), so a row left there without
+// a junction row is still the output.
+const videoJobRole = (row, roles) => {
+    const linked = roles.get(String(row.id));
+    if (linked) {
+        return linked;
+    }
+    const key = String(row.key || '');
+    const area = row.project_id ? `gallery/projects/${row.project_id}/artifacts/video/` : null;
+    return area && (key.startsWith(area) || key.includes(`/${area}`)) ? 'output' : null;
+};
+
+const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, newsJobId, projectId, limit, nextCursor, type, orderBy, newsroomScope = null, withChartPeople = false }) => {
     const knex = models.Base.knex;
     const cursor = parseDbNextCursor(nextCursor);
     const sortField = orderBy?.field === 'updated_at' ? 'updated_at' : 'created_at';
@@ -731,11 +939,16 @@ const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, new
             'sma.storage_url as url',
             'sma.storage_key as path',
             'sma.original_filename as original_filename',
+            'sma.display_name as display_name',
+            'sma.user_id as user_id',
+            'cj.user_id as chart_job_user_id',
             'sma.asset_type as asset_type',
             'sma.job_id as job_id',
             'sma.content_bundle_job_id as content_bundle_job_id',
             'sma.news_job_id as news_job_id',
             'sma.dzi_job_id as dzi_job_id',
+            'sma.video_job_id as video_job_id',
+            'sma.chart_job_id as chart_job_id',
             'sma.project_id as project_id',
             'njm.post_id as post_id',
             'np.title as post_title',
@@ -754,6 +967,8 @@ const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, new
 
         const query = knex('social_media_assets as sma')
             .leftJoin('tags as t', 'sma.tag_id', 't.id')
+            // who may rename: the uploader, or the owner of the chart job that produced the row (same as destroyAsset)
+            .leftJoin('social_ai_chart_jobs as cj', 'cj.id', 'sma.chart_job_id')
             .leftJoin('social_ai_news_job_media as njm', function () {
                 this.on('njm.media_id', 'sma.id').andOn('njm.role', '=', knex.raw('?', ['output']));
             })
@@ -762,10 +977,7 @@ const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, new
             .where(function () {
                 this.where('sma.owner_scope', scope);
                 if (scope === 'chart_jobs' || scope === 'user' || scope === 'group') {
-                    this.orWhere('sma.owner_scope', 'content_bundles');
-                    this.orWhere('sma.owner_scope', 'media_jobs');
-                    this.orWhere('sma.owner_scope', 'deepzoom');
-                    this.orWhere('sma.owner_scope', 'news_jobs');
+                    orWhereJobOwnerScopes.call(this);
                 }
             })
             .limit(limit + 1)
@@ -774,149 +986,10 @@ const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, new
         return query;
     };
 
-    let query = buildAssetTableQuery(true);
-
-    if (scope === 'group') {
-        query = query.andWhere('sma.group_id', groupId).whereNotExists(function () {
-            this.select(1)
-                .from('estate_property_media as epm')
-                .whereRaw('epm.media_id = sma.id');
-        });
-    } else if (scope === 'chart_jobs') {
-        // Chart-job artifacts are written by the worker (Admin JWT) with a null
-        // user_id, so ownership is scoped through the OWNING chart job (user_id).
-        // Also allow rows the caller uploaded directly. Without this, any signed-in
-        // user could enumerate every user's chart-job artifacts (IDOR).
-        query = query
-            .where(function () {
-                this.where('sma.user_id', userId).orWhereExists(function () {
-                    this.select(1)
-                        .from('social_ai_chart_jobs as caj')
-                        .whereRaw('caj.id = sma.chart_job_id')
-                        .andWhere('caj.user_id', userId);
-                }).orWhereExists(function () {
-                    this.select(1)
-                        .from('social_ai_content_bundle_jobs as cbj')
-                        .whereRaw('cbj.id = sma.content_bundle_job_id')
-                        .andWhere('cbj.user_id', userId);
-                }).orWhereExists(function () {
-                    this.select(1)
-                        .from('social_ai_media_jobs as mj')
-                        .whereRaw('mj.id = sma.job_id')
-                        .andWhere('mj.user_id', userId);
-                }).orWhereExists(function () {
-                    this.select(1)
-                        .from('social_ai_dzi_jobs as dzj')
-                        .whereRaw('dzj.id = sma.dzi_job_id')
-                        .andWhere('dzj.user_id', userId);
-                }).orWhereExists(function () {
-                    // News Agent family — same reasoning as chart: the worker
-                    // writes artifacts with a null user_id, so ownership is
-                    // resolved through the OWNING news job.
-                    this.select(1)
-                        .from('social_ai_news_jobs as nj')
-                        .whereRaw('nj.id = sma.news_job_id')
-                        .andWhere('nj.user_id', userId);
-                });
-                if (newsroomScope) {
-                    this.orWhere(function () {
-                        staffScope.whereNewsroomAsset(this, newsroomScope);
-                    });
-                }
-            })
-            .whereNotExists(function () {
-                this.select(1)
-                    .from('estate_property_media as epm')
-                    .whereRaw('epm.media_id = sma.id');
-            });
-    } else {
-        query = query.andWhere(function () {
-            this.where(function () {
-                this.where('sma.user_id', userId).whereNull('sma.group_id');
-            });
-            if (newsroomScope) {
-                this.orWhere(function () {
-                    staffScope.whereNewsroomAsset(this, newsroomScope);
-                });
-            }
-        }).whereNotExists(function () {
-            this.select(1)
-                .from('estate_property_media as epm')
-                .whereRaw('epm.media_id = sma.id');
-        });
-    }
-
-    if (type !== TYPE_ALL) {
-        query = query.andWhere('sma.asset_type', type);
-    }
-
-    if (jobId) {
-        query = query.andWhere('sma.job_id', jobId);
-    }
-
-    if (chartJobId) {
-        query = query.andWhere('sma.chart_job_id', chartJobId);
-    }
-
-    // News Agent family: one job = many articles, so the artifacts of a single
-    // article are picked out of the junction by item_key (handled by the caller);
-    // this filters to one job.
-    if (newsJobId) {
-        query = query.andWhere('sma.news_job_id', newsJobId);
-    }
-
-    if (projectId) {
-        // Project artifacts = rows tagged directly (project_id, e.g. direct
-        // uploads) OR produced by a job of this project (chart_job_id -> project).
-        query = query.andWhere(function () {
-            this.where('sma.project_id', projectId).orWhereExists(function () {
-                this.select(1)
-                    .from('social_ai_chart_jobs as pcaj')
-                    .whereRaw('pcaj.id = sma.chart_job_id')
-                    .andWhere('pcaj.project_id', projectId);
-            }).orWhereExists(function () {
-                this.select(1)
-                    .from('social_ai_content_bundle_jobs as pcbj')
-                    .whereRaw('pcbj.id = sma.content_bundle_job_id')
-                    .andWhere('pcbj.project_id', projectId);
-            }).orWhereExists(function () {
-                this.select(1)
-                    .from('social_ai_media_jobs as pmj')
-                    .whereRaw('pmj.id = sma.job_id')
-                    .andWhere('pmj.project_id', projectId);
-            }).orWhereExists(function () {
-                this.select(1)
-                    .from('social_ai_dzi_job_projects as pdjp')
-                    .whereRaw('pdjp.dzi_job_id = sma.dzi_job_id')
-                    .andWhere('pdjp.project_id', projectId);
-            }).orWhereExists(function () {
-                this.select(1)
-                    .from('social_ai_news_jobs as pnj')
-                    .whereRaw('pnj.id = sma.news_job_id')
-                    .andWhere('pnj.project_id', projectId);
-            });
-        });
-    }
-
-    if (cursor) {
-        query = query.andWhere(function () {
-            this.where(`sma.${sortField}`, sortDirection === 'asc' ? '>' : '<', cursor.createdAt)
-                .orWhere(function () {
-                    this.where(`sma.${sortField}`, '=', cursor.createdAt)
-                        .andWhere('sma.id', sortDirection === 'asc' ? '>' : '<', cursor.id);
-                });
-        });
-    }
-
-    let rows;
-    try {
-        rows = await query;
-    } catch (err) {
-        if (!isMissingThumbnailColumnError(err)) {
-            throw err;
-        }
-
-        query = buildAssetTableQuery(false);
+    // The visibility and filter rules, applied to the normal query and to the
+    // fallback query for a database without the thumbnail columns alike.
+    const applyListFilters = (baseQuery) => {
+        let query = baseQuery;
 
         if (scope === 'group') {
             query = query.andWhere('sma.group_id', groupId).whereNotExists(function () {
@@ -924,6 +997,28 @@ const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, new
                     .from('estate_property_media as epm')
                     .whereRaw('epm.media_id = sma.id');
             });
+        } else if (scope === 'chart_jobs') {
+            // Chart-job artifacts are written by the worker (Admin JWT) with a null
+            // user_id, so ownership is scoped through the OWNING chart job (user_id).
+            // Also allow rows the caller uploaded directly. Without this, any signed-in
+            // user could enumerate every user's chart-job artifacts (IDOR).
+            query = query
+                .where(function () {
+                    whereOwnedBy.call(this, userId);
+                    if (projectId) {
+                        orWhereMadeForProject.call(this, projectId);
+                    }
+                    if (newsroomScope) {
+                        this.orWhere(function () {
+                            staffScope.whereNewsroomAsset(this, newsroomScope);
+                        });
+                    }
+                })
+                .whereNotExists(function () {
+                    this.select(1)
+                        .from('estate_property_media as epm')
+                        .whereRaw('epm.media_id = sma.id');
+                });
         } else {
             query = query.andWhere(function () {
                 this.where(function () {
@@ -949,6 +1044,25 @@ const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, new
             query = query.andWhere('sma.job_id', jobId);
         }
 
+        if (chartJobId) {
+            query = query.andWhere('sma.chart_job_id', chartJobId);
+        }
+
+        // News Agent family: one job = many articles, so the artifacts of a single
+        // article are picked out of the junction by item_key (handled by the caller);
+        // this filters to one job.
+        if (newsJobId) {
+            query = query.andWhere('sma.news_job_id', newsJobId);
+        }
+
+        if (projectId) {
+            // Project artifacts = rows tagged directly (project_id, e.g. direct
+            // uploads) OR produced by a job of this project (chart_job_id -> project).
+            query = query.andWhere(function () {
+                whereInProject.call(this, projectId);
+            });
+        }
+
         if (cursor) {
             query = query.andWhere(function () {
                 this.where(`sma.${sortField}`, sortDirection === 'asc' ? '>' : '<', cursor.createdAt)
@@ -958,11 +1072,28 @@ const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, new
                     });
             });
         }
+        return query;
+    };
+
+    let query = applyListFilters(buildAssetTableQuery(true));
+
+    let rows;
+    try {
+        rows = await query;
+    } catch (err) {
+        if (!isMissingThumbnailColumnError(err)) {
+            throw err;
+        }
+
+        query = applyListFilters(buildAssetTableQuery(false));
 
         rows = await query;
     }
     const hasMore = rows.length > limit;
     const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const videoRoles = await loadVideoJobRoles(pageRows);
+    // The chart person only on the project listing (a public group's listing is read signed out)
+    const chartPeople = withChartPeople ? await loadChartPeople(models.Base.knex, pageRows) : null;
 
     const items = pageRows.map((row) => ({
         id: row.id,
@@ -971,13 +1102,27 @@ const listByAssetTable = async ({ scope, userId, groupId, jobId, chartJobId, new
         path: row.path,
         thumbnail_url: row.thumbnail_url || null,
         thumbnail_storage_key: row.thumbnail_storage_key || null,
-        name: String(row.original_filename || '').trim() || String(row.key || '').split('/').filter(Boolean).pop() || null,
+        name: galleryItemName(row),
+        display_name: String(row.display_name || '').trim() || null,
+        original_filename: row.original_filename || null,
+        can_rename: canRenameAsset(row, userId),
         type: resolveGalleryItemType({
             asset_type: row.asset_type
         }),
         asset_type: row.asset_type || null,
         job_id: row.job_id || null,
         dzi_job_id: row.dzi_job_id || null,
+        // Video job mark: lets the project page tell a video job's result
+        // (role 'output') from its parts without reading the job, which only
+        // its creator and a site admin may read. Only the id and the role; the
+        // job itself (payload, …) is never returned here.
+        video_job_id: row.video_job_id || null,
+        role: row.video_job_id ? videoJobRole(row, videoRoles) : null,
+        // Chart person of a portrait (album name plates; project listing only). Null for any other row.
+        ...(chartPeople ? {
+            person_name: chartPeople.get(String(row.id))?.name || null,
+            person_note: chartPeople.get(String(row.id))?.note || null
+        } : {}),
         project_id: row.project_id || null,
         post_id: row.post_id || null,
         post_title: row.post_title || null,
@@ -1058,6 +1203,24 @@ const resolveGalleryScope = ({ target, groupId, propertyId, personId, chartId, p
     const normalizedChartId = String(chartId || '').trim();
     const normalizedProjectId = String(projectId || '').trim();
 
+    // 領収書・花代（寄付封筒）の写真・ひな型。保存先は project と同じだが、
+    // owner_scope は AI の chart job と混ぜない（chart_jobs は AI の chart agent/jobs のもの）。
+    // 領収書の部品は自治会に限らないので scope は 'receipts'、花代は自治会固有の 'jichikai_donation'。
+    // 旧 front が送る 'jichikai_receipt' も 'receipts' に寄せる（配備の間、旧 front の写真が
+    // 行き先不明で user scope に落ち、gallery に出るのを防ぐ）。
+    // gallery の一覧（user/group/project）には出さない。領収書は receipts API の asset_url、
+    // 花代は jichitai_donations.photo_asset_id、ひな型は receipts/template の asset_url から引く。
+    if (normalizedTarget === 'receipts' || normalizedTarget === 'jichikai_receipt' || normalizedTarget === 'jichikai_donation') {
+        return {
+            scope: 'project',
+            propertyId: null,
+            groupId: null,
+            personId: null,
+            projectId: normalizedProjectId,
+            ownerScope: normalizedTarget === 'jichikai_receipt' ? 'receipts' : normalizedTarget
+        };
+    }
+
     // Chart project target: gallery/chart_projects/{projectId}/. Uploaded directly
     // into a project (owner_scope 'chart_jobs' + project_id) so the project gallery
     // and "clear artifacts" pick it up. Used to bring in other agents' outputs.
@@ -1109,6 +1272,17 @@ const resolveGalleryScope = ({ target, groupId, propertyId, personId, chartId, p
 
     // Chart-job artifacts (CSV・images・manifest) uploaded from the host UI.
     // Folder name is `chart_jobs` (user-specified), NOT the table name.
+    // Background music of explainer videos (tenant-wide): gallery/bgm/. front
+    // docs/planning/explainer-bgm-assets-plan.md.
+    if (normalizedTarget === 'bgm') {
+        return {
+            scope: 'bgm',
+            propertyId: null,
+            groupId: null,
+            personId: null
+        };
+    }
+
     if (normalizedTarget === 'chart_jobs' || normalizedTarget === 'chartjob') {
         return {
             scope: 'chart_jobs',
@@ -1145,6 +1319,41 @@ const resolveGalleryScope = ({ target, groupId, propertyId, personId, chartId, p
         groupId: null,
         personId: null
     };
+};
+
+// The DZI job id of a deepzoom upload: presign takes it as job_id, finalize as
+// dzi_job_id (finalize's job_id is the media-jobs FK) or, without dzi_job_id,
+// as job_id. Shared by resolveUploadContext and finalize so both agree.
+const getDeepzoomJobId = frame => String(getFrameValue(frame, 'dzi_job_id') || getFrameValue(frame, 'job_id') || '').trim() || null;
+
+// Ids that become one folder name of the upload key (gallery/persons/{id}/,
+// gallery/charts/{id}/). A '/' or '..' would move the key into another area.
+const assertPathSafeId = (value, name) => {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(value || ''))) {
+        throw new errors.BadRequestError({message: tpl(messages.invalidPathId, {name})});
+    }
+};
+
+// Target chart_jobs / news_jobs: job_id or chart_job_id / news_job_id names the
+// job (docs: gallery-upload-paths 3.2). Both sent and different is refused.
+const getTargetJobId = (frame, field) => {
+    const viaJobId = String(getFrameValue(frame, 'job_id') || '').trim();
+    const viaField = String(getFrameValue(frame, field) || '').trim();
+    if (viaJobId && viaField && viaJobId !== viaField) {
+        throw new errors.ValidationError({message: `job_id and ${field} name different jobs.`});
+    }
+    return viaJobId || viaField;
+};
+
+// Target news_jobs: only the job's owner or a site admin may put files in the job folder (the user's rule: rows
+// linked to a job are made only by its owner). Reading the job's project is not enough. A job that does not exist
+// is left to finalize's job check (422). Target chart_jobs keeps the group collaboration of #92: anyone who can
+// read the job's project (checked in finalize).
+const assertCanUploadToJobFolder = async (table, jobId, userId) => {
+    const job = await models.Base.knex(table).where({id: jobId}).first('id', 'user_id');
+    if (job && String(job.user_id || '') !== String(userId) && !(await isAdminUser(userId))) {
+        throw new errors.NoPermissionError({message: tpl(messages.noJobPermission)});
+    }
 };
 
 const resolveUploadContext = async (frame) => {
@@ -1196,12 +1405,14 @@ const resolveUploadContext = async (frame) => {
             groupId: null,
             propertyId: resolvedScope.propertyId,
             ownerScope: 'property',
+            areaPrefixes: [galleryKeyScope.buildAreaPrefix(baseDir)],
             tag
         };
     }
 
     // Person target: gallery/persons/{person-id}/
     if (resolvedScope.scope === 'person' && resolvedScope.personId) {
+        assertPathSafeId(resolvedScope.personId, 'person_id');
         const baseDir = path.posix.join(root, 'gallery', 'persons', resolvedScope.personId);
         return {
             mediaStore,
@@ -1210,6 +1421,7 @@ const resolveUploadContext = async (frame) => {
             groupId: null,
             personId: resolvedScope.personId,
             ownerScope: 'person',
+            areaPrefixes: [galleryKeyScope.buildAreaPrefix(baseDir)],
             tag
         };
     }
@@ -1222,7 +1434,11 @@ const resolveUploadContext = async (frame) => {
             });
         }
 
-        const jobId = String(getFrameValue(frame, 'job_id') || ObjectId().toHexString()).trim();
+        // The folder is the DZI job's: dzi_job_id first (on finalize job_id is the
+        // media-jobs FK, see getDeepzoomJobId), then job_id (presign), and a fresh
+        // id only when neither is given.
+        const jobId = String(getDeepzoomJobId(frame) || ObjectId().toHexString()).trim();
+        assertPathSafeId(jobId, 'job_id');
         const baseDir = path.posix.join(root, 'gallery', 'deepzoom', jobId);
         return {
             mediaStore,
@@ -1231,6 +1447,7 @@ const resolveUploadContext = async (frame) => {
             groupId: null,
             jobId,
             ownerScope: 'deepzoom',
+            areaPrefixes: [galleryKeyScope.buildAreaPrefix(baseDir)],
             tag
         };
     }
@@ -1251,11 +1468,27 @@ const resolveUploadContext = async (frame) => {
         }
         const project = await models.Base.knex('social_ai_projects')
             .where({id: pid})
-            .first('id', 'user_id', 'group_id');
+            .first('id', 'user_id', 'group_id', 'name');
         if (!project) {
             throw new errors.NotFoundError({
                 message: tpl(messages.projectNotFound, {projectId: pid})
             });
+        }
+        // 領収書・花代はシステムの置き場。読めるだけの人が別の project に
+        // 書き込めないよう、Editor 以上かつ「決まった名前の project」のときだけ許す。
+        const receiptOrDonationTarget = ['receipts', 'jichikai_receipt', 'jichikai_donation'].includes(resolvedScope.ownerScope);
+        if (receiptOrDonationTarget) {
+            if (!userId || !(await staffScope.isEditorOrAbove(userId))) {
+                throw new errors.NoPermissionError({
+                    message: 'Only Editors or above can upload receipt or donation photos.'
+                });
+            }
+            const expectedName = ['receipts', 'jichikai_receipt'].includes(resolvedScope.ownerScope) ? '領収書' : '花代';
+            if (String(project.name || '') !== expectedName) {
+                throw new errors.ValidationError({
+                    message: `target ${resolvedScope.ownerScope} requires the project named ${expectedName}.`
+                });
+            }
         }
         await assertCanReadRow({frame, row: project});
         const contentBundleJobId = String(getFrameValue(frame, 'content_bundle_job_id') || '').trim() || null;
@@ -1303,9 +1536,51 @@ const resolveUploadContext = async (frame) => {
             userId,
             groupId: null,
             projectId: pid,
-            ownerScope: newsJob ? 'news_jobs' : (contentBundleJob ? 'content_bundles' : 'chart_jobs'),
+            ownerScope: newsJob ? 'news_jobs' : (contentBundleJob ? 'content_bundles' : (resolvedScope.ownerScope || 'chart_jobs')),
             contentBundleJobId: contentBundleJob?.id || null,
             newsJobId: newsJob?.id || null,
+            // finalize has no subfolder: either project tree is this project's.
+            areaPrefixes: [
+                galleryKeyScope.buildAreaPrefix(root, 'gallery', 'projects', pid),
+                galleryKeyScope.buildAreaPrefix(root, 'gallery', 'chart_projects', pid)
+            ],
+            tag
+        };
+    }
+
+    // BGM target: gallery/bgm/YYYY/MM/  (owner_scope = 'bgm', no group: used by the whole tenant).
+    // Editors or above only; mp3 / m4a only; size up to env BGM_UPLOAD_MAX_MB (default 20).
+    if (resolvedScope.scope === 'bgm') {
+        if (!userId) {
+            throw new errors.NoPermissionError({message: tpl(messages.userRequired)});
+        }
+        if (!(await staffScope.isEditorOrAbove(userId))) {
+            throw new errors.NoPermissionError({message: 'Only Editors or above can upload background music.'});
+        }
+        const contentType = String(getFrameValue(frame, 'content_type') || '').trim().toLowerCase();
+        if (contentType && !bgmTracks.CONTENT_TYPES.has(contentType)) {
+            throw new errors.ValidationError({message: 'Background music must be mp3 or m4a.'});
+        }
+        const fileName = String(getFrameValue(frame, 'filename') || getFrameValue(frame, 'original_filename') || '').trim();
+        if (fileName && !bgmTracks.EXTENSIONS.test(fileName)) {
+            throw new errors.ValidationError({message: 'Background music must be mp3 or m4a.'});
+        }
+        const assetType = String(getFrameValue(frame, 'asset_type') || '').trim().toLowerCase();
+        if (assetType && assetType !== 'audio') {
+            throw new errors.ValidationError({message: 'Background music must be an audio file.'});
+        }
+        const length = Number(getFrameValue(frame, 'content_length'));
+        if (Number.isFinite(length) && length > bgmTracks.maxBytes()) {
+            throw new errors.ValidationError({message: `Background music must be at most ${Math.round(bgmTracks.maxBytes() / 1024 / 1024)} MB.`});
+        }
+        const baseDir = path.posix.join(root, 'gallery', 'bgm');
+        return {
+            mediaStore,
+            targetDir: mediaStore.getTargetDir(baseDir),
+            userId,
+            groupId: null,
+            ownerScope: bgmTracks.OWNER_SCOPE,
+            areaPrefixes: [galleryKeyScope.buildAreaPrefix(baseDir)],
             tag
         };
     }
@@ -1320,7 +1595,9 @@ const resolveUploadContext = async (frame) => {
 
         // The chart job id is issued by the backend (job model); an upload must reference an
         // existing job. Do NOT invent a random id here — that orphans the artifacts.
-        const jobId = String(getFrameValue(frame, 'job_id') || getFrameValue(frame, 'chart_job_id') || '').trim();
+        // job_id here names the chart job (chart_job_id), not a media job: finalize
+        // writes it to the row's chart_job_id (job_id there is the media-jobs FK).
+        const jobId = getTargetJobId(frame, 'chart_job_id');
         if (!/^[a-f0-9]{24}$/i.test(jobId)) {
             throw new errors.BadRequestError({
                 message: 'job_id (24-char chart job id) is required for chart_jobs uploads.'
@@ -1333,7 +1610,10 @@ const resolveUploadContext = async (frame) => {
             userId,
             groupId: null,
             jobId,
+            jobIdIsTargetJob: true,
+            chartJobId: jobId,
             ownerScope: 'chart_jobs',
+            areaPrefixes: [galleryKeyScope.buildAreaPrefix(baseDir)],
             tag
         };
     }
@@ -1348,12 +1628,15 @@ const resolveUploadContext = async (frame) => {
 
         // The job id is issued by the backend; an upload must reference an
         // existing news job. Inventing an id here would orphan the artifacts.
-        const jobId = String(getFrameValue(frame, 'job_id') || getFrameValue(frame, 'news_job_id') || '').trim();
+        // job_id here names the news job (news_job_id), not a media job: finalize
+        // writes it to the row's news_job_id (job_id there is the media-jobs FK).
+        const jobId = getTargetJobId(frame, 'news_job_id');
         if (!/^[a-f0-9]{24}$/i.test(jobId)) {
             throw new errors.BadRequestError({
                 message: 'job_id (24-char news job id) is required for news_jobs uploads.'
             });
         }
+        await assertCanUploadToJobFolder('social_ai_news_jobs', jobId, userId);
         const baseDir = path.posix.join(root, 'gallery', 'news_jobs', jobId);
         return {
             mediaStore,
@@ -1361,7 +1644,10 @@ const resolveUploadContext = async (frame) => {
             userId,
             groupId: null,
             jobId,
+            jobIdIsTargetJob: true,
+            newsJobId: jobId,
             ownerScope: 'news_jobs',
+            areaPrefixes: [galleryKeyScope.buildAreaPrefix(baseDir)],
             tag
         };
     }
@@ -1375,6 +1661,9 @@ const resolveUploadContext = async (frame) => {
         }
 
         const cid = String(resolvedScope.chartId || getFrameValue(frame, 'social_chart_id') || '').trim();
+        if (cid) {
+            assertPathSafeId(cid, 'social_chart_id');
+        }
         const baseDir = path.posix.join(root, 'gallery', 'charts', cid || 'unknown');
         return {
             mediaStore,
@@ -1382,6 +1671,7 @@ const resolveUploadContext = async (frame) => {
             userId,
             groupId: null,
             ownerScope: 'chart',
+            areaPrefixes: [galleryKeyScope.buildAreaPrefix(baseDir)],
             tag
         };
     }
@@ -1417,6 +1707,7 @@ const resolveUploadContext = async (frame) => {
             userId,
             groupId: resolvedScope.groupId,
             ownerScope: 'group',
+            areaPrefixes: [galleryKeyScope.buildAreaPrefix(baseDir)],
             tag
         };
     }
@@ -1435,8 +1726,92 @@ const resolveUploadContext = async (frame) => {
         userId,
         groupId: null,
         ownerScope: 'user',
+        areaPrefixes: [galleryKeyScope.buildAreaPrefix(baseDir)],
         tag
     };
+};
+
+const decodeKey = (value) => {
+    try {
+        return decodeURIComponent(value);
+    } catch (err) {
+        return null;
+    }
+};
+
+/**
+ * finalize: the key and/or URL the client sends back must name one file inside
+ * the caller's upload area (uploadContext.areaPrefixes). When both are sent
+ * they must agree (the URL may be percent-encoded). Returns the key the row is
+ * stored under (the one upsertAsset takes from the URL).
+ */
+const assertFinalizeKey = ({store, prefixes, key, url, keyField, urlField}) => {
+    if (!Array.isArray(prefixes) || prefixes.length === 0) {
+        throw new errors.ValidationError({message: tpl(messages.storageNoScope)});
+    }
+    const outOfScope = field => new errors.ValidationError({
+        message: tpl(messages.keyOutOfScope, {field, prefixes: prefixes.join(' or ')})
+    });
+    const cleanKey = galleryKeyScope.trimSlashes(key);
+    if (key && !galleryKeyScope.isKeyInAreas(key, prefixes)) {
+        throw outOfScope(keyField);
+    }
+    if (!url) {
+        return cleanKey;
+    }
+
+    let urlKey;
+    try {
+        urlKey = String(socialMediaAssets.getStorageKeyFromUrl(store, url) || '');
+    } catch (err) {
+        // Local storage throws for a URL it does not serve.
+        urlKey = '';
+    }
+    // A URL the store does not serve comes back unchanged (still with its host).
+    if (!urlKey || /^[a-z][a-z0-9+.-]*:\/\//i.test(urlKey) || urlKey.includes('?') || urlKey.includes('#')) {
+        throw outOfScope(urlField);
+    }
+    const decoded = decodeKey(urlKey);
+    if (!decoded || !galleryKeyScope.isKeyInAreas(urlKey, prefixes) || !galleryKeyScope.isKeyInAreas(decoded, prefixes)) {
+        throw outOfScope(urlField);
+    }
+    if (key && galleryKeyScope.trimSlashes(urlKey) !== cleanKey && galleryKeyScope.trimSlashes(decoded) !== cleanKey) {
+        throw new errors.ValidationError({message: tpl(messages.keyUrlMismatch, {keyField, urlField})});
+    }
+    return galleryKeyScope.trimSlashes(urlKey);
+};
+
+const sameId = (a, b) => String(a || '') === String(b || '');
+
+/**
+ * finalize updates the row that already has this key (upsertAsset). That is a
+ * retry of the caller's own upload only when the row has the same owner scope,
+ * uploader and group and is not a member upload (the key's area already pins
+ * the user / group / property / project / job folder); anything else is
+ * someone else's file and is refused, never re-pointed.
+ */
+const assertCanReuseAssetRow = async ({knex, storageKey, uploadContext}) => {
+    let existing;
+    try {
+        existing = await socialMediaAssets.findAssetRowByStorageKey(knex, storageKey, ['*'], {forUpdate: true});
+    } catch (err) {
+        // Before the table exists upsertAsset skips the row as well.
+        if (err?.code === 'ER_NO_SUCH_TABLE' || /no such table/i.test(String(err?.message || ''))) {
+            return;
+        }
+        throw err;
+    }
+    if (!existing) {
+        return;
+    }
+    const ownerScope = uploadContext.ownerScope || (uploadContext.groupId ? 'group' : 'user');
+    const same = sameId(existing.owner_scope, ownerScope)
+        && sameId(existing.user_id, uploadContext.userId)
+        && sameId(existing.group_id, uploadContext.groupId)
+        && !existing.member_id;
+    if (!same) {
+        throw new errors.ConflictError({message: tpl(messages.keyOwnedElsewhere), context: storageKey});
+    }
 };
 
 const resolveEstatePropertyMediaType = ({ assetType, storageKey, originalFilename }) => {
@@ -1813,7 +2188,8 @@ const controller = {
                 nextCursor,
                 type,
                 orderBy,
-                newsroomScope: sharedPublishedProject ? newsroomReadScope : (scope.isNoGroupReader ? scope : null)
+                newsroomScope: sharedPublishedProject ? newsroomReadScope : (scope.isNoGroupReader ? scope : null),
+                withChartPeople: true
             });
             listed.meta.scope = 'project';
             listed.meta.project_id = projectId;
@@ -1863,7 +2239,8 @@ const controller = {
             const groupAlias = await models.SocialGroup.ensureMediaFolderAlias(groupId);
             const listed = await listByAssetTable({
                 scope: 'group',
-                userId: null,
+                // not used to narrow the group list; only for can_rename (whether the viewer may rename each file)
+                userId: frame.options?.context?.user || null,
                 groupId,
                 jobId,
                 limit,
@@ -2124,9 +2501,9 @@ const controller = {
             const originalFilename = preserveOriginalFilename(getFrameValue(frame, 'original_filename'));
             const target = String(getFrameValue(frame, 'target') || '').trim().toLowerCase();
             const requestedJobId = String(getFrameValue(frame, 'job_id') || '').trim() || null;
-            const jobId = target === 'deepzoom' ? null : requestedJobId;
-            const dziJobId = String(getFrameValue(frame, 'dzi_job_id') || '').trim() || (target === 'deepzoom' ? requestedJobId : null);
-            const chartJobId = String(getFrameValue(frame, 'chart_job_id') || '').trim() || null;
+            const dziJobId = target === 'deepzoom'
+                ? getDeepzoomJobId(frame)
+                : String(getFrameValue(frame, 'dzi_job_id') || '').trim() || null;
             const contentBundleJobId = String(getFrameValue(frame, 'content_bundle_job_id') || '').trim() || null;
             const socialChartId = String(getFrameValue(frame, 'social_chart_id') || '').trim() || null;
 
@@ -2142,9 +2519,89 @@ const controller = {
             }
 
             const uploadContext = await resolveUploadContext(frame);
-            // The resolver only returns newsJobId when the job belongs to the
-            // project, so its answer wins over the raw frame value.
+            // job_id is the media-jobs FK, except for deepzoom (the DZI job) and
+            // target chart_jobs / news_jobs (the chart / news job, see getTargetJobId).
+            const jobId = target === 'deepzoom' || uploadContext.jobIdIsTargetJob ? null : requestedJobId;
+            const chartJobId = uploadContext.chartJobId || String(getFrameValue(frame, 'chart_job_id') || '').trim() || null;
+            // The row's key is the one taken from storage_url (upsertAsset), so both
+            // the key and the URL must name the same file inside the area presign
+            // hands out for these scope values; the thumbnail too (destroyAsset
+            // deletes it). Finalize is not tied to a presign call, so this is what
+            // keeps a caller from recording — and later deleting — other files.
+            const storedKey = assertFinalizeKey({
+                store: uploadContext.mediaStore,
+                prefixes: uploadContext.areaPrefixes,
+                key: storageKey,
+                url: storageUrl,
+                keyField: 'storage_key',
+                urlField: 'storage_url'
+            });
+            if (thumbnailStorageKey || thumbnailStorageUrl) {
+                assertFinalizeKey({
+                    store: uploadContext.mediaStore,
+                    prefixes: uploadContext.areaPrefixes,
+                    key: thumbnailStorageKey,
+                    url: thumbnailStorageUrl,
+                    keyField: 'thumbnail_storage_key',
+                    urlField: 'thumbnail_storage_url'
+                });
+            }
+            // The resolver returns newsJobId only when the job belongs to the
+            // project (target project) or is the target news job, so its answer
+            // wins over the raw frame value; the job checks below still run.
             const newsJobId = uploadContext.newsJobId || String(getFrameValue(frame, 'news_job_id') || '').trim() || null;
+            let rowProjectId = uploadContext.projectId || String(getFrameValue(frame, 'project_id') || '').trim() || null;
+            // The project gallery shows a chart / news job's results to everyone
+            // who can read its project, also after the job is deleted (H3: the
+            // row keeps the old job id). So a browser upload may only link an
+            // existing job of the row's own project, and the caller must be able
+            // to read that project (no project: own the job). A row without a
+            // project_id (target chart_jobs / news_jobs) takes the job's project;
+            // the key stays where presign put it. The worker (integration) links
+            // its own results.
+            if (!getCurrentIntegrationId(frame)) {
+                // A project_id sent in the request (not the project target's own,
+                // which resolveUploadContext already checked) puts the row in that
+                // project's gallery (and the public one of a published project):
+                // the project must exist and the caller must be able to read it.
+                if (rowProjectId && !uploadContext.projectId) {
+                    const sentProject = await models.Base.knex('social_ai_projects')
+                        .where({id: rowProjectId})
+                        .first('id', 'user_id', 'group_id');
+                    if (!sentProject) {
+                        throw new errors.ValidationError({message: tpl(messages.projectNotFound, {projectId: rowProjectId})});
+                    }
+                    await assertCanReadRow({frame, row: sentProject});
+                }
+                for (const [table, field, linkedJobId] of [
+                    ['social_ai_chart_jobs', 'chart_job_id', chartJobId],
+                    ['social_ai_news_jobs', 'news_job_id', newsJobId]
+                ]) {
+                    if (!linkedJobId) {
+                        continue;
+                    }
+                    const linkedJob = await models.Base.knex(table)
+                        .where({id: linkedJobId})
+                        .first('id', 'user_id', 'project_id');
+                    if (linkedJob && !rowProjectId) {
+                        rowProjectId = linkedJob.project_id || null;
+                    }
+                    if (!linkedJob || String(linkedJob.project_id || '') !== String(rowProjectId || '')) {
+                        throw new errors.ValidationError({message: `${field} does not belong to project_id.`});
+                    }
+                    if (linkedJob.project_id) {
+                        const linkedProject = await models.Base.knex('social_ai_projects')
+                            .where({id: linkedJob.project_id})
+                            .first('id', 'user_id', 'group_id');
+                        if (!linkedProject) {
+                            throw new errors.ValidationError({message: `${field} does not belong to project_id.`});
+                        }
+                        await assertCanReadRow({frame, row: linkedProject});
+                    } else if (String(linkedJob.user_id || '') !== String(uploadContext.userId || '') && !(await isAdminUser(uploadContext.userId))) {
+                        throw new errors.NoPermissionError({message: tpl(messages.noJobPermission)});
+                    }
+                }
+            }
             const assetType = [TYPE_IMAGE, TYPE_VIDEO, TYPE_AUDIO, TYPE_FILE].includes(requestedAssetType)
                 ? requestedAssetType
                 : inferAssetTypeByKey(storageKey);
@@ -2152,28 +2609,47 @@ const controller = {
 
             let assetId;
             try {
-                assetId = await socialMediaAssets.upsertAsset({
-                    knex: models.Base.knex,
-                    store: uploadContext.mediaStore,
-                    url: storageUrl,
-                    thumbnailUrl: thumbnailStorageUrl || null,
-                    thumbnailStorageKey: thumbnailStorageKey || null,
-                    assetType,
-                    originalFilename,
-                    jobId,
-                    dziJobId,
-                    chartJobId,
-                    contentBundleJobId,
-                    newsJobId,
-                    projectId: uploadContext.projectId || String(getFrameValue(frame, 'project_id') || '').trim() || null,
-                    socialChartId,
-                    userId: uploadContext.userId,
-                    groupId: uploadContext.groupId,
-                    propertyId: uploadContext.propertyId || propertyId,
-                    ownerScope: uploadContext.ownerScope,
-                    tag: uploadContext.tag
+                // The owner check and the write are one transaction, and the check
+                // locks the row (FOR UPDATE; on MySQL a key with no row yet takes a
+                // gap lock, so a second finalize of the same key waits or fails with
+                // a deadlock instead of slipping in between). A separate check
+                // followed by upsertAsset let two finalizes both see "no row" and
+                // the later one overwrite the earlier one's owner.
+                assetId = await models.Base.knex.transaction(async (trx) => {
+                    await assertCanReuseAssetRow({knex: trx, storageKey: storedKey, uploadContext});
+                    return socialMediaAssets.upsertAsset({
+                        knex: trx,
+                        store: uploadContext.mediaStore,
+                        url: storageUrl,
+                        thumbnailUrl: thumbnailStorageUrl || null,
+                        thumbnailStorageKey: thumbnailStorageKey || null,
+                        assetType,
+                        originalFilename,
+                        jobId,
+                        dziJobId,
+                        chartJobId,
+                        contentBundleJobId,
+                        newsJobId,
+                        projectId: rowProjectId,
+                        socialChartId,
+                        userId: uploadContext.userId,
+                        groupId: uploadContext.groupId,
+                        propertyId: uploadContext.propertyId || propertyId,
+                        ownerScope: uploadContext.ownerScope,
+                        tag: uploadContext.tag
+                    });
                 });
             } catch (err) {
+                // The owner check's 409 (thrown inside the transaction) goes out as
+                // is; wrapStorageError would turn it into a 500.
+                if (err instanceof errors.ConflictError) {
+                    throw err;
+                }
+                // Lost the race for a key with no row yet (MySQL deadlock / lock
+                // wait): the other finalize owns it now; a retry sees its row.
+                if (err?.code === 'ER_LOCK_DEADLOCK' || err?.code === 'ER_LOCK_WAIT_TIMEOUT' || err?.code === 'SQLITE_BUSY') {
+                    throw new errors.ConflictError({message: tpl(messages.keyBusy), context: storageKey});
+                }
                 wrapStorageError(messages.finalizeFailed, { storageKey }, err);
             }
 
@@ -2251,11 +2727,23 @@ const controller = {
                 });
             }
 
+            const userId = getCurrentUserId(frame);
+            if (!userId) {
+                throw new errors.NoPermissionError({
+                    message: tpl(messages.userRequired)
+                });
+            }
+
             const knex = models.Base.knex;
-            const existing = await socialMediaAssets.findAssetRowByStorageKey(knex, storageKey, ['id']);
+            const existing = await socialMediaAssets.findAssetRowByStorageKey(knex, storageKey, ['id', 'user_id', 'group_id', 'chart_job_id']);
             if (!existing) {
                 throw new errors.NotFoundError({
                     message: tpl(messages.assetNotFound, {storageKey})
+                });
+            }
+            if (!(await canRetagAsset(knex, existing, userId))) {
+                throw new errors.NoPermissionError({
+                    message: tpl(messages.noTagPermission)
                 });
             }
 
@@ -2292,6 +2780,87 @@ const controller = {
                     category: resolvedTag?.name || null,
                     category_slug: resolvedTag?.slug || null,
                     updated_at: now
+                }]
+            };
+        }
+    },
+
+    // Give ONE gallery asset a display name (alias). Only the name shown in lists changes:
+    // the S3 object, storage_key and original_filename stay as they are. An empty name clears it
+    // (lists fall back to original_filename). Who may rename = who may delete (destroyAsset):
+    // the uploader, or the owner of the chart job that produced the row.
+    renameAsset: {
+        headers: {
+            cacheInvalidate: false
+        },
+        options: [
+            'id'
+        ],
+        permissions: false,
+        async query(frame) {
+            const userId = frame.options?.context?.user;
+            if (!userId) {
+                throw new errors.NoPermissionError({
+                    message: tpl(messages.userRequired)
+                });
+            }
+            const id = String(frame.options?.id || '').trim();
+            if (!id) {
+                throw new errors.ValidationError({
+                    message: tpl(messages.assetIdRequired)
+                });
+            }
+            // The key must be there: a body without it (or with a misspelt key) must not silently clear the name.
+            // "" or null clears it on purpose.
+            if (!frame.data || !Object.prototype.hasOwnProperty.call(frame.data, 'display_name')) {
+                throw new errors.ValidationError({
+                    message: tpl(messages.displayNameRequired)
+                });
+            }
+            // control characters out, spaces folded; empty = clear
+            const displayName = String(frame.data.display_name ?? '')
+                .replace(/[\u0000-\u001f\u007f]/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+            if (displayName.length > 200) {
+                throw new errors.ValidationError({
+                    message: tpl(messages.displayNameTooLong)
+                });
+            }
+
+            const knex = models.Base.knex;
+            const row = await knex('social_media_assets')
+                .where({id})
+                .first('id', 'user_id', 'chart_job_id', 'storage_key', 'original_filename');
+            if (!row) {
+                throw new errors.NotFoundError({
+                    message: tpl(messages.assetRowNotFound, {id})
+                });
+            }
+            let chartJobUserId = null;
+            if (row.chart_job_id) {
+                const job = await knex('social_ai_chart_jobs')
+                    .where({id: row.chart_job_id})
+                    .first('user_id');
+                chartJobUserId = job?.user_id || null;
+            }
+            if (!canRenameAsset({...row, chart_job_user_id: chartJobUserId}, userId)) {
+                throw new errors.NoPermissionError({
+                    message: tpl(messages.noRenamePermission)
+                });
+            }
+
+            await knex('social_media_assets')
+                .where({id})
+                .update({display_name: displayName || null, updated_at: new Date()});
+
+            // {data: [...]} like destroyAsset / updateTag: the default serializer turns it into {socialgallery: [...]}
+            return {
+                data: [{
+                    id,
+                    display_name: displayName || null,
+                    original_filename: row.original_filename || null,
+                    name: galleryItemName({...row, display_name: displayName})
                 }]
             };
         }
@@ -2462,7 +3031,7 @@ const controller = {
                     message: tpl(messages.projectNotFound, {projectId})
                 });
             }
-            if (String(project.user_id || '') !== String(userId) && !project.group_id) {
+            if (!(await canWriteOwnOrGroupRow(project, userId))) {
                 throw new errors.NoPermissionError({
                     message: tpl(messages.noProjectPermission)
                 });
@@ -2563,7 +3132,7 @@ const controller = {
                     message: tpl(messages.noAssetPermission)
                 });
             }
-            // Destination job: caller must own the job (or be in its group).
+            // Destination job: caller must own the job (or may write its group).
             // project_id comes from the JOB row, never from the payload (mirror link-assets).
             const job = await knex('social_ai_chart_jobs')
                 .where({id: jobId})
@@ -2573,7 +3142,7 @@ const controller = {
                     message: tpl(messages.jobNotFound, {jobId})
                 });
             }
-            if (String(job.user_id || '') !== String(userId) && !job.group_id) {
+            if (!(await canWriteOwnOrGroupRow(job, userId))) {
                 throw new errors.NoPermissionError({
                     message: tpl(messages.noJobPermission)
                 });
@@ -2588,7 +3157,7 @@ const controller = {
                         message: tpl(messages.projectNotFound, {projectId})
                     });
                 }
-                if (String(project.user_id || '') !== String(userId) && !project.group_id) {
+                if (!(await canWriteOwnOrGroupRow(project, userId))) {
                     throw new errors.NoPermissionError({
                         message: tpl(messages.noProjectPermission)
                     });

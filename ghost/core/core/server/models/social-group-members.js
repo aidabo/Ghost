@@ -38,7 +38,8 @@ SocialGroupMember = ghostBookshelf.Model.extend({
         this.on('saving', this.validateFields);
     },
 
-    async validateFields(model) {
+    async validateFields(model, attrs, options) {
+        const transacting = options?.transacting;
         logging.info('validateFields model:', JSON.stringify(model));
 
         const userId = model.get('user_id');
@@ -63,7 +64,7 @@ SocialGroupMember = ghostBookshelf.Model.extend({
         }
 
         // @ts-ignore
-        const group = await models.SocialGroup.findOne({id: groupId});
+        const group = await models.SocialGroup.findOne({id: groupId}, {transacting});
         if (!group) {
             throw new errors.NotFoundError({message: `Group with ID ${groupId} not found.`});
         }
@@ -73,29 +74,19 @@ SocialGroupMember = ghostBookshelf.Model.extend({
         }
         
         // @ts-ignore
-        const user = await models.User.findOne({id: userId});
+        const user = await models.User.findOne({id: userId}, {transacting});
         if (!user) {
             throw new errors.NotFoundError({message: `User with ID ${userId} not found.`});
         }
 
         // @ts-ignore
-        const role = await models.Role.findOne({id: roleId});
+        const role = await models.Role.findOne({id: roleId}, {transacting});
         if (!role) {
             throw new errors.NotFoundError({message: `Role with ID ${roleId} not found.`});
         }
 
-        if (model.get('id')) {
-            this.validateMemberPermission(groupId, userId);
-        }
-    },
-
-    async validateMemberPermission(groupId, userId) {
-        const allowed = await SocialGroupMember.canManageGroupMembers(groupId, userId);
-        if (!allowed) {
-            throw new errors.NoPermissionError({
-                message: 'You do not have permission to modify group members'
-            });
-        }
+        // 誰が足す・変えるかの確かめは API（api/endpoints/social-group-members.js の assertCanManageGroup）で、頼んだ人について行う。
+        // ここで前にしていた確かめは await されず、しかも頼んだ人ではなく一員本人を見ていたので外した
     },
     
     enforcedFilters: function enforcedFilters(options) {
@@ -147,16 +138,6 @@ SocialGroupMember = ghostBookshelf.Model.extend({
         return filter;
     }
 }, {
-
-    validateDestroyMemberPermission: async function validateDestroyMemberPermission(groupId, userId) {
-        // @ts-ignore
-        const allowed = await this.canManageGroupMembers(groupId, userId);
-        if (!allowed) {
-            throw new errors.NoPermissionError({
-                message: 'You do not have permission to modify group members'
-            });
-        }
-    },
 
     canManageGroupMembers: async function canManageGroupMembers(groupId, userId) {
         logging.info('canManageGroupMembers:', groupId, userId);

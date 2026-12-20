@@ -2,12 +2,15 @@ const debug = require('@tryghost/debug')('i18n');
 const logging = require('@tryghost/logging');
 const url = require('../../api/endpoints/utils/serializers/output/utils/url');
 const events = require('../../lib/common/events');
+const {toFrontUrl, frontArticleUrl} = require('../lib/front-logo');
 
 class EmailServiceWrapper {
     getPostUrl(post) {
         const jsonModel = post.toJSON();
         url.forPost(post.id, jsonModel, {options: {}});
-        return jsonModel.url;
+        // ニュースレターの記事のリンクは front の /article/<id>/（無ければ今までどおり。
+        // docs/mail-user-locale.md・docs/mail-front-links.md §4.6）
+        return frontArticleUrl(post.id) || jsonModel.url;
     }
 
     init() {
@@ -87,6 +90,8 @@ class EmailServiceWrapper {
             urlUtils,
             storageUtils,
             getPostUrl: this.getPostUrl,
+            // ニュースレターのサイトのトップのリンクも front に（未設定なら今までどおり）
+            getSiteUrl: () => toFrontUrl(urlUtils.urlFor('home', true)),
             linkReplacer,
             linkTracking,
             memberAttributionService: memberAttribution.service,

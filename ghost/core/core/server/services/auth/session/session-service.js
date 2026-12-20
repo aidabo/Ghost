@@ -3,6 +3,7 @@ const {
 } = require('@tryghost/errors');
 const errors = require('@tryghost/errors');
 const emailTemplate = require('./emails/signin');
+const {toFrontUrl, frontHost} = require('../../lib/front-logo');
 const UAParser = require('ua-parser-js');
 const got = require('got');
 const IPV4_REGEX = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
@@ -259,9 +260,11 @@ module.exports = function createSessionService({
         const recipient = user.get('email');
         const siteTitle = getSettingsCache('title');
         const siteLogo = getBlogLogo();
-        const siteUrl = urlUtils.urlFor('home', true);
-        const domain = urlUtils.urlFor('home', true).match(new RegExp('^https?://([^/:?#]+)(?:[/:?#]|$)', 'i'));
-        const siteDomain = (domain && domain[1]);
+        const ghostSiteUrl = urlUtils.urlFor('home', true);
+        const siteUrl = toFrontUrl(ghostSiteUrl);
+        const domain = ghostSiteUrl.match(new RegExp('^https?://([^/:?#]+)(?:[/:?#]|$)', 'i'));
+        // front の URL が無ければ今までの表示名（ポートを外したホスト）のまま
+        const siteDomain = frontHost() || (domain && domain[1]);
         const email = emailTemplate({
             t,
             siteTitle: siteTitle,

@@ -1164,8 +1164,10 @@ describe('Email renderer', function () {
         let basePost;
         let addTrackingToUrlStub;
         let labsEnabled;
+        let siteUrlOverride;
 
         beforeEach(function () {
+            siteUrlOverride = null;
             renderedPost = '<p>Lexical Test</p><img class="is-light-background" src="test-dark" /><img class="is-dark-background" src="test-light" />';
             labsEnabled = true; // TODO: odd default because it means we're testing the unused email-customization template
             basePost = {
@@ -1230,6 +1232,7 @@ describe('Email renderer', function () {
                 getPostUrl: () => {
                     return postUrl;
                 },
+                getSiteUrl: () => siteUrlOverride || 'http://example.com/subdirectory',
                 renderers: {
                     lexical: {
                         render: () => {
@@ -1292,6 +1295,24 @@ describe('Email renderer', function () {
                 segment,
                 options
             );
+        });
+
+        it('uses getSiteUrl for the header links (the front site)', async function () {
+            // ニュースレターのサイトのトップのリンクは front（docs/mail-front-links.md §4.6）
+            siteUrlOverride = 'https://front.example.com';
+            const post = createModel(basePost);
+            const newsletter = createModel({
+                header_image: null,
+                name: 'Test Newsletter',
+                show_badge: false,
+                feedback_enabled: false,
+                show_post_title_section: true,
+                show_header_name: true
+            });
+
+            const response = await emailRenderer.renderBody(post, newsletter, null, {});
+
+            assert.ok(response.html.includes('front.example.com'), 'the header links use the front site');
         });
 
         it('returns feedback buttons and unsubscribe links', async function () {

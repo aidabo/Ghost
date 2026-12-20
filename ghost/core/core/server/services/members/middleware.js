@@ -21,7 +21,8 @@ const settingsHelpers = require('../settings-helpers');
 const messages = {
     missingUuid: 'Missing uuid.',
     invalidUuid: 'Invalid uuid.',
-    invalidKey: 'Invalid key.'
+    invalidKey: 'Invalid key.',
+    invalidOTC: 'The code is wrong or has expired. Please request a new one.'
 };
 
 const getFreeTier = async function getFreeTier() {
@@ -300,7 +301,17 @@ const updateMemberNewsletters = async function updateMemberNewsletters(req, res)
 
 const updateMemberData = async function updateMemberData(req, res) {
     try {
-        const data = _.pick(req.body, 'name', 'expertise', 'subscribed', 'newsletters', 'enable_comment_notifications');
+        // locale: 画面の言葉（メールの言葉に使う。docs/mail-user-locale.md）。
+        // ja・en・zh だけを保存する（ja-JP などは先頭の 2 文字。ほかの言葉は捨てる）
+        const data = _.pick(req.body, 'name', 'expertise', 'subscribed', 'newsletters', 'enable_comment_notifications', 'locale');
+        if (data.locale !== undefined) {
+            const lang = String(data.locale || '').trim().toLowerCase().split(/[-_]/)[0];
+            if (['ja', 'en', 'zh'].includes(lang)) {
+                data.locale = lang;
+            } else {
+                delete data.locale;
+            }
+        }
         const member = await membersService.ssr.getMemberDataFromSession(req, res);
         if (member) {
             const options = {
@@ -322,6 +333,29 @@ const updateMemberData = async function updateMemberData(req, res) {
             'Content-Type': 'text/plain;charset=UTF-8'
         });
         res.end(err.message);
+    }
+};
+
+/**
+ * メールの 6 桁のコード（OTC）で入る（ログイン・登録）。jibunsee-react docs/planning/staff-password-reset-code.md §8。
+ * 本文 { otc, otcRef }（upstream の Ghost と同じ名前）。合えば Ghost の中で token をセッションに替え、
+ * 会員の cookie を付けて返す。token はブラウザに返さない（アドレスに載せると履歴やログに残るため）。
+ */
+const verifyOTC = async function verifyOTC(req, res, next) {
+    try {
+        const {otc, otcRef} = req.body || {};
+        const token = await membersService.api.tokenProvider.verifyOTC(otcRef, typeof otc === 'string' ? otc : String(otc ?? ''));
+        if (!token) {
+            throw new errors.BadRequestError({
+                message: tpl(messages.invalidOTC),
+                code: 'INVALID_OTC'
+            });
+        }
+        const member = await membersService.ssr.exchangeTokenValueForSession(req, res, token);
+        spamPrevention.membersAuth().reset(req.ip, `${member.email}login`);
+        res.json({success: true});
+    } catch (err) {
+        next(err);
     }
 };
 
@@ -429,6 +463,7 @@ module.exports = {
     loadMemberSession,
     authMemberByUuid,
     createSessionFromMagicLink,
+    verifyOTC,
     getIdentityToken,
     getMemberNewsletters,
     getMemberData,

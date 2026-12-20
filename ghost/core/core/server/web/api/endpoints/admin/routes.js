@@ -254,7 +254,29 @@ module.exports = function apiRoutes() {
         http(api.authentication.generateResetToken)
     );
     router.put('/authentication/password_reset', shared.middleware.brute.globalBlock, http(api.authentication.resetPassword));
+    // 6 桁のコードで決め直す（services/auth/password-reset-code.js）。送るのは IP ごと・メールごとに、確かめるのも IP ごと・メールごとに数える
+    router.post('/authentication/password_reset_code',
+        shared.middleware.brute.globalReset,
+        shared.middleware.brute.resetCodeSendPerEmail,
+        http(api.authentication.generateResetCode)
+    );
+    router.put('/authentication/password_reset_code',
+        shared.middleware.brute.resetCodeVerifyPerIp,
+        shared.middleware.brute.resetCodeVerifyPerEmail,
+        http(api.authentication.resetPasswordWithCode)
+    );
+    // 「アカウント作成」の招待の 6 桁の認証コード（services/auth/invitation-code.js）。合えば招待の token を返す
+    router.post('/authentication/invitation_code',
+        shared.middleware.brute.inviteCodeVerifyPerIp,
+        shared.middleware.brute.inviteCodeVerifyPerEmail,
+        http(api.authentication.verifyInvitationCode)
+    );
     router.post('/authentication/invitation', http(api.authentication.acceptInvitation));
+    // 招待を受けるページが token で 1 件読む（種類・グループ名・招いた人の名前だけ）。IP ごとに回数を数える
+    router.get('/authentication/invitation_info',
+        shared.middleware.brute.inviteInfoPerIp,
+        http(api.authentication.invitationInfo)
+    );
     router.get('/authentication/invitation', http(api.authentication.isInvitation));
     router.post('/authentication/setup', http(api.authentication.setup));
     router.put('/authentication/setup', mw.authAdminApi, http(api.authentication.updateSetup));
@@ -293,7 +315,13 @@ module.exports = function apiRoutes() {
     // ## Invites
     router.get('/invites', mw.authAdminApi, http(api.invites.browse));
     router.get('/invites/:id', mw.authAdminApi, http(api.invites.read));
-    router.post('/invites', mw.authAdminApi, http(api.invites.add));
+    // include_code=true（「アカウント作成」）のときだけ、6 桁を送る回数を IP ごと・メールごとに数える
+    router.post('/invites',
+        mw.authAdminApi,
+        shared.middleware.brute.inviteCodeSendPerIp,
+        shared.middleware.brute.inviteCodeSendPerEmail,
+        http(api.invites.add)
+    );
     router.del('/invites/:id', mw.authAdminApi, http(api.invites.destroy));
 
     // ## Redirects

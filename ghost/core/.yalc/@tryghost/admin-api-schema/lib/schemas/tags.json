@@ -85,6 +85,10 @@
         "classification": {
           "type": ["string", "null"],
           "maxLength": 100
+        },
+        "group_id": {
+          "type": ["string", "null"],
+          "maxLength": 24
         }
       }
     }

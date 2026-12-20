@@ -196,6 +196,89 @@ const controller = {
         }
     },
 
+    // スタッフがパスワードを忘れたとき、メールの 6 桁のコードで決め直す（services/auth/password-reset-code.js）。
+    // 登録の無いメールでも同じ応答（どちらも 200）。permissions は今の resetPassword と同じく false（ログイン前の口）
+    generateResetCode: {
+        headers: {
+            cacheInvalidate: false
+        },
+        validation: {
+            docName: 'password_reset_code'
+        },
+        permissions: false,
+        query(frame) {
+            const {email, locale} = frame.data.password_reset_code[0];
+            return Promise.resolve()
+                .then(() => auth.setup.assertSetupCompleted(true)())
+                // 送ったときの目印（ref）を返す。登録の無いメールでも同じ形で返る
+                .then(() => auth.passwordResetCode.requestCode({email, locale}, api.settings, api.mail, {context: {internal: true}}));
+        }
+    },
+
+    resetPasswordWithCode: {
+        headers: {
+            cacheInvalidate: false
+        },
+        validation: {
+            docName: 'password_reset_code',
+            data: {
+                email: {required: true},
+                ref: {required: true},
+                code: {required: true},
+                newPassword: {required: true},
+                ne2Password: {required: true}
+            }
+        },
+        permissions: false,
+        query(frame) {
+            const data = frame.data.password_reset_code[0];
+            return Promise.resolve()
+                .then(() => auth.setup.assertSetupCompleted(true)())
+                .then(() => auth.passwordResetCode.resetWithCode(data, {context: {internal: true}}));
+        }
+    },
+
+    // 「アカウント作成」の招待の 6 桁の認証コード（services/auth/invitation-code.js）。
+    // 合えば招待の token（メールのリンクの /signup/ の後ろと同じ値）を返す。登録は今の acceptInvitation。
+    verifyInvitationCode: {
+        headers: {
+            cacheInvalidate: false
+        },
+        validation: {
+            docName: 'invitation_code'
+        },
+        permissions: false,
+        query(frame) {
+            const data = frame.data.invitation_code[0];
+            return Promise.resolve()
+                .then(() => auth.setup.assertSetupCompleted(true)())
+                .then(() => auth.invitationCode.verifyCode(data, {context: {internal: true}}));
+        }
+    },
+
+    // 招待を受けるページ（front の /invite/<token>）が、token で招待を 1 件だけ読む
+    // （jibunsee-react docs/planning/invite-links.md の D10）。種類・グループ名・招いた人の名前だけを返す。
+    // メールアドレス・id は返さない。無い・期限切れ・使い済みは同じ 404。回数は IP ごとに数える（routes.js）
+    invitationInfo: {
+        headers: {
+            cacheInvalidate: false
+        },
+        options: ['token'],
+        validation: {
+            options: {
+                token: {
+                    required: true
+                }
+            }
+        },
+        permissions: false,
+        query(frame) {
+            return Promise.resolve()
+                .then(() => auth.setup.assertSetupCompleted(true)())
+                .then(() => invitations.groupInvite.invitationInfo(frame.options.token));
+        }
+    },
+
     acceptInvitation: {
         headers: {
             cacheInvalidate: false

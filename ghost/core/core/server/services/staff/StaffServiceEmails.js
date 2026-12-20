@@ -3,6 +3,32 @@ const path = require('path');
 const moment = require('moment');
 const glob = require('glob');
 const {EmailAddressParser} = require('@tryghost/email-addresses');
+const {siteIconOrFrontLogo, toFrontUrl, frontHost, frontSettingsUrl} = require('../lib/front-logo');
+const {mailT} = require('../lib/mail-i18n');
+
+/**
+ * メールの data の URL を front にする（siteUrl・siteDomain）。
+ * mentions・recommendations は front に対応する画面が無いので Ghost の管理画面のまま。テンプレートの
+ * `{{siteUrl}}ghost/#/…` の連結をやめ、完成した URL（mentionsUrl・recommendationsUrl）を渡す。
+ * front の URL が無ければ今の値のまま（`frontHost` は null を返す）。
+ * @param {object} data
+ * @param {{siteUrl?: string, urlJoin?: Function, env?: NodeJS.ProcessEnv}} [options]
+ * @returns {object}
+ */
+function withFrontStaffData(data, {siteUrl, urlJoin, env = process.env} = {}) {
+    const ghostSiteUrl = String(siteUrl || data.siteUrl || '');
+    const joined = relativePath => (typeof urlJoin === 'function' ? urlJoin(ghostSiteUrl, relativePath) : ghostSiteUrl);
+    const settingsUrl = frontSettingsUrl(env);
+    return {
+        ...data,
+        siteUrl: toFrontUrl(ghostSiteUrl, env),
+        siteDomain: frontHost(env) || data.siteDomain,
+        // メール設定の変更は front の /settings（Ghost の管理画面はテナントの初期化だけ。2026-12-07 の決定）
+        staffUrl: settingsUrl || data.staffUrl,
+        mentionsUrl: joined('ghost/#/mentions'),
+        recommendationsUrl: joined('ghost/#/settings/recommendations')
+    };
+}
 
 class StaffServiceEmails {
     constructor({logging, models, mailer, settingsHelpers, settingsCache, blogIcon, urlUtils, labs}) {
@@ -29,7 +55,7 @@ class StaffServiceEmails {
             const to = user.email;
             const memberData = this.getMemberData(member);
 
-            const subject = `🥳 Free member signup: ${memberData.name}`;
+            const subject = this.mailTranslator(user.locale)('🥳 Free member signup: {{name}}', {name: memberData.name});
 
             let attributionTitle = attribution?.title || '';
             // In case of a homepage attribution, we want to show the title as "Homepage" on email
@@ -45,11 +71,12 @@ class StaffServiceEmails {
                 attributionUrl: attribution?.url || '',
                 referrerSource: attribution?.referrerSource,
                 siteTitle: this.settingsCache.get('title'),
-                siteIconUrl: this.blogIcon.getIconUrl({absolute: true, fallbackToDefault: false}),
+                siteIconUrl: this.getSiteIconUrl(),
                 siteUrl: this.urlUtils.getSiteUrl(),
                 siteDomain: this.siteDomain,
                 accentColor: this.settingsCache.get('accent_color'),
                 fromEmail: this.fromEmailAddress,
+                recipientLocale: user.locale,
                 toEmail: to,
                 staffUrl: staffUrl
             };
@@ -72,7 +99,7 @@ class StaffServiceEmails {
             const to = user.email;
             const memberData = this.getMemberData(member);
 
-            const subject = `💸 Paid subscription started: ${memberData.name}`;
+            const subject = this.mailTranslator(user.locale)('💸 Paid subscription started: {{name}}', {name: memberData.name});
 
             const amount = this.getAmount(subscription?.amount);
             const formattedAmount = this.getFormattedAmount({currency: subscription?.currency, amount});
@@ -105,11 +132,12 @@ class StaffServiceEmails {
                 offerData,
                 subscriptionData,
                 siteTitle: this.settingsCache.get('title'),
-                siteIconUrl: this.blogIcon.getIconUrl({absolute: true, fallbackToDefault: false}),
+                siteIconUrl: this.getSiteIconUrl(),
                 siteUrl: this.urlUtils.getSiteUrl(),
                 siteDomain: this.siteDomain,
                 accentColor: this.settingsCache.get('accent_color'),
                 fromEmail: this.fromEmailAddress,
+                recipientLocale: user.locale,
                 toEmail: to,
                 staffUrl: staffUrl
             };
@@ -131,7 +159,7 @@ class StaffServiceEmails {
         for (const user of users) {
             const to = user.email;
             const memberData = this.getMemberData(member);
-            const subject = `⚠️ Cancellation: ${memberData.name}`;
+            const subject = this.mailTranslator(user.locale)('⚠️ Cancellation: {{name}}', {name: memberData.name});
 
             const amount = this.getAmount(subscription?.amount);
             const formattedAmount = this.getFormattedAmount({currency: subscription?.currency, amount});
@@ -156,11 +184,12 @@ class StaffServiceEmails {
                 tierData,
                 subscriptionData,
                 siteTitle: this.settingsCache.get('title'),
-                siteIconUrl: this.blogIcon.getIconUrl({absolute: true, fallbackToDefault: false}),
+                siteIconUrl: this.getSiteIconUrl(),
                 siteUrl: this.urlUtils.getSiteUrl(),
                 siteDomain: this.siteDomain,
                 accentColor: this.settingsCache.get('accent_color'),
                 fromEmail: this.fromEmailAddress,
+                recipientLocale: user.locale,
                 toEmail: to,
                 staffUrl: staffUrl
             };
@@ -177,6 +206,15 @@ class StaffServiceEmails {
     }
 
     /**
+     * メールのロゴ: サイトのアイコン、無ければ front のロゴ（services/lib/front-logo.js の siteIconOrFrontLogo）。
+     * どちらも無ければ null（雛形は {{#if siteIconUrl}} でロゴを出さない。今までどおり）
+     * @returns {string|null}
+     */
+    getSiteIconUrl() {
+        return siteIconOrFrontLogo(this.blogIcon.getIconUrl({absolute: true, fallbackToDefault: false}));
+    }
+
+    /**
      * @param {object} recipient
      * @param {string} recipient.email
      * @param {string} recipient.slug
@@ -186,7 +224,7 @@ class StaffServiceEmails {
 
         return {
             siteTitle: this.settingsCache.get('title'),
-            siteIconUrl: this.blogIcon.getIconUrl({absolute: true, fallbackToDefault: false}),
+            siteIconUrl: this.getSiteIconUrl(),
             siteUrl: this.urlUtils.getSiteUrl(),
             siteDomain: this.siteDomain,
             accentColor: this.settingsCache.get('accent_color'),
@@ -236,9 +274,12 @@ class StaffServiceEmails {
                 fromEmail: this.fromEmailAddress,
                 ...emailData,
                 partial: `milestones/${milestone.value}`,
+                recipientLocale: user.locale,
                 toEmail: to,
                 adminUrl: this.urlUtils.urlFor('admin', true),
-                staffUrl: staffUrl
+                staffUrl: staffUrl,
+                // ロゴは、ほかのスタッフへの知らせと同じく、サイトのアイコン → front のロゴ（どちらも無ければ雛形の Ghost のロゴ）
+                logoUrl: this.getSiteIconUrl()
             };
 
             const {html, text} = await this.renderEmailTemplate('new-milestone-received', templateData);
@@ -272,7 +313,6 @@ class StaffServiceEmails {
         const users = await this.models.User.getEmailAlertUsers('donation');
         const formattedAmount = this.getFormattedAmount({currency: donationPaymentEvent.currency, amount: donationPaymentEvent.amount / 100});
 
-        const subject = `💰 One-time payment received: ${formattedAmount} from ${donationPaymentEvent.name ?? donationPaymentEvent.email}`;
         const memberData = donationPaymentEvent.memberId ? this.getMemberData({
             id: donationPaymentEvent.memberId,
             name: donationPaymentEvent.name ?? null,
@@ -282,14 +322,20 @@ class StaffServiceEmails {
         for (const user of users) {
             const to = user.email;
 
+            const subject = this.mailTranslator(user.locale)('💰 One-time payment received: {{amount}} from {{name}}', {
+                amount: formattedAmount,
+                name: donationPaymentEvent.name ?? donationPaymentEvent.email
+            });
+
             let staffUrl = this.urlUtils.urlJoin(this.urlUtils.urlFor('admin', true), '#', `/settings/staff/${user.slug}`);
 
             const templateData = {
                 siteTitle: this.settingsCache.get('title'),
                 siteUrl: this.urlUtils.getSiteUrl(),
-                siteIconUrl: this.blogIcon.getIconUrl({absolute: true, fallbackToDefault: false}),
+                siteIconUrl: this.getSiteIconUrl(),
                 siteDomain: this.siteDomain,
                 fromEmail: this.fromEmailAddress,
+                recipientLocale: user.locale,
                 toEmail: to,
                 adminUrl: this.urlUtils.urlFor('admin', true),
                 staffUrl: staffUrl,
@@ -483,6 +529,14 @@ class StaffServiceEmails {
         });
     }
 
+    frontData(data, sharedData) {
+        const merged = {...data, ...sharedData};
+        return withFrontStaffData(merged, {
+            siteUrl: merged.siteUrl || this.urlUtils.getSiteUrl(),
+            urlJoin: this.urlUtils.urlJoin.bind(this.urlUtils)
+        });
+    }
+
     async renderHTML(templateName, data) {
         const htmlTemplateSource = await fs.readFile(path.join(__dirname, './email-templates/', `${templateName}.hbs`), 'utf8');
         const htmlTemplate = this.Handlebars.compile(Buffer.from(htmlTemplateSource).toString());
@@ -492,9 +546,9 @@ class StaffServiceEmails {
             sharedData = await this.getSharedData(data.recipient);
         }
 
-        const html = htmlTemplate({
-            ...data,
-            ...sharedData
+        // 受信者の言葉（無ければサイトの言葉。mailT が決める）
+        const html = htmlTemplate(this.frontData(data, sharedData), {
+            helpers: {t: this.mailHelper(this.recipientLocaleOf(data))}
         });
 
         const juice = require('juice');
@@ -510,10 +564,29 @@ class StaffServiceEmails {
             sharedData = await this.getSharedData(data.recipient);
         }
 
-        return textTemplate({
-            ...data,
-            ...sharedData
-        });
+        return textTemplate({...this.frontData(data, sharedData), t: this.mailTextTranslator(this.recipientLocaleOf(data))});
+    }
+
+    /** 受信者の言葉（メールの templateData の recipientLocale・recipient.locale）。無ければサイトの言葉 */
+    recipientLocaleOf(data) {
+        return data?.recipientLocale || data?.recipient?.locale;
+    }
+
+    /** 受信者の言葉（無ければサイトの言葉）の t。docs/mail-user-locale.md */
+    mailTranslator(locale) {
+        return mailT(locale, this.settingsCache.get('locale'));
+    }
+
+    /** テキストのメール用の t（HTML のエスケープをしない。差し込む名前などに &quot; を出さない） */
+    mailTextTranslator(locale) {
+        const t = this.mailTranslator(locale);
+        return (key, vars = {}) => t(key, {...vars, interpolation: {escapeValue: false}});
+    }
+
+    /** Handlebars の `{{{t "..." var=...}}}` 用（値は i18next がエスケープする） */
+    mailHelper(locale) {
+        const t = this.mailTranslator(locale);
+        return (key, options) => t(key, options.hash);
     }
 
     async renderEmailTemplate(templateName, data) {
@@ -525,3 +598,4 @@ class StaffServiceEmails {
 }
 
 module.exports = StaffServiceEmails;
+module.exports.withFrontStaffData = withFrontStaffData;

@@ -26,6 +26,8 @@ const imageStorage = require('../../adapters/storage').getStorage('images');
 const fileStorage = require('../../adapters/storage').getStorage('files');
 
 const emailTemplate = require('./email-template');
+const {toFrontUrl} = require('../../services/lib/front-logo');
+const {mailT} = require('../../services/lib/mail-i18n');
 const ghostMailer = new GhostMailer();
 
 const messages = {
@@ -471,7 +473,8 @@ class ImportManager {
         emailRecipient,
         importTag
     }) {
-        const siteUrl = new URL(urlUtils.urlFor('home', null, true));
+        const ghostSiteUrl = urlUtils.urlFor('home', null, true);
+        const siteUrl = new URL(toFrontUrl(ghostSiteUrl) || ghostSiteUrl);
         const postsUrl = new URL('posts', urlUtils.urlFor('admin', null, true));
         if (importTag && result?.data?.tags) {
             const tag = result.data.tags.find(t => t.name === importTag);
@@ -482,7 +485,9 @@ class ImportManager {
             result,
             siteUrl,
             postsUrl,
-            emailRecipient
+            emailRecipient,
+            // 画面の言葉（受信者がいないのでサイトの言葉。docs/mail-user-locale.md）
+            t: mailT()
         });
     }
 
