@@ -3,6 +3,7 @@ const tpl = require('@tryghost/tpl');
 const errors = require('@tryghost/errors');
 const ObjectId = require('bson-objectid').default;
 const models = require('../../models');
+const staffScope = require('./utils/staff-scope');
 
 const ADMIN_ROLES = new Set(['Owner', 'Administrator', 'Admin']);
 
@@ -22,6 +23,45 @@ const CONVERSATIONS_TABLE = models.SocialAiConversation?.prototype?.tableName ||
 const MESSAGES_TABLE = models.SocialAiMessage?.prototype?.tableName || 'social_ai_messages';
 // @ts-ignore
 const USAGES_TABLE = models.SocialAiUsage?.prototype?.tableName || 'social_ai_usages';
+const PROJECTS_TABLE = 'social_ai_projects';
+
+const assertProjectRead = async (frame, projectId) => {
+    const knex = models.Base.knex;
+    const project = await knex(PROJECTS_TABLE).where({id: projectId}).first();
+    if (!project) {
+        throw new errors.NotFoundError({message: tpl('Project not found.')});
+    }
+    const userId = getCurrentUserId(frame);
+    if (getCurrentIntegrationId(frame)) {
+        return project;
+    }
+    if (!userId) {
+        throw new errors.NoPermissionError({message: tpl(messages.userRequired)});
+    }
+    const scope = await staffScope.getStaffScope(userId);
+    const newsroomScope = await staffScope.getNewsroomReadScope(userId);
+    if (scope.isSystemAdmin || staffScope.canReadRowAsNoGroupReader(scope, project) || staffScope.canReadPublishedProject(newsroomScope, project)) {
+        return project;
+    }
+    if (project.group_id) {
+        const group = await models.SocialGroup.findOne({id: project.group_id});
+        const targetUserId = getCurrentIntegrationId(frame)
+            ? (frame.options?.user_id || userId)
+            : await resolveTargetUserId(frame);
+        const allowed = group && await models.SocialGroup.canAccessGroup(group, targetUserId || userId, 'read');
+        if (!allowed) {
+            throw new errors.NoPermissionError({message: tpl(messages.noPermission)});
+        }
+        return project;
+    }
+    const targetUserId = getCurrentIntegrationId(frame)
+        ? (frame.options?.user_id || null)
+        : await resolveTargetUserId(frame);
+    if (project.user_id !== targetUserId) {
+        throw new errors.NoPermissionError({message: tpl(messages.noPermission)});
+    }
+    return project;
+};
 
 const isAdminUser = async (userId) => {
     if (!userId) {
@@ -210,6 +250,7 @@ const controller = {
         },
         options: [
             'group_id',
+            'project_id',
             'user_id',
             'provider',
             'visibility',
@@ -219,23 +260,35 @@ const controller = {
         permissions: false,
         async query(frame) {
             const knex = models.Base.knex;
-            const targetUserId = await resolveTargetUserId(frame);
             const groupId = normalizeGroupId(frame.options?.group_id || null);
+            const projectId = String(frame.options?.project_id || '').trim() || null;
+            if (projectId) {
+                await assertProjectRead(frame, projectId);
+            }
+            const targetUserId = projectId && getCurrentIntegrationId(frame)
+                ? (frame.options?.user_id || null)
+                : await resolveTargetUserId(frame);
             const provider = frame.options?.provider || null;
             const visibility = frame.options?.visibility || null;
             const limit = parseLimit(frame.options?.limit);
             const page = parsePage(frame.options?.page);
             const offset = (page - 1) * limit;
 
-            await assertGroupAccess({
-                frame,
-                groupId,
-                targetUserId,
-                permission: 'read'
-            });
+            if (!projectId) {
+                await assertGroupAccess({
+                    frame,
+                    groupId,
+                    targetUserId,
+                    permission: 'read'
+                });
+            }
 
-            const baseFilter = knex(CONVERSATIONS_TABLE)
-                .where({ user_id: targetUserId });
+            const baseFilter = knex(CONVERSATIONS_TABLE);
+            if (projectId) {
+                baseFilter.where({project_id: projectId});
+            } else {
+                baseFilter.where({user_id: targetUserId}).whereNull('project_id');
+            }
 
             if (groupId) {
                 baseFilter.andWhere('group_id', groupId);
@@ -266,6 +319,7 @@ const controller = {
                 id: row.id,
                 user_id: row.user_id,
                 group_id: row.group_id,
+                project_id: row.project_id || null,
                 title: row.title,
                 provider: row.provider,
                 model: row.model,
@@ -298,13 +352,20 @@ const controller = {
         headers: { cacheInvalidate: false },
         options: [
             'group_id',
+            'project_id',
             'user_id'
         ],
         data: ['id'],
         permissions: false,
         async query(frame) {
             const knex = models.Base.knex;
-            const targetUserId = await resolveTargetUserId(frame);
+            const projectId = String(frame.options?.project_id || '').trim() || null;
+            if (projectId) {
+                await assertProjectRead(frame, projectId);
+            }
+            const targetUserId = projectId && getCurrentIntegrationId(frame)
+                ? (frame.options?.user_id || null)
+                : await resolveTargetUserId(frame);
             const conversationId = frame.data.id;
 
             const conversation = await knex(CONVERSATIONS_TABLE)
@@ -317,7 +378,14 @@ const controller = {
                 });
             }
 
-            if (conversation.user_id !== targetUserId) {
+            if (projectId && conversation.project_id !== projectId) {
+                throw new errors.NotFoundError({message: tpl(messages.notFound)});
+            }
+            if (conversation.project_id && !projectId) {
+                throw new errors.NotFoundError({message: tpl(messages.notFound)});
+            }
+
+            if (!projectId && conversation.user_id !== targetUserId) {
                 const currentUserId = getCurrentUserId(frame);
                 const currentIntegrationId = getCurrentIntegrationId(frame);
                 const isAllowed = Boolean(currentIntegrationId) || await isAdminUser(currentUserId);
@@ -335,16 +403,21 @@ const controller = {
                 });
             }
 
-            await assertGroupAccess({
-                frame,
-                groupId: conversation.group_id || groupId,
-                targetUserId,
-                permission: 'read'
-            });
+            if (!projectId) {
+                await assertGroupAccess({
+                    frame,
+                    groupId: conversation.group_id || groupId,
+                    targetUserId,
+                    permission: 'read'
+                });
+            }
 
             const messageRows = await knex(MESSAGES_TABLE)
                 .where({ conversation_id: conversationId })
-                .orderBy('created_at', 'asc');
+                .orderByRaw('CASE WHEN sequence IS NULL THEN 0 ELSE 1 END ASC')
+                .orderBy('sequence', 'asc')
+                .orderBy('created_at', 'asc')
+                .orderBy('id', 'asc');
 
             const usageTotals = await knex(USAGES_TABLE)
                 .where({ conversation_id: conversationId })
@@ -360,6 +433,7 @@ const controller = {
                 id: conversation.id,
                 user_id: conversation.user_id,
                 group_id: conversation.group_id,
+                project_id: conversation.project_id || null,
                 title: conversation.title,
                 provider: conversation.provider,
                 model: conversation.model,
@@ -391,6 +465,7 @@ const controller = {
             'conversation_id',
             'user_id',
             'group_id',
+            'project_id',
             'visibility',
             'provider',
             'model',
@@ -398,6 +473,7 @@ const controller = {
             'title',
             'user_message',
             'assistant_message',
+            'client_message_id',
             'prompt_tokens',
             'completion_tokens',
             'total_tokens',
@@ -425,6 +501,17 @@ const controller = {
                 });
             }
 
+            const hasGroupId = Object.prototype.hasOwnProperty.call(payload, 'group_id');
+            let groupId = hasGroupId ? normalizeGroupId(payload.group_id || null) : undefined;
+            const projectId = String(payload.project_id || '').trim() || null;
+            let project = null;
+            if (projectId) {
+                project = await assertProjectRead(frame, projectId);
+                if (groupId && groupId !== project.group_id) {
+                    throw new errors.ValidationError({message: '`group_id` must match the project group.'});
+                }
+                groupId = project.group_id || null;
+            }
             const targetUserId = await resolveTargetUserId({
                 ...frame,
                 data: {
@@ -432,9 +519,6 @@ const controller = {
                     user_id: payload.user_id || currentUserId
                 }
             });
-
-            const hasGroupId = Object.prototype.hasOwnProperty.call(payload, 'group_id');
-            const groupId = hasGroupId ? normalizeGroupId(payload.group_id || null) : undefined;
             const visibility = payload.visibility || 'private';
             const provider = payload.provider || null;
             const model = payload.model || null;
@@ -454,13 +538,16 @@ const controller = {
             const now = new Date();
             const nowSql = formatMySqlDateTime(now);
             const messageIds = [];
+            let duplicateMessage = false;
 
-            await assertGroupAccess({
-                frame,
-                groupId,
-                targetUserId,
-                permission: 'write'
-            });
+            if (!projectId) {
+                await assertGroupAccess({
+                    frame,
+                    groupId,
+                    targetUserId,
+                    permission: 'write'
+                });
+            }
 
             const normalizedTitle = buildConversationTitle({
                 provider,
@@ -474,66 +561,106 @@ const controller = {
                     .first();
 
                 if (!existingConversation) {
-                    await trx(CONVERSATIONS_TABLE).insert({
-                        id: conversationId,
-                        user_id: targetUserId,
-                        group_id: groupId,
-                        title: normalizedTitle,
-                        provider,
-                        model,
-                        response_mode: responseMode,
-                        visibility,
-                        created_at: nowSql,
-                        updated_at: nowSql
-                    });
-                } else {
-                    if (existingConversation.user_id !== targetUserId) {
-                        const adminAllowed = Boolean(currentIntegrationId) || await isAdminUser(currentUserId);
-                        if (!adminAllowed) {
-                            throw new errors.NoPermissionError({
-                                message: tpl(messages.noPermission)
-                            });
+                    let createdOrRaced;
+                    try {
+                        await trx(CONVERSATIONS_TABLE).insert({
+                            id: conversationId,
+                            user_id: targetUserId,
+                            group_id: groupId,
+                            project_id: projectId,
+                            title: normalizedTitle,
+                            provider,
+                            model,
+                            response_mode: responseMode,
+                            visibility,
+                            created_at: nowSql,
+                            updated_at: nowSql
+                        });
+                        createdOrRaced = await trx(CONVERSATIONS_TABLE).where({id: conversationId}).first();
+                    } catch (err) {
+                        createdOrRaced = await trx(CONVERSATIONS_TABLE).where({id: conversationId}).forUpdate().first();
+                        if (!createdOrRaced) {
+                            throw err;
                         }
+                    }
+                    if ((createdOrRaced.project_id || null) !== projectId || (!projectId && createdOrRaced.user_id !== targetUserId)) {
+                        throw new errors.NotFoundError({message: tpl(messages.notFound)});
+                    }
+                } else {
+                    if ((existingConversation.project_id || null) !== projectId) {
+                        throw new errors.NotFoundError({message: tpl(messages.notFound)});
+                    }
+                    const conversationManager = Boolean(currentIntegrationId) || (targetUserId && existingConversation.user_id === targetUserId) || await isAdminUser(currentUserId);
+                    if (!projectId && !conversationManager) {
+                        throw new errors.NoPermissionError({
+                            message: tpl(messages.noPermission)
+                        });
                     }
 
                     const existingTitle = String(existingConversation.title || '').trim();
                     const existingProvider = String(existingConversation.provider || provider || '').trim();
                     const shouldUpgradeTitle = !existingTitle || existingTitle === existingProvider;
                     const hasIncomingTitle = String(title || '').trim().length > 0;
-                    const nextTitle = (manualTitle && hasIncomingTitle)
-                        ? String(title).trim()
-                        : (shouldUpgradeTitle ? normalizedTitle : existingTitle);
+                    const keepProjectMetadata = Boolean(projectId) && !conversationManager;
+                    let nextTitle = existingTitle;
+                    if (conversationManager) {
+                        nextTitle = (manualTitle && hasIncomingTitle)
+                            ? String(title).trim()
+                            : (shouldUpgradeTitle ? normalizedTitle : existingTitle);
+                    }
 
                     await trx(CONVERSATIONS_TABLE)
                         .where({ id: conversationId })
                         .update({
-                            group_id: hasGroupId ? groupId : existingConversation.group_id,
+                            group_id: projectId ? existingConversation.group_id : (hasGroupId ? groupId : existingConversation.group_id),
                             title: nextTitle,
-                            provider: provider || existingConversation.provider,
-                            model: model || existingConversation.model,
-                            response_mode: responseMode || existingConversation.response_mode,
-                            visibility: visibility || existingConversation.visibility,
+                            provider: keepProjectMetadata ? existingConversation.provider : (provider || existingConversation.provider),
+                            model: keepProjectMetadata ? existingConversation.model : (model || existingConversation.model),
+                            response_mode: keepProjectMetadata ? existingConversation.response_mode : (responseMode || existingConversation.response_mode),
+                            visibility: keepProjectMetadata ? existingConversation.visibility : (visibility || existingConversation.visibility),
                             updated_at: nowSql
                         });
                 }
 
                 if (userMessage.trim() || assistantMessage.trim()) {
+                    const clientMessageId = String(payload.client_message_id || '').trim() || null;
+                    if (clientMessageId) {
+                        const prior = await trx(MESSAGES_TABLE).where({conversation_id: conversationId, client_message_id: clientMessageId}).first();
+                        if (prior) {
+                            messageIds.push(prior.id);
+                            duplicateMessage = true;
+                            return;
+                        }
+                    }
                     const turnId = ObjectId().toHexString();
                     messageIds.push(turnId);
-                    await trx(MESSAGES_TABLE).insert({
-                        id: turnId,
-                        conversation_id: conversationId,
-                        user_id: targetUserId,
-                        role: 'turn',
-                        content: JSON.stringify({
-                            user: userMessage,
-                            assistant: assistantMessage
-                        }),
-                        created_at: nowSql
-                    });
+                    await trx(CONVERSATIONS_TABLE).where({id: conversationId}).increment('message_sequence', 1);
+                    const sequenceRow = await trx(CONVERSATIONS_TABLE).where({id: conversationId}).first('message_sequence');
+                    try {
+                        await trx(MESSAGES_TABLE).insert({
+                            id: turnId,
+                            conversation_id: conversationId,
+                            user_id: targetUserId,
+                            client_message_id: clientMessageId,
+                            sequence: sequenceRow.message_sequence,
+                            role: 'turn',
+                            content: JSON.stringify({user: userMessage, assistant: assistantMessage}),
+                            created_at: nowSql
+                        });
+                    } catch (err) {
+                        if (!clientMessageId) {
+                            throw err;
+                        }
+                        const prior = await trx(MESSAGES_TABLE).where({conversation_id: conversationId, client_message_id: clientMessageId}).forUpdate().first();
+                        if (!prior) {
+                            throw err;
+                        }
+                        messageIds[messageIds.length - 1] = prior.id;
+                        duplicateMessage = true;
+                    }
                 }
 
-                if (promptTokens || completionTokens || totalTokens || costUsdMicros) {
+                if (!duplicateMessage && (promptTokens || completionTokens || totalTokens || costUsdMicros)) {
                     await trx(USAGES_TABLE).insert({
                         id: ObjectId().toHexString(),
                         conversation_id: conversationId,
@@ -560,6 +687,7 @@ const controller = {
                 id: conversation.id,
                 user_id: conversation.user_id,
                 group_id: conversation.group_id,
+                project_id: conversation.project_id || null,
                 title: conversation.title,
                 provider: conversation.provider,
                 model: conversation.model,
@@ -578,13 +706,20 @@ const controller = {
         headers: { cacheInvalidate: false },
         options: [
             'group_id',
+            'project_id',
             'user_id'
         ],
         data: ['id', 'is_pinned', 'is_marked', 'title'],
         permissions: false,
         async query(frame) {
             const knex = models.Base.knex;
-            const targetUserId = await resolveTargetUserId(frame);
+            const projectId = String(frame.options?.project_id || '').trim() || null;
+            if (projectId) {
+                await assertProjectRead(frame, projectId);
+            }
+            const targetUserId = projectId && getCurrentIntegrationId(frame)
+                ? (frame.options?.user_id || null)
+                : await resolveTargetUserId(frame);
             const conversationId = String(frame.data?.id || '').trim();
             if (!conversationId) {
                 throw new errors.ValidationError({
@@ -600,6 +735,10 @@ const controller = {
                 throw new errors.NotFoundError({
                     message: tpl(messages.notFound)
                 });
+            }
+
+            if ((conversation.project_id || null) !== projectId) {
+                throw new errors.NotFoundError({message: tpl(messages.notFound)});
             }
 
             if (conversation.user_id !== targetUserId) {
@@ -658,6 +797,7 @@ const controller = {
         headers: { cacheInvalidate: false },
         options: [
             'group_id',
+            'project_id',
             'user_id'
         ],
         data: ['id'],
@@ -673,19 +813,25 @@ const controller = {
             }
 
             const conversationId = String(frame.data?.id || '').trim();
+            const projectId = String(frame.options?.project_id || '').trim() || null;
+            if (projectId) {
+                await assertProjectRead(frame, projectId);
+            }
             if (!conversationId) {
                 throw new errors.ValidationError({
                     message: tpl(messages.conversationIdRequired)
                 });
             }
 
-            const targetUserId = await resolveTargetUserId({
-                ...frame,
-                data: {
-                    ...frame.data,
-                    user_id: frame.options?.user_id || frame.data?.user_id || currentUserId
-                }
-            });
+            const targetUserId = projectId && currentIntegrationId
+                ? (frame.options?.user_id || null)
+                : await resolveTargetUserId({
+                    ...frame,
+                    data: {
+                        ...frame.data,
+                        user_id: frame.options?.user_id || frame.data?.user_id || currentUserId
+                    }
+                });
 
             const conversation = await knex(CONVERSATIONS_TABLE)
                 .where({ id: conversationId })
@@ -697,6 +843,10 @@ const controller = {
                 });
             }
 
+            if ((conversation.project_id || null) !== projectId) {
+                throw new errors.NotFoundError({message: tpl(messages.notFound)});
+            }
+
             if (targetUserId && conversation.user_id !== targetUserId) {
                 const isAllowed = Boolean(currentIntegrationId) || await isAdminUser(currentUserId);
                 if (!isAllowed) {
@@ -706,12 +856,14 @@ const controller = {
                 }
             }
 
-            await assertGroupAccess({
-                frame,
-                groupId: conversation.group_id || frame.options?.group_id || null,
-                targetUserId: conversation.user_id,
-                permission: 'write'
-            });
+            if (!projectId) {
+                await assertGroupAccess({
+                    frame,
+                    groupId: conversation.group_id || frame.options?.group_id || null,
+                    targetUserId: conversation.user_id,
+                    permission: 'write'
+                });
+            }
 
             await knex(CONVERSATIONS_TABLE)
                 .where({ id: conversationId })

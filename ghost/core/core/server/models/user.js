@@ -120,12 +120,22 @@ User = ghostBookshelf.Model.extend({
      * The user model does not use bookshelf-relations yet.
      * Therefore we have to remove the relations manually.
      */
-    onDestroying(model, options) {
+    async onDestroying(model, options) {
         ghostBookshelf.Model.prototype.onDestroying.apply(this, arguments);
-
-        return (options.transacting || ghostBookshelf.knex)('roles_users')
-            .where('user_id', model.id)
-            .del();
+        const trx = options.transacting || ghostBookshelf.knex;
+        const tasks = [trx('roles_users').where('user_id', model.id).del()];
+        if (trx.schema?.hasTable && await trx.schema.hasTable('social_ai_conversations') && await trx.schema.hasTable('social_ai_messages')) {
+            // Preserve the historic user-scoped behavior while detaching
+            // project-owned history from its deleted author. The project_id
+            // NULL / non-NULL predicates keep these cleanup queries disjoint.
+            tasks.push(
+                trx('social_ai_messages').where({user_id: model.id}).whereIn('conversation_id', trx('social_ai_conversations').select('id').whereNull('project_id')).del(),
+                trx('social_ai_conversations').where({user_id: model.id}).whereNull('project_id').del(),
+                trx('social_ai_conversations').where({user_id: model.id}).whereNotNull('project_id').update({user_id: null}),
+                trx('social_ai_messages').where({user_id: model.id}).whereIn('conversation_id', trx('social_ai_conversations').select('id').whereNotNull('project_id')).update({user_id: null})
+            );
+        }
+        return Promise.all(tasks);
     },
 
     onDestroyed: function onDestroyed(model, options) {

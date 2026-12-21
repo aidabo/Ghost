@@ -390,6 +390,7 @@ module.exports = function customApiRoutes(router) {
     router.get('/social/ai/chats', mw.authAdminApi, http(api.socialAiChats.browse));
     router.get('/social/ai/chats/:id', mw.authAdminApi, http(api.socialAiChats.read));
     router.post('/social/ai/chats', mw.authAdminApi, http(api.socialAiChats.add));
+    router.put('/social/ai/chats/:id', mw.authAdminApi, http(api.socialAiChats.edit));
     router.delete('/social/ai/chats/:id', mw.authAdminApi, http(api.socialAiChats.destroy));
     router.get('/social/ai/devices', mw.authAdminApi, http(api.socialAiDevices.browse));
     router.post('/social/ai/devices', mw.authAdminApi, http(api.socialAiDevices.add));

@@ -39,9 +39,10 @@ const SocialAiConversation = ghostBookshelf.Model.extend({
     async validateFields(model) {
         const userId = model.get('user_id');
         const groupId = model.get('group_id');
+        const projectId = model.get('project_id');
         const visibility = model.get('visibility');
 
-        if (!userId) {
+        if (!userId && !projectId) {
             throw new errors.ValidationError({message: 'user_id is required.'});
         }
 
@@ -49,9 +50,16 @@ const SocialAiConversation = ghostBookshelf.Model.extend({
             throw new errors.ValidationError({message: 'visibility must be private or group_shared.'});
         }
 
-        const user = await models.User.findOne({id: userId});
-        if (!user) {
+        const user = userId ? await models.User.findOne({id: userId}) : null;
+        if (userId && !user) {
             throw new errors.ValidationError({message: `User ${userId} does not exist.`});
+        }
+
+        if (projectId) {
+            const project = await models.SocialAiProject.findOne({id: projectId});
+            if (!project) {
+                throw new errors.ValidationError({message: `Project ${projectId} does not exist.`});
+            }
         }
 
         if (groupId) {

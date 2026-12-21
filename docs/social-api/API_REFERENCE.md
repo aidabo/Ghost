@@ -323,9 +323,16 @@ All routes below are based on `custom-routes.js`.
   - `GET /social/ai/chats`
   - `GET /social/ai/chats/:id`
   - `POST /social/ai/chats`
+  - `PUT /social/ai/chats/:id`
   - `DELETE /social/ai/chats/:id`
 - root key:
   - `socialaichats`
+- project sharing:
+  - pass `project_id` to browse/read, or in a POST row, to use the project's shared history; a conversation id from another project returns 404.
+  - project readers may append turns. Project visibility follows the existing project read rules; `social_ai_project_members` roles do not grant access.
+  - send a stable `client_message_id` for each logical turn. Repeating it in the same conversation returns the existing saved message id and does not add another turn or usage row.
+  - turn order is the server-assigned per-conversation `sequence`; concurrent turns are both retained.
+  - changing title/pin/mark or deleting a project conversation requires its creator, a system admin, or an integration. Every integration add call must provide `user_id`, even when it does not include usage values.
 
 ### AI devices
 
