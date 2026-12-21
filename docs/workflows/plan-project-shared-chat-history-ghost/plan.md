@@ -2,8 +2,9 @@
 
 - plan_id: `plan-project-shared-chat-history-ghost`
 - requirement_id: `interview-47ff0692-4fce-46c9-8bbe-6ec8262182aa`
-- status: `draft`
-- review: `pending`
+- status: `approved`
+- review: `approved`
+- approval_basis: user accepted on 2026-12-21 after the cross-review round limit; docs PR [#210](https://github.com/aidabo/Ghost/pull/210) is merged
 
 ## 概要図
 
