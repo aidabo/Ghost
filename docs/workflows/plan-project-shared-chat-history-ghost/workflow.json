@@ -2,7 +2,7 @@
   "workflow_id": "plan-project-shared-chat-history-ghost",
   "requirement_id": "interview-47ff0692-4fce-46c9-8bbe-6ec8262182aa",
   "plan_id": "plan-project-shared-chat-history-ghost",
-  "stage": "plan_review",
+  "stage": "implementation",
   "owner": null,
   "artifacts": {
     "summary": "summary.md",
@@ -14,11 +14,11 @@
   "docs_pr": {
     "number": 210,
     "url": "https://github.com/aidabo/Ghost/pull/210",
-    "state": "open"
+    "state": "merged"
   },
   "implementation_tasks": [
     "project-shared-chat-history-ghost"
   ],
-  "next_action": "review結果を待つ",
-  "human_gate": "plan approve"
+  "next_action": "implementation PR #211 の review / merge を待つ",
+  "human_gate": "implementation PR merge"
 }

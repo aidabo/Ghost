@@ -1,7 +1,7 @@
 # Workflow summary: projectメンバー共有チャット履歴のGhost APIと認可
 
 - requirement: `interview-47ff0692-4fce-46c9-8bbe-6ec8262182aa` (clarified)
-- plan: `plan-project-shared-chat-history-ghost` (draft)
+- plan: `plan-project-shared-chat-history-ghost` (approved)
 
 ## 概要図
 
