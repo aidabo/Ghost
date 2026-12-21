@@ -2,8 +2,9 @@
 
 - plan_id: `plan-project-shared-chat-history-ghost`
 - requirement_id: `interview-47ff0692-4fce-46c9-8bbe-6ec8262182aa`
-- status: `draft`
-- review: `pending`
+- status: `approved`
+- review: `approved`
+- approval_basis: user accepted merged docs PR #210 after the cross-review round limit
 
 ## 概要図
 
