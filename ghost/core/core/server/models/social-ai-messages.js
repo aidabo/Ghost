@@ -36,10 +36,6 @@ const SocialAiMessage = ghostBookshelf.Model.extend({
             throw new errors.ValidationError({message: 'conversation_id is required.'});
         }
 
-        if (!userId) {
-            throw new errors.ValidationError({message: 'user_id is required.'});
-        }
-
         if (!role) {
             throw new errors.ValidationError({message: 'role is required.'});
         }
@@ -50,15 +46,19 @@ const SocialAiMessage = ghostBookshelf.Model.extend({
 
         const [conversation, user] = await Promise.all([
             models.SocialAiConversation.findOne({id: conversationId}),
-            models.User.findOne({id: userId})
+            userId ? models.User.findOne({id: userId}) : null
         ]);
 
         if (!conversation) {
             throw new errors.ValidationError({message: `Conversation ${conversationId} does not exist.`});
         }
 
-        if (!user) {
+        if (userId && !user) {
             throw new errors.ValidationError({message: `User ${userId} does not exist.`});
+        }
+
+        if (!userId && !conversation.get('project_id')) {
+            throw new errors.ValidationError({message: 'user_id is required outside project conversations.'});
         }
     }
 });

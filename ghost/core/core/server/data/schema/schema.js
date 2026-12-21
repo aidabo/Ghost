@@ -1554,8 +1554,10 @@ module.exports = {
 
     social_ai_conversations: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        user_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'users.id', cascadeDelete: true},
+        user_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'users.id', setNullDelete: true},
         group_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'social_groups.id', cascadeDelete: true},
+        project_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'social_ai_projects.id', cascadeDelete: true},
+        message_sequence: {type: 'integer', nullable: false, defaultTo: 0},
         title: {type: 'string', maxlength: 500, nullable: true},
         provider: {type: 'string', maxlength: 50, nullable: true, index: true},
         model: {type: 'string', maxlength: 191, nullable: true},
@@ -1566,19 +1568,26 @@ module.exports = {
         created_at: {type: 'dateTime', nullable: false, index: true},
         updated_at: {type: 'dateTime', nullable: false, index: true},
         '@@INDEXES@@': [
-            ['user_id', 'group_id', 'updated_at']
+            ['user_id', 'group_id', 'updated_at'],
+            ['project_id', 'updated_at']
         ]
     },
 
     social_ai_messages: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
         conversation_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'social_ai_conversations.id', cascadeDelete: true},
-        user_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'users.id', cascadeDelete: true},
+        user_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'users.id', setNullDelete: true},
+        client_message_id: {type: 'string', maxlength: 191, nullable: true},
+        sequence: {type: 'integer', nullable: true},
         role: {type: 'string', maxlength: 20, nullable: false, index: true},
         content: {type: 'text', maxlength: 1000000000, fieldtype: 'long', nullable: false},
         created_at: {type: 'dateTime', nullable: false, index: true},
         '@@INDEXES@@': [
-            ['conversation_id', 'created_at']
+            ['conversation_id', 'created_at'],
+            ['conversation_id', 'sequence']
+        ],
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['conversation_id', 'client_message_id']
         ]
     },
 
