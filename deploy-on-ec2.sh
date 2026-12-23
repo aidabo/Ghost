@@ -222,7 +222,7 @@ prune_old_images() {
   docker image prune -f >/dev/null 2>&1 || true
 }
 
-free_mb() { df -Pm "$1" 2>/dev/null | awk 'NR==2 && $4 ~ /^[0-9]+$/ {print $4}'; }
+free_mb() { { df -Pm "$1" 2>/dev/null || true; } | awk 'NR==2 && $4 ~ /^[0-9]+$/ {print $4}'; }
 
 s3_size_mb() {  # 無ければ何も出さない
   local bytes
