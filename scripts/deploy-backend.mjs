@@ -181,6 +181,29 @@ function assertInstance(tenant, instanceId) {
       }
     }
   }
+  // 送る前に SSM agent が Online かも見る（止まっていた・再開直後だと、送ってから時間切れになって分かりにくい。2026-12-23）。
+  // owner・tag を確かめた後に見る（よその instance を「SSM 未登録」と誤った理由で止めないため）
+  const how = `確かめ方: aws --profile ${profileFor(tenant)} --region ${REGION} ssm describe-instance-information ` +
+    `--filters Key=InstanceIds,Values=${instanceId}`;
+  let ping = "";
+  try {
+    ping = String(aws([
+      "ssm", "describe-instance-information",
+      "--filters", `Key=InstanceIds,Values=${instanceId}`,
+      "--query", "InstanceInformationList[0].PingStatus", "--output", "text",
+    ], profileFor(tenant)) || "").trim();
+  } catch (error) {
+    const detail = String(error?.stderr || error?.message || error).trim().split("\n").slice(-1)[0];
+    console.error(`[FATAL] ${tenant}: SSM の状態を読めない（ssm:DescribeInstanceInformation の権限・通信）: ${detail} — abort\n  ${how}`);
+    process.exit(1);
+  }
+  if (ping !== "Online") {
+    console.error(
+      `[FATAL] ${tenant}: instance ${instanceId} の SSM agent が Online ではない (${ping && ping !== "None" ? ping : "未登録"})` +
+        `。起動・再開の直後なら 1〜2 分待ってから配り直す — abort\n  ${how}`,
+    );
+    process.exit(1);
+  }
 }
 
 function accountGuard(tenant) {

@@ -184,6 +184,121 @@ write_tag_env() {
   echo "[INFO] wrote $DIR/.env (GHOST_IMAGE_TAG=$VERSION) for manual docker compose"
 }
 
+# --- old images and disk space (before download and before any stop) ---------
+# 2026-12-23: 60-think の worker で、古い版の image が root にたまって一杯になり、image を広げる途中で
+# 止まった（containerd の image store では compose up で広げるので、古い container を消した後に止まる）。
+# backend も同じ作りなので、container に触る前に
+#   1. 使っていない古い版の ghost image を消す（今の版・container が使う版は残し、足りなければ前の版を残す）
+#   2. 落として広げるのに要る空きが無ければ、何も止めずに中止する
+# （01-ghost-front の apps/host/deploy-on-ec2.sh と同じ決め）
+KEEP_PREVIOUS_IMAGES="${KEEP_PREVIOUS_IMAGES:-1}"
+MIN_FREE_MB="${MIN_FREE_MB:-1024}"
+IMAGE_SPACE_FACTOR="${IMAGE_SPACE_FACTOR:-4}"
+
+prune_old_images() {
+  local image="$1" in_use tag ref kept
+  # docker ps が失敗したら、使用中の版を知らないまま消すことになるので止める
+  if ! in_use="$(docker ps -a --format '{{.Image}}' 2>/dev/null | sort -u)"; then
+    echo "[FATAL] cannot list containers (docker ps failed). Nothing was stopped." >&2
+    exit 1
+  fi
+  kept="$(printf '%s\n' "$in_use" | grep -c "^$image:" || true)"
+  kept="$((kept - $(printf '%s\n' "$in_use" | grep -Fxc -- "$image:$VERSION" || true)))"
+  while IFS= read -r tag; do
+    [ -n "$tag" ] && [ "$tag" != "<none>" ] || continue
+    ref="$image:$tag"
+    [ "$tag" = "$VERSION" ] && continue
+    if printf '%s\n' "$in_use" | grep -Fxq -- "$ref"; then
+      echo "[INFO] keep image in use: $ref"
+      continue
+    fi
+    if [ "$kept" -lt "$KEEP_PREVIOUS_IMAGES" ]; then
+      kept=$((kept + 1))
+      echo "[INFO] keep previous image for rollback: $ref"
+      continue
+    fi
+    if docker rmi "$ref" >/dev/null 2>&1; then
+      echo "[INFO] removed old image: $ref"
+    else
+      echo "[WARN] could not remove old image: $ref"
+    fi
+  done < <(docker images "$image" --format '{{.CreatedAt}}\t{{.Tag}}' 2>/dev/null | sort -r | cut -f2)
+  docker image prune -f >/dev/null 2>&1 || true
+}
+
+free_mb() { { df -Pm "$1" 2>/dev/null || true; } | awk 'NR==2 && $4 ~ /^[0-9]+$/ {print $4}'; }
+
+s3_size_mb() {  # 無ければ何も出さない
+  local bytes
+  bytes="$(aws s3api head-object --bucket "$S3_BUCKET" --key "$S3_FOLDER/$1" \
+    --region "$AWS_REGION" --query 'ContentLength' --output text 2>/dev/null || true)"
+  case "$bytes" in
+    ''|None|*[!0-9]*) return 0 ;;
+    *) echo $(( (bytes + 1048575) / 1048576 )) ;;
+  esac
+}
+
+# 要る空きの見積もり（実測ではなく、安全側の目安）:
+#   docker の置き場: 落とす archive の大きさ × IMAGE_SPACE_FACTOR + MIN_FREE_MB
+#     .tar.gz は load で tar に戻し、さらに layer を広げる（containerd では content と snapshot の 2 か所）ので
+#     gz の 3〜4 倍になる。足りずに止まったら IMAGE_SPACE_FACTOR / MIN_FREE_MB を env で変えて配り直す
+#   .tar しか無い古い置き方は、もう展開済みの大きさなので × 2（content と snapshot）で見る
+#   作業ディレクトリ: archive そのもの + MIN_FREE_MB（落とすときだけ）
+check_disk_space() {
+  local dl_mb=0 factor="$IMAGE_SPACE_FACTOR" need data_dir free free_work f size
+  if [ "${SKIP_PULL_IF_PRESENT:-0}" = "1" ] && docker image inspect "$IMAGE_NAME:$VERSION" >/dev/null 2>&1; then
+    dl_mb=0
+  else
+    size="$(s3_size_mb "$ARTIFACT_NAME-$VERSION.tar.gz")"
+    if [ -z "$size" ]; then
+      size="$(s3_size_mb "$ARTIFACT_NAME-$VERSION.tar")"
+      factor=2
+    fi
+    if [ -z "$size" ]; then
+      echo "[FATAL] cannot read the size of s3://$S3_BUCKET/$S3_FOLDER/$ARTIFACT_NAME-$VERSION.tar.gz (or .tar). Nothing was stopped." >&2
+      exit 1
+    fi
+    dl_mb="$size"
+  fi
+  need=$((dl_mb * factor + MIN_FREE_MB))
+  data_dir="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)"
+  data_dir="${data_dir:-/var/lib/docker}"
+  free="$(free_mb "$data_dir")"
+  if [ -d /var/lib/containerd ]; then
+    f="$(free_mb /var/lib/containerd)"
+    if [ -z "$f" ]; then
+      free=""
+      data_dir=/var/lib/containerd
+    elif [ -n "$free" ] && [ "$f" -lt "$free" ]; then
+      free="$f"
+      data_dir=/var/lib/containerd
+    fi
+  fi
+  if [ -z "$free" ]; then
+    echo "[FATAL] cannot read free disk space at $data_dir (df failed). Nothing was stopped." >&2
+    exit 1
+  fi
+  echo "[INFO] disk: free ${free} MB at $data_dir; need ~${need} MB (archive ${dl_mb} MB x ${factor} + ${MIN_FREE_MB})"
+  if [ "$free" -lt "$need" ]; then
+    echo "[FATAL] not enough disk space at $data_dir: free ${free} MB < need ${need} MB. Nothing was stopped." >&2
+    echo "[FATAL] remove unused images (docker images) or grow the disk, then deploy again." >&2
+    exit 1
+  fi
+  [ "$dl_mb" -gt 0 ] || return 0
+  free_work="$(free_mb .)"
+  if [ -z "$free_work" ]; then
+    echo "[FATAL] cannot read free disk space at $(pwd) (df failed). Nothing was stopped." >&2
+    exit 1
+  fi
+  if [ "$free_work" -lt $((dl_mb + MIN_FREE_MB)) ]; then
+    echo "[FATAL] not enough disk space at $(pwd) to download: free ${free_work} MB < need $((dl_mb + MIN_FREE_MB)) MB. Nothing was stopped." >&2
+    exit 1
+  fi
+}
+
+prune_old_images "$IMAGE_NAME"
+check_disk_space
+
 # --- download the image --------------------------------------------------------
 # Always load from S3 by default: a tag can be rebuilt and re-uploaded with
 # VERSION=..., and a stale local image with the same tag would pass the tag check.
