@@ -168,6 +168,19 @@ function assertInstance(tenant, instanceId) {
     console.error(`[FATAL] ${tenant}: instance ${instanceId} は running ではない (${state}) — abort`);
     process.exit(1);
   }
+  // 送る前に SSM agent が Online かも見る（止まっていた・再開直後だと、送ってから時間切れになって分かりにくい。2026-12-23）
+  const ping = String(aws([
+    "ssm", "describe-instance-information",
+    "--filters", `Key=InstanceIds,Values=${instanceId}`,
+    "--query", "InstanceInformationList[0].PingStatus", "--output", "text",
+  ], profileFor(tenant)) || "").trim();
+  if (ping !== "Online") {
+    console.error(
+      `[FATAL] ${tenant}: instance ${instanceId} の SSM agent が Online ではない (${ping && ping !== "None" ? ping : "未登録"})` +
+        "。起動・再開の直後なら 1〜2 分待ってから配り直す — abort",
+    );
+    process.exit(1);
+  }
   if (String(info.owner) !== accountFor(tenant)) {
     console.error(`[FATAL] ${tenant}: instance ${instanceId} の owner が account と一致しない — abort`);
     process.exit(1);
