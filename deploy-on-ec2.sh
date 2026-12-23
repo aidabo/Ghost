@@ -222,37 +222,72 @@ prune_old_images() {
   docker image prune -f >/dev/null 2>&1 || true
 }
 
-free_mb() { df -Pm "$1" 2>/dev/null | awk 'NR==2 {print $4}'; }
+free_mb() { df -Pm "$1" 2>/dev/null | awk 'NR==2 && $4 ~ /^[0-9]+$/ {print $4}'; }
 
+s3_size_mb() {  # 無ければ何も出さない
+  local bytes
+  bytes="$(aws s3api head-object --bucket "$S3_BUCKET" --key "$S3_FOLDER/$1" \
+    --region "$AWS_REGION" --query 'ContentLength' --output text 2>/dev/null || true)"
+  case "$bytes" in
+    ''|None|*[!0-9]*) return 0 ;;
+    *) echo $(( (bytes + 1048575) / 1048576 )) ;;
+  esac
+}
+
+# 要る空きの見積もり（実測ではなく、安全側の目安）:
+#   docker の置き場: 落とす archive の大きさ × IMAGE_SPACE_FACTOR + MIN_FREE_MB
+#     .tar.gz は load で tar に戻し、さらに layer を広げる（containerd では content と snapshot の 2 か所）ので
+#     gz の 3〜4 倍になる。足りずに止まったら IMAGE_SPACE_FACTOR / MIN_FREE_MB を env で変えて配り直す
+#   .tar しか無い古い置き方は、もう展開済みの大きさなので × 2（content と snapshot）で見る
+#   作業ディレクトリ: archive そのもの + MIN_FREE_MB（落とすときだけ）
 check_disk_space() {
-  local gz_mb=0 bytes need data_dir free free_work f
-  if ! { [ "${SKIP_PULL_IF_PRESENT:-0}" = "1" ] && docker image inspect "$IMAGE_NAME:$VERSION" >/dev/null 2>&1; }; then
-    bytes="$(aws s3api head-object --bucket "$S3_BUCKET" --key "$S3_FOLDER/$ARTIFACT_NAME-$VERSION.tar.gz" \
-      --region "$AWS_REGION" --query 'ContentLength' --output text 2>/dev/null || true)"
-    case "$bytes" in
-      ''|None|*[!0-9]*) gz_mb=0 ;;  # 大きさが分からない（tar だけの古い置き方など）。MIN_FREE_MB だけで見る
-      *) gz_mb=$(( (bytes + 1048575) / 1048576 )) ;;
-    esac
+  local dl_mb=0 factor="$IMAGE_SPACE_FACTOR" need data_dir free free_work f size
+  if [ "${SKIP_PULL_IF_PRESENT:-0}" = "1" ] && docker image inspect "$IMAGE_NAME:$VERSION" >/dev/null 2>&1; then
+    dl_mb=0
+  else
+    size="$(s3_size_mb "$ARTIFACT_NAME-$VERSION.tar.gz")"
+    if [ -z "$size" ]; then
+      size="$(s3_size_mb "$ARTIFACT_NAME-$VERSION.tar")"
+      factor=2
+    fi
+    if [ -z "$size" ]; then
+      echo "[FATAL] cannot read the size of s3://$S3_BUCKET/$S3_FOLDER/$ARTIFACT_NAME-$VERSION.tar.gz (or .tar). Nothing was stopped." >&2
+      exit 1
+    fi
+    dl_mb="$size"
   fi
-  need=$((gz_mb * IMAGE_SPACE_FACTOR + MIN_FREE_MB))
-  data_dir="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)"
+  need=$((dl_mb * factor + MIN_FREE_MB))
+  data_dir="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)"
+  data_dir="${data_dir:-/var/lib/docker}"
   free="$(free_mb "$data_dir")"
   if [ -d /var/lib/containerd ]; then
     f="$(free_mb /var/lib/containerd)"
-    if [ -n "$f" ] && { [ -z "$free" ] || [ "$f" -lt "$free" ]; }; then
+    if [ -z "$f" ]; then
+      free=""
+      data_dir=/var/lib/containerd
+    elif [ -n "$free" ] && [ "$f" -lt "$free" ]; then
       free="$f"
       data_dir=/var/lib/containerd
     fi
   fi
-  free_work="$(free_mb .)"
-  echo "[INFO] disk: free ${free:-?} MB at $data_dir, ${free_work:-?} MB at $(pwd); need ~${need} MB (gz ${gz_mb} MB x ${IMAGE_SPACE_FACTOR} + ${MIN_FREE_MB})"
-  if [ -n "$free" ] && [ "$free" -lt "$need" ]; then
+  if [ -z "$free" ]; then
+    echo "[FATAL] cannot read free disk space at $data_dir (df failed). Nothing was stopped." >&2
+    exit 1
+  fi
+  echo "[INFO] disk: free ${free} MB at $data_dir; need ~${need} MB (archive ${dl_mb} MB x ${factor} + ${MIN_FREE_MB})"
+  if [ "$free" -lt "$need" ]; then
     echo "[FATAL] not enough disk space at $data_dir: free ${free} MB < need ${need} MB. Nothing was stopped." >&2
     echo "[FATAL] remove unused images (docker images) or grow the disk, then deploy again." >&2
     exit 1
   fi
-  if [ -n "$free_work" ] && [ "$free_work" -lt $((gz_mb + MIN_FREE_MB)) ]; then
-    echo "[FATAL] not enough disk space at $(pwd) to download: free ${free_work} MB < need $((gz_mb + MIN_FREE_MB)) MB. Nothing was stopped." >&2
+  [ "$dl_mb" -gt 0 ] || return 0
+  free_work="$(free_mb .)"
+  if [ -z "$free_work" ]; then
+    echo "[FATAL] cannot read free disk space at $(pwd) (df failed). Nothing was stopped." >&2
+    exit 1
+  fi
+  if [ "$free_work" -lt $((dl_mb + MIN_FREE_MB)) ]; then
+    echo "[FATAL] not enough disk space at $(pwd) to download: free ${free_work} MB < need $((dl_mb + MIN_FREE_MB)) MB. Nothing was stopped." >&2
     exit 1
   fi
 }

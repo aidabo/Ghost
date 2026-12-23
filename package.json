@@ -66,7 +66,8 @@
     "deploy": "yarn deploy:build:up && yarn deploy:go",
     "deploy:build:up": "node ./scripts/deploy-backend.mjs --stage build",
     "deploy:verify": "node ./scripts/deploy-backend.mjs --stage verify",
-    "deploy:go": "node ./scripts/deploy-backend.mjs --stage deploy"
+    "deploy:go": "node ./scripts/deploy-backend.mjs --stage deploy",
+    "deploy:test": "node --test scripts/test/*.test.mjs"
   },
   "resolutions": {
     "@tryghost/errors": "1.3.5",
