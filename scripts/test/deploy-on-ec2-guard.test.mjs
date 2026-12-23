@@ -145,3 +145,9 @@ test("deploy-backend: 送る前に running と SSM の Online を見る", () => 
   assert.ok(assertInstance.indexOf("describe-instance-information") > assertInstance.indexOf("target.tags"));
   assert.match(assertInstance, /catch \(error\)[\s\S]*SSM の状態を読めない/);
 });
+
+test("prune: docker ps が失敗したら、使用中の版を知らないまま消さずに止める", () => {
+  const fn = deploy.slice(deploy.indexOf("prune_old_images() {"), deploy.indexOf("free_mb() {"));
+  assert.ok(fn.includes('if ! in_use="$(docker ps -a'));
+  assert.ok(fn.includes("[FATAL] cannot list containers"));
+});

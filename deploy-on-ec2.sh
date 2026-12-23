@@ -197,7 +197,11 @@ IMAGE_SPACE_FACTOR="${IMAGE_SPACE_FACTOR:-4}"
 
 prune_old_images() {
   local image="$1" in_use tag ref kept
-  in_use="$(docker ps -a --format '{{.Image}}' 2>/dev/null | sort -u)"
+  # docker ps が失敗したら、使用中の版を知らないまま消すことになるので止める
+  if ! in_use="$(docker ps -a --format '{{.Image}}' 2>/dev/null | sort -u)"; then
+    echo "[FATAL] cannot list containers (docker ps failed). Nothing was stopped." >&2
+    exit 1
+  fi
   kept="$(printf '%s\n' "$in_use" | grep -c "^$image:" || true)"
   kept="$((kept - $(printf '%s\n' "$in_use" | grep -Fxc -- "$image:$VERSION" || true)))"
   while IFS= read -r tag; do
