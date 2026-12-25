@@ -110,6 +110,29 @@ describe('Social receipts endpoint', function () {
         assert.equal((await database('social_receipts')).length, 1);
     });
 
+    it('add: 同じ写真の 2 件目からは item_index で別の行・同じ番号の再送は同じ行', async function () {
+        const first = await api.add.query(staff(USER, {socialreceipts: [{asset_id: OWN_ASSET}]}));
+        assert.equal(first.item_index, 0);
+        const second = await api.add.query(staff(USER, {socialreceipts: [{asset_id: OWN_ASSET, item_index: 1}]}));
+        assert.equal(second.created, true);
+        assert.equal(second.item_index, 1);
+        assert.notEqual(second.id, receiptId);
+        assert.equal(second.asset_url, `https://cdn.example.test/${OWN_ASSET}.jpg`);
+        const again = await api.add.query(staff(USER, {socialreceipts: [{asset_id: OWN_ASSET, item_index: 1}]}));
+        assert.equal(again.created, false);
+        assert.equal(again.id, second.id);
+        assert.equal((await database('social_receipts').where({asset_id: OWN_ASSET})).length, 2);
+        const listed = await api.browse.query(staff(USER, {}, {asset_id: OWN_ASSET}));
+        assert.deepEqual(listed.data.map(row => row.item_index).sort(), [0, 1]);
+    });
+
+    it('add: item_index は 0〜49 の整数だけ・他人の写真は番号を付けても 403', async function () {
+        for (const bad of [-1, 50, 1.5, 'x']) {
+            await rejects(api.add.query(staff(USER, {socialreceipts: [{asset_id: OWN_ASSET, item_index: bad}]})), {errorType: 'ValidationError'});
+        }
+        await rejects(api.add.query(staff(USER, {socialreceipts: [{asset_id: OTHER_ASSET, item_index: 1}]})), {errorType: 'NoPermissionError'});
+    });
+
     it('add: 他人の asset・group の asset・group project の asset は 403', async function () {
         for (const assetId of [OTHER_ASSET, GROUP_ASSET, GROUP_PROJECT_ASSET]) {
             await rejects(api.add.query(staff(USER, {socialreceipts: [{asset_id: assetId}]})), {errorType: 'NoPermissionError'});
