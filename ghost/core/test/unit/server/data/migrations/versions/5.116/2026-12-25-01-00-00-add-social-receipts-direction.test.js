@@ -33,8 +33,10 @@ describe('migration: add social_receipts.direction', function () {
             .should.eql(Object.keys(schema.social_receipts).filter(key => !key.startsWith('@@')).sort());
         (await db('social_receipts').where({id: 'r1'}).first()).direction.should.equal('expense');
 
+        // 2 回目は飛ばす（人が入金にした行を出金で上書きしない）
+        await db('social_receipts').where({id: 'r1'}).update({direction: 'income'});
         await migration.up({connection: db});
-        (await db('social_receipts').where({id: 'r1'}).first()).direction.should.equal('expense');
+        (await db('social_receipts').where({id: 'r1'}).first()).direction.should.equal('income');
 
         // 新しい行も direction を書かなければ出金
         await db('social_receipts').insert({id: 'r2', status: 'uploaded', source: 'ai', created_at: '2026-01-01 00:00:00', updated_at: '2026-01-01 00:00:00'});
