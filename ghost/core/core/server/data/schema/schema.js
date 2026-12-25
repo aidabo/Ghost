@@ -1422,6 +1422,9 @@ module.exports = {
         // migration: 2026-12-25-00-00-00-add-social-receipts-item-index.js
         item_index: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
         project_id: {type: 'string', maxlength: 24, nullable: true, index: true},
+        // 出金（expense・領収書）か入金（income・入金伝票や自治会が出した領収書）か。出納帳に渡すときの kind。
+        // migration: 2026-12-25-01-00-00-add-social-receipts-direction.js
+        direction: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'expense', validations: {isIn: [['expense', 'income']]}},
         status: {type: 'string', maxlength: 32, nullable: false, defaultTo: 'uploaded', index: true},
         doc_date: {type: 'string', maxlength: 10, nullable: true, index: true},
         payee: {type: 'string', maxlength: 500, nullable: true},

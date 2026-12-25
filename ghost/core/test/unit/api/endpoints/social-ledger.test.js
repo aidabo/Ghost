@@ -13,6 +13,7 @@ const USER = 'aaaaaaaaaaaaaaaaaaaaaaa1';
 const NO_EDIT = 'aaaaaaaaaaaaaaaaaaaaaaa3';
 const RECEIPT_CONFIRMED = 'eeeeeeeeeeeeeeeeeeeeeee1';
 const RECEIPT_DRAFT = 'eeeeeeeeeeeeeeeeeeeeeee2';
+const RECEIPT_INCOME = 'eeeeeeeeeeeeeeeeeeeeeee3';
 const ACCOUNT_2026 = 'bbbbbbbbbbbbbbbbbbbbbbb1';
 const MISSING_ACCOUNT = 'dddddddddddddddddddddddd';
 
@@ -71,6 +72,7 @@ describe('Social ledger endpoint', function () {
         await database('social_receipts').insert([
             {
                 id: RECEIPT_CONFIRMED,
+                direction: 'expense',
                 status: 'confirmed',
                 amount: 1200,
                 doc_date: '2026-05-10',
@@ -80,7 +82,19 @@ describe('Social ledger endpoint', function () {
                 updated_at: now
             },
             {
+                id: RECEIPT_INCOME,
+                status: 'confirmed',
+                direction: 'income',
+                amount: 4500,
+                doc_date: '2026-07-01',
+                source: 'ai',
+                created_by_user_id: USER,
+                created_at: now,
+                updated_at: now
+            },
+            {
                 id: RECEIPT_DRAFT,
+                direction: 'expense',
                 status: 'draft',
                 amount: 800,
                 doc_date: '2026-05-11',
@@ -101,6 +115,13 @@ describe('Social ledger endpoint', function () {
 
     after(async function () {
         await database.destroy();
+    });
+
+    it('add: 入金の領収書（入金伝票）は income で渡る', async function () {
+        const entry = await handOff({account_id: ACCOUNT_2026, receipt_id: RECEIPT_INCOME});
+        assert.equal(entry.kind, 'income');
+        assert.equal(entry.amount, 4500);
+        await database('social_ledger_entries').where({receipt_id: RECEIPT_INCOME}).del();
     });
 
     it('add: 確定した領収書を渡すと、金額は領収書の確定額になる', async function () {
