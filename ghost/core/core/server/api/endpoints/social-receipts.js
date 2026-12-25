@@ -3,7 +3,7 @@ const ObjectId = require('bson-objectid').default;
 const models = require('../../models');
 const {isEditorOrAbove} = require('./utils/staff-scope');
 
-// 領収書（システム共通）の口。plan: receipts-common-plan（1 行 = 1 枚・要確認 → 確定）。
+// 領収書（システム共通）の口。plan: receipts-common-plan（1 行 = 1 件。写真は asset_id、写真の中の何件目かは item_index。要確認 → 確定）。
 // - staff（Editor 以上）のセッションだけ。会員・ゲストは触れない。
 //   host はブラウザの staff セッションをそのまま渡す（context.user）。
 //   Staff Access Token（api_keys.user_id）でも context.user が入るので、agent/MCP の道も同じ口。
