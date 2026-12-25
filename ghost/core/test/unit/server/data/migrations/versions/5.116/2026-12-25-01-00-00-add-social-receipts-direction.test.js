@@ -34,8 +34,15 @@ describe('migration: add social_receipts.direction', function () {
         (await db('social_receipts').where({id: 'r1'}).first()).direction.should.equal('expense');
 
         await migration.up({connection: db});
+        (await db('social_receipts').where({id: 'r1'}).first()).direction.should.equal('expense');
+
+        // 新しい行も direction を書かなければ出金
+        await db('social_receipts').insert({id: 'r2', status: 'uploaded', source: 'ai', created_at: '2026-01-01 00:00:00', updated_at: '2026-01-01 00:00:00'});
+        (await db('social_receipts').where({id: 'r2'}).first()).direction.should.equal('expense');
 
         await migration.down({connection: db});
         should.not.exist((await db('social_receipts').columnInfo()).direction);
+        // 戻しても行は消えない
+        (await db('social_receipts').select('id').orderBy('id')).map(r => r.id).should.eql(['r1', 'r2']);
     });
 });
