@@ -12,6 +12,7 @@ module.exports = function createLedgerController({tables, docName}) {
     // - 領収書から渡すときの金額は確定額（税込）だけ。画面からは受け取らない
     // - 年度は entry_date と jichitai_fiscal_years.start_month（既定 4 月）で決める。
     //   科目は同じ年度のものだけを使える
+    // - 領収書から渡すときの kind は領収書の direction（入金伝票は income・既定は expense）
     // - 手で入れる行（manual）だけ kind（expense / income）と金額を受け取る
     // - staff（Editor 以上）のセッションだけ。会員・ゲストは触れない
 
@@ -482,7 +483,8 @@ module.exports = function createLedgerController({tables, docName}) {
                         return {...formatEntry(existing), created: false};
                     }
                     entryDate = isDay(receipt.doc_date) ? receipt.doc_date : today();
-                    kind = 'expense';
+                    // 領収書の向き（出金・入金）。古い行・不明は出金
+                    kind = receipt.direction === 'income' ? 'income' : 'expense';
                     amount = Number(receipt.amount);
                     source = 'receipt';
                 } else {

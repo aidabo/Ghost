@@ -142,6 +142,15 @@ describe('Social receipts endpoint', function () {
         assert.equal(ok.created, true);
     });
 
+    it('PUT で出金・入金（direction）を直せる。ほかの値は断る', async function () {
+        const before = await api.edit.query(staff(USER, {socialreceipts: [{memo: 'd'}]}, {id: receiptId}));
+        assert.equal(before.direction, 'expense');
+        const edited = await api.edit.query(staff(USER, {socialreceipts: [{direction: 'income'}]}, {id: receiptId}));
+        assert.equal(edited.direction, 'income');
+        await rejects(api.edit.query(staff(USER, {socialreceipts: [{direction: 'in'}]}, {id: receiptId})), {errorType: 'ValidationError'});
+        await api.edit.query(staff(USER, {socialreceipts: [{direction: 'expense'}]}, {id: receiptId}));
+    });
+
     it('PUT（本文あり）は URL の id で行を直す', async function () {
         // 設定の回帰: 本文があると frame.data は本文に置き換わるので :id は options で受ける
         assert.ok(api.edit.options.includes('id'));

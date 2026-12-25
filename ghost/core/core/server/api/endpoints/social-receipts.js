@@ -21,6 +21,8 @@ const POST_EDIT_STATUS = new Set([...EDITABLE_STATUS, 'discarded']);
 const EDIT_STATUS_VALUES = new Set(['extracted', 'needs_review', 'draft', 'discarded']);
 const SOURCES = new Set(['ai', 'manual']);
 const TAX_KINDS = new Set(['10', '8']);
+// 出金（既定）か入金か。出納帳に渡すときの kind になる。
+const DIRECTIONS = new Set(['expense', 'income']);
 const EXTRACT_ERRORS = new Set(['vision', 'timeout', 'fetch']);
 
 const TABLE = 'social_receipts';
@@ -85,6 +87,7 @@ const formatReceipt = row => ({
     asset_id: row.asset_id,
     item_index: Number(row.item_index) || 0,
     project_id: row.project_id || null,
+    direction: row.direction === 'income' ? 'income' : 'expense',
     status: row.status,
     doc_date: row.doc_date || null,
     payee: row.payee || null,
@@ -179,6 +182,13 @@ const editableFields = (payload) => {
             throw new errors.ValidationError({message: 'tax_inclusive must be true, false or null.'});
         }
         update.tax_inclusive = value;
+    }
+    if ('direction' in payload) {
+        const value = String(payload.direction || '');
+        if (!DIRECTIONS.has(value)) {
+            throw new errors.ValidationError({message: 'direction must be expense or income.'});
+        }
+        update.direction = value;
     }
     if ('category' in payload) {
         update.category = textOrNull(payload.category, 24, 'category');
@@ -391,7 +401,7 @@ const controller = {
         headers: {cacheInvalidate: false},
         // PUT は本文があるので、URL の :id は options で受ける（frame.data は本文に置き換わる）
         options: ['id'],
-        data: ['id', 'doc_date', 'payee', 'amount', 'tax_amount', 'tax_kind', 'tax_inclusive', 'category', 'memo', 'confidence', 'raw_json', 'extract_error', 'status'],
+        data: ['id', 'doc_date', 'payee', 'amount', 'tax_amount', 'tax_kind', 'tax_inclusive', 'direction', 'category', 'memo', 'confidence', 'raw_json', 'extract_error', 'status'],
         permissions: false,
         async query(frame) {
             await requireEditor(frame);
@@ -446,10 +456,11 @@ const controller = {
                 throw new errors.ValidationError({message: message.amountRequired});
             }
             const now = nowSql();
-            // 読んだときの前提（状態・金額）を更新の条件にも入れる。
-            // 読み後に金額が消えた・変わった行を、確かめずに確定しない。
+            // 読んだときの前提（状態・金額・出金か入金か）を更新の条件にも入れる。
+            // 読み後に金額が消えた・変わった行、出金・入金が変わった行を、確かめずに確定しない
+            // （出納帳には direction の向きで渡るので）。
             const updated = await knex(TABLE)
-                .where({id: row.id, amount: row.amount})
+                .where({id: row.id, amount: row.amount, direction: row.direction})
                 .whereIn('status', [...CONFIRMABLE])
                 .whereNotNull('amount')
                 .update({
@@ -460,7 +471,7 @@ const controller = {
                     updated_at: now
                 });
             if (!updated) {
-                // 読んだ後に捨てられた・金額が変わった・ほかの人が確定した
+                // 読んだ後に捨てられた・金額や出金・入金が変わった・ほかの人が確定した
                 const latest = await knex(TABLE).where({id: row.id}).first();
                 if (latest && latest.status === 'confirmed') {
                     return formatWithAsset(latest, await loadAsset(latest.asset_id));
