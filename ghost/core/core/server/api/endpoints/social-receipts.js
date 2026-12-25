@@ -289,10 +289,7 @@ const controller = {
             const ordered = query
                 .orderByRaw('doc_date IS NULL')
                 .orderBy('doc_date', ascending ? 'asc' : 'desc')
-                .orderBy('created_at', ascending ? 'asc' : 'desc')
-                // 同じ写真の行は番号の順（①②③…）
-                .orderBy('asset_id', 'asc')
-                .orderBy('item_index', 'asc');
+                .orderBy('created_at', ascending ? 'asc' : 'desc');
 
             const rows = await ordered.limit(limit);
 
