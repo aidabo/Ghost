@@ -7,7 +7,8 @@ const {isEditorOrAbove} = require('./utils/staff-scope');
 // - staff（Editor 以上）のセッションだけ。会員・ゲストは触れない。
 //   host はブラウザの staff セッションをそのまま渡す（context.user）。
 //   Staff Access Token（api_keys.user_id）でも context.user が入るので、agent/MCP の道も同じ口。
-// - 画像は gallery（social_media_assets）の行。asset_id は一意で、送り直しは既存の行を返す
+// - 画像は gallery（social_media_assets）の行。(asset_id, item_index) は一意で、送り直しは既存の行を返す
+//   （1 枚の写真に何枚も写っていれば、item_index 0, 1, 2 … の行にする。1 枚だけなら 0）
 // - 直せるのは確定前だけ。確定した行は上書きしない（訂正は reversal の行で行う）
 // - 画像を結んでよいかの条件は host と同じ（自分が上げた・group の行でない）。plan 10.5 の
 //   canLinkReceiptAsset をここに書き下したもの（共通パッケージができたら 1 つに寄せる）
@@ -23,6 +24,8 @@ const TAX_KINDS = new Set(['10', '8']);
 const EXTRACT_ERRORS = new Set(['vision', 'timeout', 'fetch']);
 
 const TABLE = 'social_receipts';
+// 1 枚の写真から作れる行の数の上限（帳面の 1 ページ。item_index は 0〜49）
+const MAX_ITEM_INDEX = 49;
 
 const message = {
     userRequired: 'No login user authentication.',
@@ -80,6 +83,7 @@ const intOrNull = (value, field) => {
 const formatReceipt = row => ({
     id: row.id,
     asset_id: row.asset_id,
+    item_index: Number(row.item_index) || 0,
     project_id: row.project_id || null,
     status: row.status,
     doc_date: row.doc_date || null,
@@ -285,7 +289,10 @@ const controller = {
             const ordered = query
                 .orderByRaw('doc_date IS NULL')
                 .orderBy('doc_date', ascending ? 'asc' : 'desc')
-                .orderBy('created_at', ascending ? 'asc' : 'desc');
+                .orderBy('created_at', ascending ? 'asc' : 'desc')
+                // 同じ写真の行は番号の順（①②③…）
+                .orderBy('asset_id', 'asc')
+                .orderBy('item_index', 'asc');
 
             const rows = await ordered.limit(limit);
 
@@ -315,7 +322,7 @@ const controller = {
         statusCode: 201,
         headers: {cacheInvalidate: false},
         options: [],
-        data: ['asset_id', 'project_id', 'source'],
+        data: ['asset_id', 'item_index', 'project_id', 'source'],
         permissions: false,
         async query(frame) {
             const userId = await requireEditor(frame);
@@ -325,6 +332,11 @@ const controller = {
             if (!isId(assetId)) {
                 throw new errors.ValidationError({message: 'asset_id is required.'});
             }
+            const rawIndex = payload.item_index === undefined || payload.item_index === null || payload.item_index === '' ? 0 : Number(payload.item_index);
+            if (!Number.isInteger(rawIndex) || rawIndex < 0 || rawIndex > MAX_ITEM_INDEX) {
+                throw new errors.ValidationError({message: `item_index must be an integer from 0 to ${MAX_ITEM_INDEX}.`});
+            }
+            const itemIndex = rawIndex;
             const asset = await knex('social_media_assets').where({id: assetId}).first();
             if (!asset) {
                 throw new errors.NotFoundError({message: message.assetNotFound});
@@ -344,9 +356,9 @@ const controller = {
                     throw new errors.NoPermissionError({message: message.assetNotOwned});
                 }
             }
-            // 同じ画像を送り直したら既存の行（行を増やさない・409 にしない）。
+            // 同じ画像の同じ番号を送り直したら既存の行（行を増やさない・409 にしない）。
             // created は host が 200/201 を決めるための印（行には持たない）。
-            const existing = await knex(TABLE).where({asset_id: assetId}).first();
+            const existing = await knex(TABLE).where({asset_id: assetId, item_index: itemIndex}).first();
             if (existing) {
                 return {...formatWithAsset(existing, asset), created: false};
             }
@@ -358,6 +370,7 @@ const controller = {
                 await knex(TABLE).insert({
                     id,
                     asset_id: assetId,
+                    item_index: itemIndex,
                     project_id: projectId,
                     status: 'uploaded',
                     source,
@@ -366,8 +379,8 @@ const controller = {
                     updated_at: now
                 });
             } catch (insertError) {
-                // 同時の 2 本: 片方が asset_id の一意制約で失敗する。読み直して既存を返す。
-                const raced = await knex(TABLE).where({asset_id: assetId}).first();
+                // 同時の 2 本: 片方が (asset_id, item_index) の一意制約で失敗する。読み直して既存を返す。
+                const raced = await knex(TABLE).where({asset_id: assetId, item_index: itemIndex}).first();
                 if (raced) {
                     return {...formatWithAsset(raced, asset), created: false};
                 }

@@ -1418,6 +1418,9 @@ module.exports = {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
         // 画像を消しても確定した行は残す（会計の証拠）。asset_id は null になる。
         asset_id: {type: 'string', maxlength: 24, nullable: true, index: true, references: 'social_media_assets.id', setNullDelete: true},
+        // 1 枚の写真の中の何件目か（0 から）。帳面に何枚も貼った写真を 1 件ずつの行にする。
+        // migration: 2026-12-25-00-00-00-add-social-receipts-item-index.js
+        item_index: {type: 'integer', nullable: false, unsigned: true, defaultTo: 0},
         project_id: {type: 'string', maxlength: 24, nullable: true, index: true},
         status: {type: 'string', maxlength: 32, nullable: false, defaultTo: 'uploaded', index: true},
         doc_date: {type: 'string', maxlength: 10, nullable: true, index: true},
@@ -1447,7 +1450,7 @@ module.exports = {
             ['category', 'doc_date']
         ],
         '@@UNIQUE_CONSTRAINTS@@': [
-            ['asset_id']
+            ['asset_id', 'item_index']
         ]
     },
 
