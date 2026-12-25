@@ -456,10 +456,11 @@ const controller = {
                 throw new errors.ValidationError({message: message.amountRequired});
             }
             const now = nowSql();
-            // 読んだときの前提（状態・金額）を更新の条件にも入れる。
-            // 読み後に金額が消えた・変わった行を、確かめずに確定しない。
+            // 読んだときの前提（状態・金額・出金か入金か）を更新の条件にも入れる。
+            // 読み後に金額が消えた・変わった行、出金・入金が変わった行を、確かめずに確定しない
+            // （出納帳には direction の向きで渡るので）。
             const updated = await knex(TABLE)
-                .where({id: row.id, amount: row.amount})
+                .where({id: row.id, amount: row.amount, direction: row.direction})
                 .whereIn('status', [...CONFIRMABLE])
                 .whereNotNull('amount')
                 .update({
@@ -470,7 +471,7 @@ const controller = {
                     updated_at: now
                 });
             if (!updated) {
-                // 読んだ後に捨てられた・金額が変わった・ほかの人が確定した
+                // 読んだ後に捨てられた・金額や出金・入金が変わった・ほかの人が確定した
                 const latest = await knex(TABLE).where({id: row.id}).first();
                 if (latest && latest.status === 'confirmed') {
                     return formatWithAsset(latest, await loadAsset(latest.asset_id));
