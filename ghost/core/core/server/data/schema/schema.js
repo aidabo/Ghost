@@ -2728,6 +2728,28 @@ module.exports = {
         ]
     },
 
+    // 自治会の主要財産・主要備品（監査資料・総会資料の「財産報告」）。年度をまたいで持つ一覧。
+    // kind: property（主要財産: 神輿・建物・土地など）／ equipment（主要備品: 発電機・机・椅子など）。
+    // 取得年月・数量は原本どおり文字で持つ（「S22年 7月」「不明」「大胴 1台」など）。
+    // 処分したら disposed_on（'YYYY-MM-DD'）を入れる（行は消さない。その日より後の年度末の一覧に出さない）。
+    // migration: 2026-12-27-00-00-00-add-jichitai-assets-table.js
+    jichitai_assets: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        kind: {type: 'string', maxlength: 16, nullable: false, validations: {isIn: [['property', 'equipment']]}},
+        sort_order: {type: 'integer', nullable: false, defaultTo: 0},
+        acquired: {type: 'string', maxlength: 64, nullable: false, defaultTo: ''},
+        name: {type: 'string', maxlength: 191, nullable: false},
+        quantity: {type: 'string', maxlength: 64, nullable: false, defaultTo: ''},
+        note: {type: 'string', maxlength: 1000, nullable: false, defaultTo: ''},
+        disposed_on: {type: 'string', maxlength: 10, nullable: true},
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@INDEXES@@': [
+            ['kind', 'sort_order']
+        ]
+    },
+
     // 自治会の清掃の当番（docs/planning/jichitai-budget-cleaning-plan.md）。
     // 日付 × 班 で 1 行。年間予定（jichitai_schedule_entries）の「自治会館清掃」とは別に持つ
     // （予定は住民向けの日付、当番は役員の割り当て）。氏名・連絡先は持たない（班の名前だけ）。公開しない。
