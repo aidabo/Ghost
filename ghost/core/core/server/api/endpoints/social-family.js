@@ -132,6 +132,14 @@ const controller = {
                 let createdProject = false;
                 let needsProjectDesignation = false;
 
+                if (project && project.kind !== 'family_workspace') {
+                    // 旧データ・修復: 既定 workspace は通常の一覧に出さない。
+                    await transacting('social_ai_projects')
+                        .where({id: project.id})
+                        .update({kind: 'family_workspace', updated_at: new Date()});
+                    project = {...project, kind: 'family_workspace'};
+                }
+
                 if (!project) {
                     const existing = await transacting('social_ai_projects')
                         .where({group_id: group.id})
@@ -140,12 +148,13 @@ const controller = {
                     if (existing.length === 1) {
                         await transacting('social_ai_projects')
                             .where({id: existing[0].id})
-                            .update({default_group_id: group.id, updated_at: new Date()});
-                        project = {...existing[0], default_group_id: group.id};
+                            .update({default_group_id: group.id, kind: 'family_workspace', updated_at: new Date()});
+                        project = {...existing[0], default_group_id: group.id, kind: 'family_workspace'};
                     } else if (existing.length === 0) {
                         const added = await models.SocialAiProject.add({
                             name: `${displayName}の記録`,
                             status: 'draft',
+                            kind: 'family_workspace',
                             user_id: userId,
                             group_id: group.id,
                             default_group_id: group.id

@@ -3,6 +3,8 @@ const ghostBookshelf = require('./base');
 const errors = require('@tryghost/errors');
 const models = require('./index');
 
+const PROJECT_KINDS = ['standard', 'family_workspace', 'legacy_destination', 'system'];
+
 // Generic project container (P1, plan §0-1/§3-1). Holds jobs of any type;
 // `status` is a user-controlled PUBLICATION state — enum: draft | published,
 // set from the project detail page / edit dialog (review M2: the old derived
@@ -14,6 +16,7 @@ const SocialAiProject = ghostBookshelf.Model.extend({
         return {
             id: ObjectId().toHexString(),
             status: 'draft',
+            kind: 'standard',
             tags: '[]'
         };
     },
@@ -37,6 +40,11 @@ const SocialAiProject = ghostBookshelf.Model.extend({
         const name = String(model.get('name') || '').trim();
         if (!name) {
             throw new errors.ValidationError({message: 'name is required.'});
+        }
+
+        const kind = String(model.get('kind') || 'standard').trim();
+        if (!PROJECT_KINDS.includes(kind)) {
+            throw new errors.ValidationError({message: `kind must be one of: ${PROJECT_KINDS.join(', ')}.`});
         }
 
         const userId = String(model.get('user_id') || '').trim();

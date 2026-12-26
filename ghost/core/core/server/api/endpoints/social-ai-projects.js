@@ -109,6 +109,30 @@ const parseJson = (value, fallback) => {
     }
 };
 
+const DEFAULT_PROJECT_KIND = socialAiProjectsUtil.PROJECT_KIND.STANDARD;
+
+// 一覧の kind 絞り込み。未指定は standard だけ（Owner / Administrator や integration も同じ）。
+// kind=all は内部 lookup 用の明示指定で、サーバー側で全 kind を返す（行の read 権限は従来どおり）。
+// それ以外はカンマ区切りの kind を許可する。
+const projectKindFilterClause = (raw) => {
+    const value = raw === undefined || raw === null ? '' : String(raw).trim();
+    if (!value) {
+        return `kind:${DEFAULT_PROJECT_KIND}`;
+    }
+    const parts = Array.from(new Set(value.split(',').map(part => part.trim()).filter(Boolean)));
+    if (parts.includes('all')) {
+        if (parts.length > 1) {
+            throw new errors.BadRequestError({message: '`kind` must be all or a comma-separated list of project kinds.'});
+        }
+        return null;
+    }
+    const allowed = socialAiProjectsUtil.PROJECT_KIND_VALUES;
+    if (parts.length === 0 || parts.some(part => !allowed.includes(part))) {
+        throw new errors.BadRequestError({message: `\`kind\` must be one of: ${allowed.join(', ')}, all.`});
+    }
+    return parts.length === 1 ? `kind:${parts[0]}` : `kind:[${parts.join(',')}]`;
+};
+
 // @ts-ignore
 const serializeRow = (row) => ({
     id: row.id,
@@ -116,6 +140,7 @@ const serializeRow = (row) => ({
     description: row.description || null,
     tags: parseJson(row.tags, []),
     status: row.status,
+    kind: row.kind || DEFAULT_PROJECT_KIND,
     user_id: row.user_id || null,
     group_id: row.group_id || null,
     created_at: row.created_at,
@@ -482,6 +507,7 @@ const controller = {
             'group_id',
             'user_id',
             'status',
+            'kind',
             'include',
             'filter',
             'fields',
@@ -509,9 +535,18 @@ const controller = {
                 permission: 'read'
             });
 
+            // Internal kinds (family workspace / legacy destination / system) are
+            // hidden from every list by default, including Owner / Administrator
+            // and integration callers. Internal lookups opt in with kind=all.
+            let filter = frame.options?.filter;
+            const kindClause = projectKindFilterClause(frame.options?.kind);
+            if (kindClause) {
+                filter = staffScope.andFilter(filter, kindClause);
+            }
+
             // H3 pattern (mirror social-ai-chart-jobs): a non-admin browser user
             // only sees their own projects. Integration/host + admins keep the
-            // full listing.
+            // full listing (still limited to the requested kind).
             const integrationId = getCurrentIntegrationId(frame);
             const scope = targetUserId ? await staffScope.getStaffScope(targetUserId) : null;
             const isAdmin = Boolean(scope?.isSystemAdmin);
@@ -522,19 +557,18 @@ const controller = {
                 // Published no-group/public-group Projects are shared staff
                 // containers. The owner remains visible for draft/private rows.
                 const readScope = await staffScope.getNewsroomReadScope(targetUserId);
-                options = {
-                    ...options,
-                    filter: staffScope.andFilter(frame.options?.filter, staffScope.publishedProjectOrOwnFilter(readScope, targetUserId, 'user_id'))
-                };
+                filter = staffScope.andFilter(filter, staffScope.publishedProjectOrOwnFilter(readScope, targetUserId, 'user_id'));
             } else if (!integrationId && !isAdmin && groupId) {
                 // The checked group must reach the query: the bare group_id
                 // option is not a permitted findPage option, so without this a
                 // member of one group listed every project (and a Super Editor
                 // passing a public group listed everything).
-                options = {
-                    ...options,
-                    filter: staffScope.andFilter(frame.options?.filter, `group_id:${staffScope.nqlId(groupId, 'group_id')}`)
-                };
+                filter = staffScope.andFilter(filter, `group_id:${staffScope.nqlId(groupId, 'group_id')}`);
+            }
+            if (filter) {
+                options = {...options, filter};
+            } else {
+                delete options.filter;
             }
 
             // @ts-ignore
@@ -583,7 +617,8 @@ const controller = {
             'group_id',
             'name',
             'description',
-            'tags'
+            'tags',
+            'kind'
         ],
         permissions: false,
         async query(frame) {
@@ -615,6 +650,16 @@ const controller = {
                 });
             }
 
+            const requestedKind = payloadInput.kind === undefined || payloadInput.kind === null
+                ? ''
+                : String(payloadInput.kind).trim();
+            const kind = requestedKind || DEFAULT_PROJECT_KIND;
+            if (!socialAiProjectsUtil.PROJECT_KIND_VALUES.includes(kind)) {
+                throw new errors.ValidationError({
+                    message: `\`kind\` must be one of: ${socialAiProjectsUtil.PROJECT_KIND_VALUES.join(', ')}.`
+                });
+            }
+
             // @ts-ignore
             const added = await SocialAiProjectModel.add({
                 name,
@@ -623,6 +668,7 @@ const controller = {
                     ? payloadInput.tags
                     : JSON.stringify(payloadInput.tags || []),
                 status: socialAiProjectsUtil.PROJECT_STATUS.DRAFT,
+                kind,
                 user_id: targetUserId || currentUserId,
                 group_id: groupId
             }, frame.options);
