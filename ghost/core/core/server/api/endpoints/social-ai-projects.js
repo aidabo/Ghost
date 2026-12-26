@@ -653,11 +653,28 @@ const controller = {
             const requestedKind = payloadInput.kind === undefined || payloadInput.kind === null
                 ? ''
                 : String(payloadInput.kind).trim();
-            const kind = requestedKind || DEFAULT_PROJECT_KIND;
-            if (!socialAiProjectsUtil.PROJECT_KIND_VALUES.includes(kind)) {
+            if (requestedKind && !socialAiProjectsUtil.PROJECT_KIND_VALUES.includes(requestedKind)) {
                 throw new errors.ValidationError({
                     message: `\`kind\` must be one of: ${socialAiProjectsUtil.PROJECT_KIND_VALUES.join(', ')}.`
                 });
+            }
+            // 画面の通常作成 API は standard 固定。内部区分を明示指定できるのは
+            // integration かシステム管理者だけ。固定のシステム project（領収書・花代）は
+            // kind 未指定でも既知の名前・説明から system と判定する。
+            let kind = DEFAULT_PROJECT_KIND;
+            if (requestedKind) {
+                const privileged = Boolean(integrationId) || (currentUserId ? await isAdminUser(currentUserId) : false);
+                if (requestedKind !== DEFAULT_PROJECT_KIND && !privileged) {
+                    throw new errors.NoPermissionError({
+                        message: 'Only system administrators or integrations can create internal project kinds.'
+                    });
+                }
+                kind = requestedKind;
+            } else {
+                kind = socialAiProjectsUtil.inferSystemProjectKind({
+                    name,
+                    description: payloadInput.description || null
+                }) || DEFAULT_PROJECT_KIND;
             }
 
             // @ts-ignore

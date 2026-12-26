@@ -132,20 +132,16 @@ const controller = {
                 let createdProject = false;
                 let needsProjectDesignation = false;
 
-                if (project && project.kind !== 'family_workspace') {
-                    // 旧データ・修復: 既定 workspace は通常の一覧に出さない。
-                    await transacting('social_ai_projects')
-                        .where({id: project.id})
-                        .update({kind: 'family_workspace', updated_at: new Date()});
-                    project = {...project, kind: 'family_workspace'};
-                }
-
                 if (!project) {
                     const existing = await transacting('social_ai_projects')
                         .where({group_id: group.id})
                         .select('id', 'name', 'group_id', 'default_group_id');
 
                     if (existing.length === 1) {
+                        // 従来どおり、家族に project が 1 つだけならそれを既定 workspace にする
+                        // （利用者が 1 つだけ作った project も対象）。既定 workspace は通常一覧に出さないため
+                        // kind=family_workspace にする。管理者が kind を standard に戻せば一覧に戻る
+                        // （既存 default_group_id 行の kind は bootstrap で上書きしない）。
                         await transacting('social_ai_projects')
                             .where({id: existing[0].id})
                             .update({default_group_id: group.id, kind: 'family_workspace', updated_at: new Date()});

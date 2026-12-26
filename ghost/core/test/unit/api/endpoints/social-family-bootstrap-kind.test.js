@@ -91,13 +91,13 @@ describe('social-family bootstrap: kind=family_workspace', function () {
         assert.equal(row.kind, 'family_workspace');
     });
 
-    it('repairs an existing default project whose kind is still standard', async function () {
+    it('does not overwrite the kind of an existing default project (an admin can revert it to standard)', async function () {
         await database('social_groups').insert({id: 'g1', group_name: '太郎の家族', type: 'family', status: 'active'});
         await database('social_group_members').insert({id: 'm1', group_id: 'g1', user_id: 'u1', status: 'active'});
         await database('social_ai_projects').insert({id: 'p1', name: '太郎の記録', status: 'draft', kind: 'standard', user_id: 'u1', group_id: 'g1', default_group_id: 'g1'});
 
         const result = await bootstrap();
         assert.equal(result.project.id, 'p1');
-        assert.equal((await database('social_ai_projects').where({id: 'p1'}).first()).kind, 'family_workspace');
+        assert.equal((await database('social_ai_projects').where({id: 'p1'}).first()).kind, 'standard');
     });
 });

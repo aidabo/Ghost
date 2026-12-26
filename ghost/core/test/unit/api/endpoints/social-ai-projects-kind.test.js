@@ -96,6 +96,13 @@ describe('social-ai-projects list: kind filter', function () {
         await assert.rejects(browse({kind: 'all,standard'}), {errorType: 'BadRequestError'});
     });
 
+    it('keeps the owner scope on kind=all for a non-admin user', async function () {
+        await projects.browse.query({options: {context: {user: 'editor'}, kind: 'all'}, data: {}});
+        const filter = findPageOptions.at(-1).filter;
+        assert.match(filter, /^\(user_id:editor/);
+        assert.ok(!filter.includes('kind:'));
+    });
+
     it('sets kind on add (default standard) and rejects an unknown kind', async function () {
         await projects.add.query({
             options: {context: {integration: {id: 'integration-1'}}},
@@ -113,5 +120,30 @@ describe('social-ai-projects list: kind filter', function () {
             options: {context: {integration: {id: 'integration-1'}}},
             data: {socialaiprojects: [{name: 'x', kind: 'bogus'}]}
         }), {errorType: 'ValidationError'});
+    });
+
+    it('does not let regular staff choose an internal kind, but identifies fixed system projects', async function () {
+        await projects.add.query({
+            options: {context: {user: 'editor'}},
+            data: {socialaiprojects: [{name: '旅行'}]}
+        });
+        assert.equal(addedRows.at(-1).kind, 'standard');
+
+        await assert.rejects(projects.add.query({
+            options: {context: {user: 'editor'}},
+            data: {socialaiprojects: [{name: '旅行', kind: 'system'}]}
+        }), {errorType: 'NoPermissionError'});
+
+        await projects.add.query({
+            options: {context: {user: 'editor'}},
+            data: {socialaiprojects: [{name: '領収書', description: '領収書の写真（テナントで 1 つ。年度では分けない）'}]}
+        });
+        assert.equal(addedRows.at(-1).kind, 'system');
+
+        await projects.add.query({
+            options: {context: {user: 'owner'}},
+            data: {socialaiprojects: [{name: 'x', kind: 'legacy_destination'}]}
+        });
+        assert.equal(addedRows.at(-1).kind, 'legacy_destination');
     });
 });

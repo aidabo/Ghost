@@ -2,8 +2,7 @@ const ObjectId = require('bson-objectid').default;
 const ghostBookshelf = require('./base');
 const errors = require('@tryghost/errors');
 const models = require('./index');
-
-const PROJECT_KINDS = ['standard', 'family_workspace', 'legacy_destination', 'system'];
+const {PROJECT_KIND_VALUES: PROJECT_KINDS} = require('../api/endpoints/utils/social-ai-projects');
 
 // Generic project container (P1, plan §0-1/§3-1). Holds jobs of any type;
 // `status` is a user-controlled PUBLICATION state — enum: draft | published,

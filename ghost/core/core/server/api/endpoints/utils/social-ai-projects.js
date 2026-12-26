@@ -22,8 +22,26 @@ const PROJECT_KIND = {
 
 const PROJECT_KIND_VALUES = Object.values(PROJECT_KIND);
 
+// 固定のシステム project（領収書・花代）は、画面の一般利用者（Editor 等）が作ることもあるため、
+// 呼び出し元が kind を指定しなくても既知の名前・説明の組だけで system と判定する。
+// migration の backfill 条件と同じ組（変えるときは migration も見直す）。
+const SYSTEM_PROJECT_SIGNATURES = [
+    {name: '領収書', descriptionPrefix: '領収書の写真'},
+    {name: '花代', descriptionPrefix: '花代（寄付）の封筒の写真'}
+];
+
+const inferSystemProjectKind = ({name, description} = {}) => {
+    const projectName = String(name || '').trim();
+    const projectDescription = String(description || '').trim();
+    const matched = SYSTEM_PROJECT_SIGNATURES.some((signature) => {
+        return projectName === signature.name && projectDescription.startsWith(signature.descriptionPrefix);
+    });
+    return matched ? PROJECT_KIND.SYSTEM : null;
+};
+
 module.exports = {
     PROJECT_STATUS,
     PROJECT_KIND,
-    PROJECT_KIND_VALUES
+    PROJECT_KIND_VALUES,
+    inferSystemProjectKind
 };
