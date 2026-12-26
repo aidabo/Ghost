@@ -82,7 +82,8 @@ describe('Unit: jichitai-budgets', function () {
         });
 
         it('kind は無ければ支出。収入・支出のほかは断る', function () {
-            should.equal(budgets.validateBudget({year: 2026, category: '会議費', amount: 100}).value.kind, 'expense');
+            // 送られなければ値に入れない（追加では支出、編集では今の値のまま）
+            should.equal('kind' in budgets.validateBudget({year: 2026, category: '会議費', amount: 100}).value, false);
             should.equal(budgets.validateBudget({year: 2026, category: '自治会費', amount: 100, kind: 'income'}).value.kind, 'income');
             const bad = budgets.validateBudget({year: 2026, category: '自治会費', amount: 100, kind: 'in'});
             should.equal(bad.ok, false);
@@ -123,6 +124,13 @@ describe('Unit: jichitai-budgets', function () {
             should.equal(models.JichitaiBudget.add.called, false);
         });
 
+        it('kind を送らなければ支出で足す・送れば収入で足す', async function () {
+            await budgets.add({body: {year: 2026, category: '会議費', amount: 100}, user: {id: 'u'}}, fakeRes());
+            should.equal(models.JichitaiBudget.add.firstCall.args[0].kind, 'expense');
+            await budgets.add({body: {year: 2026, category: '自治会費', amount: 100, kind: 'income'}, user: {id: 'u'}}, fakeRes());
+            should.equal(models.JichitaiBudget.add.secondCall.args[0].kind, 'income');
+        });
+
         it('追加すると 201 で行を返す', async function () {
             const res = fakeRes();
             await budgets.add({body: {year: 2026, category: '夏祭り費用', event: '夏祭り', amount: 1000}, user: {id: 'u1'}}, res);
@@ -146,6 +154,15 @@ describe('Unit: jichitai-budgets', function () {
             await budgets.edit({params: {id: ID}, body: {year: 2026, category: '夏祭り費用', amount: 1000}}, res);
             should.equal(res.statusCode, 409);
             should.equal(models.JichitaiBudget.findByKey.firstCall.args[3], ID);
+        });
+
+        it('kind を送らない編集（古い画面）は kind を変えない（収入の予算を支出にしない）', async function () {
+            const res = fakeRes();
+            await budgets.edit({params: {id: ID}, body: {year: 2026, category: '自治会費', amount: 2880000}}, res);
+            should.equal(res.statusCode, 200);
+            should.equal('kind' in models.JichitaiBudget.edit.firstCall.args[0], false);
+            await budgets.edit({params: {id: ID}, body: {year: 2026, category: '自治会費', amount: 2880000, kind: 'income'}}, fakeRes());
+            should.equal(models.JichitaiBudget.edit.secondCall.args[0].kind, 'income');
         });
 
         it('削除は 204。無ければ 404', async function () {

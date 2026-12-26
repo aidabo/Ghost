@@ -40,8 +40,8 @@ function validateBudget(body) {
     const event = asText(body?.event);
     const note = asText(body?.note);
     const amount = body?.amount;
-    // 無ければ支出（古い画面は kind を送らない）
-    const kind = body?.kind === undefined || body?.kind === null || body?.kind === '' ? 'expense' : body.kind;
+    // 送られなければ undefined（追加では支出にし、編集では今の値を変えない。古い画面は kind を送らない）
+    const kind = body?.kind === undefined || body?.kind === null || body?.kind === '' ? undefined : body.kind;
 
     if (!validYear(year)) {
         details.year = '年度を入れてください（例: 2026）。';
@@ -62,14 +62,14 @@ function validateBudget(body) {
     if (note.length > 1000) {
         details.note = 'メモは 1000 文字までです。';
     }
-    if (kind !== 'expense' && kind !== 'income') {
+    if (kind !== undefined && kind !== 'expense' && kind !== 'income') {
         details.kind = '収入（income）か支出（expense）を選んでください。';
     }
 
     return {
         ok: Object.keys(details).length === 0,
         details,
-        value: {fiscal_year: year, kind, category, event, amount, note}
+        value: kind === undefined ? {fiscal_year: year, category, event, amount, note} : {fiscal_year: year, kind, category, event, amount, note}
     };
 }
 
@@ -96,11 +96,11 @@ async function add(req, res) {
     try {
         const existing = await models.JichitaiBudget.findByKey(year, category, event);
         if (existing) {
-            return res.status(409).json({errors: [{message: '同じ年度・科目・行事の予算があります。'}]});
+            return res.status(409).json({errors: [{message: '同じ年度・科目・行事の予算があります（1 つの科目は収入か支出のどちらか一方です）。'}]});
         }
         const now = new Date();
         const budget = await models.JichitaiBudget.add(
-            {...input.value, created_at: now, updated_at: now},
+            {kind: 'expense', ...input.value, created_at: now, updated_at: now},
             {context: {user: req.user?.id}}
         );
         res.status(201).json({budget: budget.toJSON ? budget.toJSON() : budget});
@@ -122,7 +122,7 @@ async function edit(req, res) {
     try {
         const existing = await models.JichitaiBudget.findByKey(year, category, event, id);
         if (existing) {
-            return res.status(409).json({errors: [{message: '同じ年度・科目・行事の予算があります。'}]});
+            return res.status(409).json({errors: [{message: '同じ年度・科目・行事の予算があります（1 つの科目は収入か支出のどちらか一方です）。'}]});
         }
         const budget = await models.JichitaiBudget.edit(
             {...input.value, updated_at: new Date()},

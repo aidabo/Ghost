@@ -10,6 +10,7 @@ const ObjectId = require('bson-objectid').default;
 const ghostBookshelf = require('./base');
 
 const withId = () => ({id: ObjectId().toHexString()});
+const kindOf = value => (value === 'income' ? 'income' : 'expense');
 
 /**
  * 予算・昨年度実績・今期実績を、科目 × 行事の行にまとめる（純粋関数。試験しやすいように分ける）。
@@ -19,8 +20,6 @@ const withId = () => ({id: ObjectId().toHexString()});
  * @param {Array<{category: string, event: string|null, total: number}>} previous
  * @param {Array<{category: string, event: string|null, total: number}>} current
  */
-const kindOf = value => (value === 'income' ? 'income' : 'expense');
-
 function buildRowsOf(kind, budgets, previous, current) {
     const keyOf = (category, event) => `${category}\u0000${event || ''}`;
     const rows = new Map();
@@ -59,8 +58,8 @@ function buildRowsOf(kind, budgets, previous, current) {
  * - rows: **支出**の科目 × 行事（これまでと同じ形・同じ中身。今の画面と Excel はこれを使う）
  * - income_rows: **収入**の科目 × 行事（決算報告の収入の部）
  * - summary: 前年度繰越金（年度の opening_balance。年度の行が無ければ null）・収入・支出の合計・次年度繰越金。
- *   収入・支出は**科目の無い行も含めた**出納帳の合計（totals）。科目ごとの行の合計と違えば、科目の無い行がある
- * 実績の行（previous・current）は kind を持つ（無ければ支出。古い呼び手のため）。
+ *   収入・支出は**科目の無い行も含めた**出納帳の合計（totals）。科目ごとの行の合計と違えば、その差が科目の無い行の額。
+ * 予算と実績の行（budgets・previous・current）は kind を持つ（無ければ支出。古い呼び手のため）。
  * @param {number} fiscalYear
  * @param {Array<{kind?: string, category: string, event: string, amount: number}>} budgets
  * @param {Array<{kind?: string, category: string, event: string|null, total: number}>} previous
