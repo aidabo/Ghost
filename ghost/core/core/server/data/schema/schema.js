@@ -2709,6 +2709,9 @@ module.exports = {
     jichitai_budgets: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
         fiscal_year: {type: 'integer', nullable: false, index: true},
+        // 支出（expense・既定）か収入（income: 自治会費・助成金など）か。決算報告の収入の部・支出の部に分ける。
+        // migration: 2026-12-26-00-00-00-add-jichitai-budgets-kind.js
+        kind: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'expense', validations: {isIn: [['expense', 'income']]}},
         category: {type: 'string', maxlength: 191, nullable: false},
         event: {type: 'string', maxlength: 191, nullable: false, defaultTo: ''},
         amount: {type: 'integer', unsigned: true, nullable: false, defaultTo: 0},

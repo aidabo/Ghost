@@ -81,6 +81,15 @@ describe('Unit: jichitai-budgets', function () {
             should.equal(Boolean(result.details.amount), true);
         });
 
+        it('kind は無ければ支出。収入・支出のほかは断る', function () {
+            // 送られなければ値に入れない（追加では支出、編集では今の値のまま）
+            should.equal('kind' in budgets.validateBudget({year: 2026, category: '会議費', amount: 100}).value, false);
+            should.equal(budgets.validateBudget({year: 2026, category: '自治会費', amount: 100, kind: 'income'}).value.kind, 'income');
+            const bad = budgets.validateBudget({year: 2026, category: '自治会費', amount: 100, kind: 'in'});
+            should.equal(bad.ok, false);
+            should.equal(Boolean(bad.details.kind), true);
+        });
+
         it('行事は空でよい（通年）。メモは 1000 文字まで', function () {
             const result = budgets.validateBudget({year: 2026, category: '防災費用', amount: 1000, event: '', note: 'x'});
             should.equal(result.ok, true);
@@ -115,6 +124,13 @@ describe('Unit: jichitai-budgets', function () {
             should.equal(models.JichitaiBudget.add.called, false);
         });
 
+        it('kind を送らなければ支出で足す・送れば収入で足す', async function () {
+            await budgets.add({body: {year: 2026, category: '会議費', amount: 100}, user: {id: 'u'}}, fakeRes());
+            should.equal(models.JichitaiBudget.add.firstCall.args[0].kind, 'expense');
+            await budgets.add({body: {year: 2026, category: '自治会費', amount: 100, kind: 'income'}, user: {id: 'u'}}, fakeRes());
+            should.equal(models.JichitaiBudget.add.secondCall.args[0].kind, 'income');
+        });
+
         it('追加すると 201 で行を返す', async function () {
             const res = fakeRes();
             await budgets.add({body: {year: 2026, category: '夏祭り費用', event: '夏祭り', amount: 1000}, user: {id: 'u1'}}, res);
@@ -138,6 +154,15 @@ describe('Unit: jichitai-budgets', function () {
             await budgets.edit({params: {id: ID}, body: {year: 2026, category: '夏祭り費用', amount: 1000}}, res);
             should.equal(res.statusCode, 409);
             should.equal(models.JichitaiBudget.findByKey.firstCall.args[3], ID);
+        });
+
+        it('kind を送らない編集（古い画面）は kind を変えない（収入の予算を支出にしない）', async function () {
+            const res = fakeRes();
+            await budgets.edit({params: {id: ID}, body: {year: 2026, category: '自治会費', amount: 2880000}}, res);
+            should.equal(res.statusCode, 200);
+            should.equal('kind' in models.JichitaiBudget.edit.firstCall.args[0], false);
+            await budgets.edit({params: {id: ID}, body: {year: 2026, category: '自治会費', amount: 2880000, kind: 'income'}}, fakeRes());
+            should.equal(models.JichitaiBudget.edit.secondCall.args[0].kind, 'income');
         });
 
         it('削除は 204。無ければ 404', async function () {
@@ -207,6 +232,41 @@ describe('Unit: jichitai-budgets', function () {
             should.equal(row.current, 12000);
             should.equal(row.diff, 2000);
             should.equal(row.rate, 1.2);
+        });
+
+        it('収入は income_rows、支出は rows に分ける（rows はこれまでと同じ支出だけ）', function () {
+            const result = buildReportRows(
+                2026,
+                [
+                    {kind: 'income', category: '自治会費', event: '', amount: 2880000},
+                    {category: '会議費', event: '', amount: 215000}
+                ],
+                [],
+                [
+                    {kind: 'income', category: '自治会費', event: null, total: 2700000},
+                    {kind: 'expense', category: '会議費', event: null, total: 200000}
+                ],
+                {opening: 2093016, income: 2704500, expense: 200000}
+            );
+            result.rows.map(row => row.category).should.eql(['会議費']);
+            result.income_rows.map(row => [row.category, row.budget, row.current]).should.eql([['自治会費', 2880000, 2700000]]);
+            // 合計は科目の無い行も含めた出納帳の数（ここでは 4,500 円の科目の無い収入がある）
+            result.summary.should.eql({
+                opening: 2093016,
+                budget_income: 2880000,
+                budget_expense: 215000,
+                income: 2704500,
+                expense: 200000,
+                closing: 2093016 + 2704500 - 200000
+            });
+        });
+
+        it('年度の行が無ければ前年度繰越金・次年度繰越金は null。合計を渡さなければ科目の行から数える', function () {
+            const result = buildReportRows(2026, [], [], [{kind: 'income', category: '雑収入', event: null, total: 300}]);
+            should.equal(result.summary.opening, null);
+            should.equal(result.summary.closing, null);
+            should.equal(result.summary.income, 300);
+            should.equal(result.summary.expense, 0);
         });
 
         it('予算の無い実績も行に出す（予算 0・達成率 null）', function () {
