@@ -98,7 +98,7 @@ module.exports = function customApiRoutes(router) {
     // 主要財産・主要備品（監査資料の「財産報告」）。机だけ・公開しない。
     router.get('/jichitai/assets', mw.authAdminApi, requireDeskRole, jichitaiAssets.list);
     router.post('/jichitai/assets', bodyParser.json({limit: '16kb'}), mw.authAdminApi, requireDeskRole, jichitaiAssets.add);
-    router.post('/jichitai/assets/import', bodyParser.json({limit: '256kb'}), mw.authAdminApi, requireDeskRole, jichitaiAssets.importAssets);
+    router.post('/jichitai/assets/import', bodyParser.json({limit: '2mb'}), mw.authAdminApi, requireDeskRole, jichitaiAssets.importAssets);
     router.put('/jichitai/assets/:id', bodyParser.json({limit: '16kb'}), mw.authAdminApi, requireDeskRole, jichitaiAssets.edit);
     router.del('/jichitai/assets/:id', mw.authAdminApi, requireDeskRole, jichitaiAssets.destroy);
 

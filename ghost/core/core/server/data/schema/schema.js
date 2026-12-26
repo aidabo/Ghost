@@ -2732,7 +2732,7 @@ module.exports = {
     // kind: property（主要財産: 神輿・建物・土地など）／ equipment（主要備品: 発電機・机・椅子など）。
     // 取得年月・数量は原本どおり文字で持つ（「S22年 7月」「不明」「大胴 1台」など）。
     // 処分したら disposed_on（'YYYY-MM-DD'）を入れる（行は消さない。その日より後の年度末の一覧に出さない）。
-    // migration: 2026-12-27-00-00-00-add-jichitai-assets-table.js
+    // migration: 2026-12-26-00-00-01-add-jichitai-assets-table.js
     jichitai_assets: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
         kind: {type: 'string', maxlength: 16, nullable: false, validations: {isIn: [['property', 'equipment']]}},

@@ -124,4 +124,25 @@ describe('Unit: jichitai-assets', function () {
         await assets.importAssets({body: {kind: 'property', items: []}}, res);
         should.equal(res.statusCode, 400);
     });
+
+    it('一度に入れる: 処分した日の付いた行・501 行は 400', async function () {
+        let res = fakeRes();
+        await assets.importAssets({body: {kind: 'equipment', items: [{name: '机', disposed_on: '2026-02-01'}]}}, res);
+        should.equal(res.statusCode, 400);
+        should.equal(Boolean(res.body.errors[0].details['items.0']), true);
+
+        res = fakeRes();
+        await assets.importAssets({body: {kind: 'equipment', items: Array.from({length: 501}, (_, index) => ({name: `机${index}`}))}}, res);
+        should.equal(res.statusCode, 400);
+        should.equal(models.JichitaiAsset.importRows.called, false);
+    });
+
+    it('実在しない id を直すと 404（モデルの NotFoundError）', async function () {
+        const missing = new Error('not found');
+        missing.errorType = 'NotFoundError';
+        models.JichitaiAsset.edit.rejects(missing);
+        const res = fakeRes();
+        await assets.edit({params: {id: ID}, body: {kind: 'equipment', name: '机'}}, res);
+        should.equal(res.statusCode, 404);
+    });
 });

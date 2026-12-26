@@ -39,6 +39,14 @@ describe('Unit: JichitaiAsset（実 DB）', function () {
         (await models.JichitaiAsset.list('equipment')).length.should.equal(1);
     });
 
+    it('同時の取り込みがぶつかった（デッドロック）ときは 409', async function () {
+        const deadlock = Object.assign(new Error('Deadlock found'), {code: 'ER_LOCK_DEADLOCK'});
+        const transaction = sinon.stub(database, 'transaction').rejects(deadlock);
+        await models.JichitaiAsset.importRows('equipment', [{sort_order: 1, acquired: '', name: '机', quantity: '', note: ''}])
+            .should.be.rejectedWith({errorType: 'ConflictError'});
+        transaction.restore();
+    });
+
     it('その種類に 1 行でもあれば 409（倍にしない）', async function () {
         await models.JichitaiAsset.importRows('property', [{sort_order: 9, acquired: '', name: '太鼓', quantity: '', note: ''}])
             .should.be.rejectedWith({errorType: 'ConflictError'});

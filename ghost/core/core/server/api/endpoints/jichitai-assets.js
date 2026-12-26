@@ -8,7 +8,8 @@
 // - 追加 `POST /jichitai/assets` body `{kind: 'equipment', sort_order: 1, acquired: 'H 4年 7月', name: '物置',
 //   quantity: '1戸', note: 'プレハブ造り', disposed_on: null}` → 201 `{asset: {...}}`
 // - 一度に `POST /jichitai/assets/import` body `{kind: 'property', items: [{sort_order, acquired, name, quantity, note}, ...]}`
-//   → 200 `{imported: 24}`（その種類に行があれば 409）
+//   → 200 `{imported: 24}`（その種類に行があれば 409）。本文の上限は 2mb（500 行 × 備考 1000 文字が入る大きさ）
+// - 一覧は**処分した行も返す**（机で直せるように）。年度末の一覧から除くのは front
 const logging = require('@tryghost/logging');
 const models = require('../../models');
 
