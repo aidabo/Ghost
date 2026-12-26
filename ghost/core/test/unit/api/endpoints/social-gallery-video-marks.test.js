@@ -295,19 +295,22 @@ describe('Social gallery: project listing marks video job rows (video_job_id, ro
             });
 
             // グループのギャラリー（GET /social/gallery/group）: 行の group_id（job から継ぐ）と owner_scope で決まる。
-            // video・news・media・content bundle・dzi の結果は出る。chart の結果（owner_scope chart_jobs）は出ない
+            // video・news・media・content bundle の結果は出る。chart の結果（owner_scope chart_jobs）は出ない。
+            // dzi の行は deepzoom のアップロード（social-gallery.js の deepzoom target）が group_id を null で作るので出ない
             // （chart はプロジェクトのギャラリーと chart のページで見る。front docs/architecture/job-artifacts-and-project.md 10 章）。
-            it('the group gallery lists the group\'s video / news / media results, not chart results', async function () {
+            it('the group gallery lists the group\'s video / news / media results, not chart or dzi results', async function () {
                 models.SocialGroup.findOne.restore();
                 sinon.stub(models.SocialGroup, 'findOne').callsFake(async ({id}) => (id === GROUP ? {id: GROUP, get: () => 'private'} : null));
                 sinon.stub(models.SocialGroup, 'ensureMediaFolderAlias').resolves('family-alias');
-                await db('social_media_assets').whereIn('id', ['c1', 'b1', 'j1', 'n1', 'd1']).update({group_id: GROUP});
+                await db('social_media_assets').whereIn('id', ['c1', 'b1', 'j1', 'n1']).update({group_id: GROUP});
                 const listed = await endpoint.group.query({options: {group_id: GROUP, type: 'all', context: {user: 'me'}}, data: {}});
                 const ids = listed.data.map(row => row.id).sort();
                 // g1: the video result in the project's artifacts/video/, g2: its part in the job area.
                 assert.ok(ids.includes('g1') && ids.includes('g2'));
-                assert.ok(['b1', 'd1', 'j1', 'n1'].every(id => ids.includes(id)));
+                assert.ok(['b1', 'j1', 'n1'].every(id => ids.includes(id)));
                 assert.ok(!ids.includes('c1'));
+                // d1: group_id null, as the deepzoom upload writes it
+                assert.ok(!ids.includes('d1'));
                 assert.ok(!ids.includes('g3'));
                 await assert.rejects(() => endpoint.group.query({options: {group_id: GROUP, type: 'all', context: {user: 'stranger'}}, data: {}}));
             });
