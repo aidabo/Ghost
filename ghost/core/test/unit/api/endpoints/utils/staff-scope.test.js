@@ -579,8 +579,9 @@ describe('Super Editor scope on knex-backed listings', function () {
         });
 
         const browse = (endpoint, user, options = {}) => endpoint.browse.query({options: {context: {user}, ...options}, data: {}});
-        const famRow = {group_id: FAM, user_id: 'someone', project_id: null};
-        const otherRow = {group_id: '0000000000000000000000c1', user_id: 'someone', project_id: null};
+        // project の一覧は kind:standard も AND される（内部 project を出さない）。
+        const famRow = {group_id: FAM, user_id: 'someone', project_id: null, kind: 'standard'};
+        const otherRow = {group_id: '0000000000000000000000c1', user_id: 'someone', project_id: null, kind: 'standard'};
 
         it('P1: a member passing group_id gets that group AND-ed (projects, chart jobs, DZI, media)', async function () {
             for (const endpoint of [projects, chartJobs, dzi, media]) {

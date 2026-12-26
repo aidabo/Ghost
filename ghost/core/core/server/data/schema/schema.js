@@ -2275,6 +2275,9 @@ module.exports = {
         // the project detail page. NOT derived from the jobs (review M2: the
         // old derived draft/active/completed scheme was removed).
         status: {type: 'string', maxlength: 50, nullable: false, defaultTo: 'draft', index: true},
+        // 通常の一覧・選択肢に出すかどうかの内部区分（standard / family_workspace /
+        // legacy_destination / system）。既存 DB は migration で backfill する。
+        kind: {type: 'string', maxlength: 32, nullable: false, defaultTo: 'standard', index: true},
         user_id: {type: 'string', maxlength: 24, nullable: true, references: 'users.id', setNullDelete: true, index: true},
         group_id: {type: 'string', maxlength: 24, nullable: true, references: 'social_groups.id', setNullDelete: true},
         // 家族の「既定 project」。既定の project だけ group_id と同じ値を持ち、

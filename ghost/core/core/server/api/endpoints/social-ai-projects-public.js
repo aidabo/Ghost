@@ -15,6 +15,7 @@ const parseOrder = (value, fallback = 'updated_at desc') => {
 
 const applyPublicProjectScope = (query, alias = 'p') => query
     .where(`${alias}.status`, 'published')
+    .andWhere(`${alias}.kind`, 'standard')
     .andWhere(function () {
         this.whereNull(`${alias}.group_id`).orWhere(function () {
             this.where('g.type', 'public').andWhere('g.status', 'active');
@@ -42,6 +43,7 @@ const serializeProject = row => ({
     description: row.description || null,
     tags: parseTags(row.tags),
     status: 'published',
+    kind: row.kind || 'standard',
     group_id: row.group_id || null,
     created_at: row.created_at || null,
     updated_at: row.updated_at || null

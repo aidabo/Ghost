@@ -138,14 +138,19 @@ const controller = {
                         .select('id', 'name', 'group_id', 'default_group_id');
 
                     if (existing.length === 1) {
+                        // 従来どおり、家族に project が 1 つだけならそれを既定 workspace にする
+                        // （利用者が 1 つだけ作った project も対象）。既定 workspace は通常一覧に出さないため
+                        // kind=family_workspace にする。DB を直接更新して kind を standard に戻せば一覧に戻る
+                        // （edit API は kind を受け付けない。既存 default_group_id 行の kind は bootstrap で上書きしない）。
                         await transacting('social_ai_projects')
                             .where({id: existing[0].id})
-                            .update({default_group_id: group.id, updated_at: new Date()});
-                        project = {...existing[0], default_group_id: group.id};
+                            .update({default_group_id: group.id, kind: 'family_workspace', updated_at: new Date()});
+                        project = {...existing[0], default_group_id: group.id, kind: 'family_workspace'};
                     } else if (existing.length === 0) {
                         const added = await models.SocialAiProject.add({
                             name: `${displayName}の記録`,
                             status: 'draft',
+                            kind: 'family_workspace',
                             user_id: userId,
                             group_id: group.id,
                             default_group_id: group.id

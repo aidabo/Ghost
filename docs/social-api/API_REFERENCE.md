@@ -306,6 +306,8 @@ All routes below are based on `custom-routes.js`.
   - 応答: `media_ids`・`count`・`skipped_count`・`post_skipped_count`・`removed_count`（実際に消した数）・`removed_skipped_count`。
 - news job を作る `POST /social/ai/news/jobs/`（共有ニュースルームの決まり）:
   - `project_id` を付けられるのは、作る人の project の一覧（`GET /social/ai/projects/`、group_id を付けた一覧も含む）に出る project だけ。自分の project・read で入っているグループの project・公開済み（`published`）でグループ無しか public グループの project（共有ニュースルーム）。Super Editor はニュースルームの project（下書きも）、サイトの管理者はすべて。ほかは 403、無い project は 404。
+  - ただし `GET /social/ai/projects/` の既定一覧は `kind='standard'` だけを返す（Owner / Administrator / integration も同じ。内部区分は `kind=all` またはカンマ区切りの `kind` 指定で読む）。このニュース job の利用可否は一覧の表示ではなく `getProjectVisibility`（read 権限）で判定するため、内部 kind の project も権限があれば指定できる。
+  - `POST /social/ai/projects/` は通常 `standard` の project を作る。内部 kind を明示指定できるのは integration とシステム管理者（Owner / Administrator / Admin）だけ（それ以外は 403）。`kind` 未指定でも、領収書・花代の既知の名前・説明の組は `system` と判定される。
   - 一覧に出る理由が「公開済みの共有ニュースルーム」だけのとき（自分のでもグループで read でもない）は、Editor 以上（Editor・Super Editor・Administrator・Owner）だけ。Contributor・Author は 403。
   - 連携キー（worker・host）は確かめない。判定は `staffScope.getProjectVisibility`（理由 `admin`／`own`／`group`／`published`／null）と `isEditorOrAbove`。
 - content-bundle の `POST /social/ai/content-bundle/jobs/:id/link-assets`:
