@@ -15,6 +15,7 @@ const jichitaiEventShifts = require('../../../../api/endpoints/jichitai-event-sh
 const jichitaiBudgets = require('../../../../api/endpoints/jichitai-budgets');
 const jichitaiCleaning = require('../../../../api/endpoints/jichitai-cleaning');
 const jichitaiAssets = require('../../../../api/endpoints/jichitai-assets');
+const jichitaiGeneralMeetings = require('../../../../api/endpoints/jichitai-general-meetings');
 const {requireDeskRole} = require('../../../../api/endpoints/utils/jichitai-desk-role');
 
 /**
@@ -101,6 +102,17 @@ module.exports = function customApiRoutes(router) {
     router.post('/jichitai/assets/import', bodyParser.json({limit: '2mb'}), mw.authAdminApi, requireDeskRole, jichitaiAssets.importAssets);
     router.put('/jichitai/assets/:id', bodyParser.json({limit: '16kb'}), mw.authAdminApi, requireDeskRole, jichitaiAssets.edit);
     router.del('/jichitai/assets/:id', mw.authAdminApi, requireDeskRole, jichitaiAssets.destroy);
+
+    // 総会資料（総会 1 件と、その章立て）。役員だけ。章の本文は 20 万文字まで入るよう 2mb。
+    router.get('/jichitai/general-meetings', mw.authAdminApi, requireDeskRole, jichitaiGeneralMeetings.list);
+    router.post('/jichitai/general-meetings', bodyParser.json({limit: '16kb'}), mw.authAdminApi, requireDeskRole, jichitaiGeneralMeetings.add);
+    router.put('/jichitai/general-meetings/:id', bodyParser.json({limit: '16kb'}), mw.authAdminApi, requireDeskRole, jichitaiGeneralMeetings.edit);
+    router.del('/jichitai/general-meetings/:id', mw.authAdminApi, requireDeskRole, jichitaiGeneralMeetings.destroy);
+    router.get('/jichitai/general-meetings/:id/sections', mw.authAdminApi, requireDeskRole, jichitaiGeneralMeetings.sectionsList);
+    router.post('/jichitai/general-meetings/:id/sections', bodyParser.json({limit: '2mb'}), mw.authAdminApi, requireDeskRole, jichitaiGeneralMeetings.sectionAdd);
+    router.put('/jichitai/general-meetings/:id/sections/order', bodyParser.json({limit: '64kb'}), mw.authAdminApi, requireDeskRole, jichitaiGeneralMeetings.sectionsOrder);
+    router.put('/jichitai/meeting-sections/:id', bodyParser.json({limit: '2mb'}), mw.authAdminApi, requireDeskRole, jichitaiGeneralMeetings.sectionEdit);
+    router.del('/jichitai/meeting-sections/:id', mw.authAdminApi, requireDeskRole, jichitaiGeneralMeetings.sectionDestroy);
 
     // 清掃の当番（自治会館清掃。計画 jichitai-budget-cleaning-plan §2）。
     // 日付 × 班 で 1 行。公開しない（役員だけ）

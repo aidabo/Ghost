@@ -2753,6 +2753,39 @@ module.exports = {
         ]
     },
 
+    // 自治会の総会資料（年度ごとの総会 1 件と、その章立て）。役員だけ。公開しない。
+    // held_on は 'YYYY-MM-DD'（jichitai_assets の disposed_on と同じく文字）。
+    // migration: 2026-12-26-03-00-00-add-jichitai-general-meetings-tables.js
+    jichitai_general_meetings: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        fiscal_year: {type: 'integer', nullable: false, index: true},
+        number: {type: 'integer', nullable: true},
+        title: {type: 'string', maxlength: 191, nullable: false},
+        held_on: {type: 'string', maxlength: 10, nullable: true},
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false}
+    },
+
+    // 総会資料の章（1 行 = 1 章）。kind: text（文を書く）／ source（監査資料などから取り込む）／ draft（下書き）。
+    // 本文は Markdown（body_md、20 万文字まで）。source_key は 'audit:2025' など取り込み元の印。
+    jichitai_meeting_sections: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        meeting_id: {type: 'string', maxlength: 24, nullable: false, index: true},
+        sort_order: {type: 'integer', nullable: false, defaultTo: 0},
+        title: {type: 'string', maxlength: 191, nullable: false},
+        kind: {type: 'string', maxlength: 20, nullable: false, validations: {isIn: [['text', 'source', 'draft']]}},
+        department: {type: 'string', maxlength: 40, nullable: true},
+        status: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'draft', validations: {isIn: [['draft', 'ready']]}},
+        body_md: {type: 'text', maxlength: 1000000000, fieldtype: 'long', nullable: true},
+        source_key: {type: 'string', maxlength: 191, nullable: true},
+        source_file: {type: 'string', maxlength: 191, nullable: true},
+        imported_at: {type: 'dateTime', nullable: true},
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false}
+    },
+
     // 自治会の清掃の当番（docs/planning/jichitai-budget-cleaning-plan.md）。
     // 日付 × 班 で 1 行。年間予定（jichitai_schedule_entries）の「自治会館清掃」とは別に持つ
     // （予定は住民向けの日付、当番は役員の割り当て）。氏名・連絡先は持たない（班の名前だけ）。公開しない。

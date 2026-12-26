@@ -1,0 +1,32 @@
+const should = require('should');
+const knex = require('knex');
+const schema = require('../../../../../../../core/server/data/schema/schema');
+const migration = require('../../../../../../../core/server/data/migrations/versions/5.116/2026-12-26-03-00-00-add-jichitai-general-meetings-tables');
+
+describe('Migration: 2026-12-26 add jichitai general meetings tables', function () {
+    let db;
+
+    beforeEach(function () {
+        db = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
+    });
+
+    afterEach(async function () {
+        await db.destroy();
+    });
+
+    it('2 つの表を足す（schema.js と同じ列。2 回走っても止まらない）・down で消す', async function () {
+        await migration.up({connection: db});
+        for (const [table, count] of [['jichitai_general_meetings', 8], ['jichitai_meeting_sections', 14]]) {
+            (await db.schema.hasTable(table)).should.equal(true);
+            const columns = Object.keys(schema[table]).filter(key => !key.startsWith('@@'));
+            columns.length.should.equal(count);
+            for (const column of columns) {
+                (await db.schema.hasColumn(table, column)).should.equal(true);
+            }
+        }
+        await migration.up({connection: db});
+        await migration.down({connection: db});
+        should.equal(await db.schema.hasTable('jichitai_general_meetings'), false);
+        should.equal(await db.schema.hasTable('jichitai_meeting_sections'), false);
+    });
+});
