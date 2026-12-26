@@ -40,6 +40,8 @@ function validateBudget(body) {
     const event = asText(body?.event);
     const note = asText(body?.note);
     const amount = body?.amount;
+    // 無ければ支出（古い画面は kind を送らない）
+    const kind = body?.kind === undefined || body?.kind === null || body?.kind === '' ? 'expense' : body.kind;
 
     if (!validYear(year)) {
         details.year = '年度を入れてください（例: 2026）。';
@@ -60,11 +62,14 @@ function validateBudget(body) {
     if (note.length > 1000) {
         details.note = 'メモは 1000 文字までです。';
     }
+    if (kind !== 'expense' && kind !== 'income') {
+        details.kind = '収入（income）か支出（expense）を選んでください。';
+    }
 
     return {
         ok: Object.keys(details).length === 0,
         details,
-        value: {fiscal_year: year, category, event, amount, note}
+        value: {fiscal_year: year, kind, category, event, amount, note}
     };
 }
 
@@ -170,7 +175,7 @@ async function copy(req, res) {
     }
 }
 
-/** 予算対比（予算・昨年度実績・今期実績・差・達成率）。 */
+/** 予算対比（予算・昨年度実績・今期実績・差・達成率）。収入の部（income_rows）と決算の数（summary）も返す。 */
 async function report(req, res) {
     const year = readYear(req.query.year);
     if (!year) {
