@@ -671,9 +671,11 @@ const controller = {
                 }
                 kind = requestedKind;
             } else {
+                // migration の backfill と同じく、グループに属さない固定 project だけを自動判定する。
                 kind = socialAiProjectsUtil.inferSystemProjectKind({
                     name,
-                    description: payloadInput.description || null
+                    description: payloadInput.description || null,
+                    groupId
                 }) || DEFAULT_PROJECT_KIND;
             }
 

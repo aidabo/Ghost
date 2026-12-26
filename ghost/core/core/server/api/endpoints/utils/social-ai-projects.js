@@ -30,7 +30,10 @@ const SYSTEM_PROJECT_SIGNATURES = [
     {name: '花代', descriptionPrefix: '花代（寄付）の封筒の写真'}
 ];
 
-const inferSystemProjectKind = ({name, description} = {}) => {
+const inferSystemProjectKind = ({name, description, groupId} = {}) => {
+    if (String(groupId || '').trim()) {
+        return null;
+    }
     const projectName = String(name || '').trim();
     const projectDescription = String(description || '').trim();
     const matched = SYSTEM_PROJECT_SIGNATURES.some((signature) => {

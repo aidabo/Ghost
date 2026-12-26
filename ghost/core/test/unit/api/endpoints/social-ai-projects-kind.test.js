@@ -22,7 +22,15 @@ describe('social-ai-projects list: kind filter', function () {
                 return row;
             }
         };
-        const models = {SocialAiProject, Base: {knex: () => ({})}, SocialGroupMember: {canEditGroupContent: async () => false}, SocialGroup: {}};
+        const models = {
+            SocialAiProject,
+            Base: {knex: () => ({})},
+            SocialGroupMember: {canEditGroupContent: async () => false},
+            SocialGroup: {
+                findOne: async ({id}) => ({id}),
+                canAccessGroup: async () => true
+            }
+        };
         const staffScope = {
             getStaffScope: async userId => ({isSystemAdmin: userId === 'owner', isNoGroupReader: false, publicGroupIds: []}),
             getNewsroomReadScope: async () => ({isSystemAdmin: false, isNoGroupReader: false, publicGroupIds: []}),
@@ -139,6 +147,19 @@ describe('social-ai-projects list: kind filter', function () {
             data: {socialaiprojects: [{name: '領収書', description: '領収書の写真（テナントで 1 つ。年度では分けない）'}]}
         });
         assert.equal(addedRows.at(-1).kind, 'system');
+
+        await projects.add.query({
+            options: {context: {user: 'editor'}},
+            data: {socialaiprojects: [{name: '花代', description: '花代（寄付）の封筒の写真（テナントで 1 つ。行事・班では分けない）'}]}
+        });
+        assert.equal(addedRows.at(-1).kind, 'system');
+
+        // グループ内の同名 project は migration 同様に system にしない
+        await projects.add.query({
+            options: {context: {user: 'editor'}},
+            data: {socialaiprojects: [{name: '領収書', group_id: '0000000000000000000000a1', description: '領収書の写真（テナントで 1 つ。年度では分けない）'}]}
+        });
+        assert.equal(addedRows.at(-1).kind, 'standard');
 
         await projects.add.query({
             options: {context: {user: 'owner'}},

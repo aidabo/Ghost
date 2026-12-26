@@ -7,7 +7,7 @@ const {
 // project の内部区分。通常の一覧・選択肢は kind='standard' だけを返す（新しい DB は
 // schema.js から作られ、既存 DB はこの migration で列を足して既存行を分類する）。
 // - family_workspace: 家族の既定 project（default_group_id あり。既存1件の昇格分も含む。
-//   管理者が kind='standard' に戻せば通常一覧に戻る）
+//   DB を直接更新して kind='standard' に戻せば通常一覧に戻る。edit API は kind を受け付けない）
 // - legacy_destination: 旧 simple screen の公開用自動作成 project（description='destination:public'）
 // - system: 領収書・花代の固定 project（既知の説明で判別）
 // 目印の無い一般グループ自動作成 project（<グループ名>の記録）は自動で決めない。
