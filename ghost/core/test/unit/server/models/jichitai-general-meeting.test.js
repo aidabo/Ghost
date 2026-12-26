@@ -56,6 +56,11 @@ describe('Unit: JichitaiGeneralMeeting / JichitaiMeetingSection（実 DB）', fu
         rows.map(row => [row.title, row.sort_order]).should.eql([['役員改選', 1], ['会計報告', 2], ['事業報告', 3]]);
     });
 
+    it('新しい DB（schema.js）でも章の meeting_id に外部キー（CASCADE）が付く', async function () {
+        const keys = await database.raw('PRAGMA foreign_key_list(jichitai_meeting_sections)');
+        keys.map(key => [key.from, key.table, key.on_delete]).should.eql([['meeting_id', 'jichitai_general_meetings', 'CASCADE']]);
+    });
+
     it('総会を消すと章も消す。無い総会は false', async function () {
         should.equal(await models.JichitaiGeneralMeeting.destroyWithSections(M2), true);
         (await models.JichitaiMeetingSection.listFor(M2)).length.should.equal(0);

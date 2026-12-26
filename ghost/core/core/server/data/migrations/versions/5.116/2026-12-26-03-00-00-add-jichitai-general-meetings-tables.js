@@ -14,7 +14,7 @@ module.exports = combineNonTransactionalMigrations(
     }),
     addTable('jichitai_meeting_sections', {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        meeting_id: {type: 'string', maxlength: 24, nullable: false, index: true},
+        meeting_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'jichitai_general_meetings.id', cascadeDelete: true},
         sort_order: {type: 'integer', nullable: false, defaultTo: 0},
         title: {type: 'string', maxlength: 191, nullable: false},
         kind: {type: 'string', maxlength: 20, nullable: false},

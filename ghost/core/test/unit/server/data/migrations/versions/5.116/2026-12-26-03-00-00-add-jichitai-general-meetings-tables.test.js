@@ -24,6 +24,9 @@ describe('Migration: 2026-12-26 add jichitai general meetings tables', function 
                 (await db.schema.hasColumn(table, column)).should.equal(true);
             }
         }
+        // 章の meeting_id は総会の id を指す（総会を消すと章も消える）
+        const keys = await db.raw('PRAGMA foreign_key_list(jichitai_meeting_sections)');
+        keys.map(key => [key.from, key.table, key.to, key.on_delete]).should.eql([['meeting_id', 'jichitai_general_meetings', 'id', 'CASCADE']]);
         await migration.up({connection: db});
         await migration.down({connection: db});
         should.equal(await db.schema.hasTable('jichitai_general_meetings'), false);
