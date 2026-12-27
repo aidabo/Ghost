@@ -19,7 +19,7 @@ const mobiledocLib = require('../lib/mobiledoc');
 const lexicalLib = require('../lib/lexical');
 const relations = require('./relations');
 const urlUtils = require('../../shared/url-utils');
-const {Tag, assertTagsInGroup, assertPostTagsInGroup, assertPhotoGroupTagsAccess} = require('./tag');
+const {Tag, assertTagsInGroup, assertPostTagsInGroup, assertPhotoGroupTagsOnPostSave} = require('./tag');
 const {Newsletter} = require('./newsletter');
 const {BadRequestError} = require('@tryghost/errors');
 const {PostRevisions} = require('@tryghost/post-revisions');
@@ -889,15 +889,33 @@ Post = ghostBookshelf.Model.extend({
                     slugs: tagsToSave.map(tag => tag.slug),
                     names: tagsToSave.map(tag => tag.name)
                 }, postGroupId, options);
-                // 行事の写真グループのタグは、そのグループに書ける人だけ
-                await assertPhotoGroupTagsAccess({
-                    ids: tagsToSave.map(tag => tag.id || tag.tag_id),
-                    slugs: tagsToSave.map(tag => tag.slug),
-                    names: tagsToSave.map(tag => tag.name)
-                }, options);
             } else if (this.id && options.method !== 'insert' && this.hasChanged('group_id') && (this.previous('group_id') || null) !== postGroupId) {
                 await assertPostTagsInGroup(this.id, postGroupId, options);
             }
+            // 行事の写真グループのタグは、そのグループに書ける人だけ（新しく付くタグ・公開条件が変わる保存）
+            const readableByAnyone = post => Boolean(post && post.type === 'post' && post.status === 'published' && post.visibility === 'public' && post.public_post === true);
+            await assertPhotoGroupTagsOnPostSave({
+                postId: this.id || null,
+                refs: tagsToSave ? {
+                    ids: tagsToSave.map(tag => tag.id || tag.tag_id),
+                    slugs: tagsToSave.map(tag => tag.slug),
+                    names: tagsToSave.map(tag => tag.name)
+                } : null,
+                isNew: !this.id,
+                wasPubliclyReadable: Boolean(this.id) && readableByAnyone({
+                    type: this.previous('type'),
+                    status: this.previous('status'),
+                    visibility: this.previous('visibility'),
+                    public_post: this.previous('public_post')
+                }),
+                isPubliclyReadable: readableByAnyone({
+                    type: this.get('type'),
+                    status: this.get('status'),
+                    visibility: this.get('visibility'),
+                    public_post: this.get('public_post')
+                }),
+                options
+            });
         }
 
         /**

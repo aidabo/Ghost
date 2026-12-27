@@ -2,6 +2,7 @@ const ghostBookshelf = require('./base');
 const tpl = require('@tryghost/tpl');
 const errors = require('@tryghost/errors');
 const urlUtils = require('../../shared/url-utils');
+const {photoGroupIdOfTagName} = require('../lib/photo-group-tag');
 
 const messages = {
     tagNotFound: 'Tag not found.',
@@ -10,16 +11,8 @@ const messages = {
     groupNoPermission: 'You do not have permission to set this group on a tag.',
     tagOutsideGroup: 'The event tag {slug} belongs to a group. Only posts and pages of that group can use it.',
     groupPublic: 'A tag cannot belong to a public group. Posts of a public group are public, so the event would be public.',
-    photoGroupNoPermission: 'You do not have permission to use the photo group {groupId} tag.'
+    photoGroupNoPermission: 'You do not have permission to use the photo group {groupId} tag (you are not a member of the group, or the group is archived). Ask a group manager, or remove the tag.'
 };
-
-const PHOTO_GROUP_TAG_RE = /^#写真グループ[:：]\s*([0-9a-f]{24})$/i;
-
-/** タグ名が行事の写真グループ（#写真グループ:<id>）を指すならそのグループ id（無ければ null） */
-function photoGroupIdOfTagName(name) {
-    const match = PHOTO_GROUP_TAG_RE.exec(String(name || '').trim());
-    return match ? match[1].toLowerCase() : null;
-}
 
 /** 写真グループのタグを付けるには、そのグループに書けること（canAccessGroup の write） */
 async function checkPhotoGroupWrite(groupId, options) {
@@ -424,25 +417,22 @@ async function assertTagsOnPosts(tagIds, postIds, options = {}) {
     }
 }
 
-/**
- * 行事の写真グループのタグ（#写真グループ:<id>）を付けるには、そのグループに書けること。
- * グループに書けない人（Author 等）がこのタグを公開 Post に付けると、その公開グループの
- * 共有前の写真が匿名で読めてしまう（social-gallery-group-public.js）。
- * ログインしたスタッフの保存だけで確かめる（内部・取り込み・移行・API 鍵の保存は通す）。
- * @param {{ids?: string[], slugs?: string[], names?: string[]}} refs
- */
-async function assertPhotoGroupTagsAccess(refs = {}, options = {}) {
+/** 写真グループのタグの権限を確かめる対象か（ログインしたスタッフの保存だけ。内部・取り込み・移行・API 鍵は通す） */
+function shouldCheckPhotoGroupTags(options) {
     if (options.importing || options.migrating || (options.context && options.context.internal)) {
-        return;
+        return false;
     }
-    if (!(options.context && options.context.user)) {
-        return;
-    }
+    return Boolean(options.context && options.context.user);
+}
+
+/** タグの指定（id・slug・name）から、写真グループのタグが指すグループ id を集める */
+async function photoGroupIdsFromRefs(refs, options) {
     const ids = (refs.ids || []).filter(Boolean);
     const slugs = (refs.slugs || []).filter(Boolean);
     const names = [...(refs.names || []).filter(Boolean)];
+    const groupIds = new Set();
     if (!ids.length && !slugs.length && !names.length) {
-        return;
+        return groupIds;
     }
     const knex = options.transacting || ghostBookshelf.knex;
     const rows = await knex('tags').select('name').where((qb) => {
@@ -456,14 +446,77 @@ async function assertPhotoGroupTagsAccess(refs = {}, options = {}) {
             qb.orWhereIn('tags.name', names);
         }
     });
-    const groupIds = new Set();
     for (const name of [...names, ...rows.map(row => row.name)]) {
         const groupId = photoGroupIdOfTagName(name);
         if (groupId) {
             groupIds.add(groupId);
         }
     }
+    return groupIds;
+}
+
+/** Post に今付いているタグから、写真グループのタグが指すグループ id を集める */
+async function existingPhotoGroupIdsOfPost(postId, options) {
+    const knex = options.transacting || ghostBookshelf.knex;
+    const rows = await knex('tags')
+        .join('posts_tags', 'posts_tags.tag_id', 'tags.id')
+        .where('posts_tags.post_id', postId)
+        .select('tags.name');
+    const groupIds = new Set();
+    for (const row of rows) {
+        const groupId = photoGroupIdOfTagName(row.name);
+        if (groupId) {
+            groupIds.add(groupId);
+        }
+    }
+    return groupIds;
+}
+
+/**
+ * 行事の写真グループのタグ（#写真グループ:<id>）を付けるには、そのグループに書けること。
+ * グループに書けない人（Author 等）がこのタグを公開 Post に付けると、その公開グループの
+ * 共有前の写真が匿名で読めてしまう（social-gallery-group-public.js）。
+ * 一括 addTag など、Post の保存を通らないタグ付けで使う（Post の保存は assertPhotoGroupTagsOnPostSave）。
+ * @param {{ids?: string[], slugs?: string[], names?: string[]}} refs
+ */
+async function assertPhotoGroupTagsAccess(refs = {}, options = {}) {
+    if (!shouldCheckPhotoGroupTags(options)) {
+        return;
+    }
+    const groupIds = await photoGroupIdsFromRefs(refs, options);
     for (const groupId of groupIds) {
+        await checkPhotoGroupWrite(groupId, options);
+    }
+}
+
+/**
+ * Post の保存で、新しく付く写真グループのタグだけを確かめる。
+ * 既に付いているタグは、本文の修正・下書きへ戻す・グループが archived / 非メンバーでも通す
+ * （エディターは既存タグも毎回送るため、毎回確かめると編集できなくなる）。
+ * ただし、だれでも読める状態へ変わる保存（下書き → 公開など）では、付いている写真グループのタグを
+ * 全部確かめる（非メンバーが既存のタグ付き下書きを公開して写真を匿名公開するのを防ぐ）。
+ */
+async function assertPhotoGroupTagsOnPostSave({
+    postId,
+    refs,
+    isNew,
+    wasPubliclyReadable,
+    isPubliclyReadable,
+    options = {}
+}) {
+    if (!shouldCheckPhotoGroupTags(options)) {
+        return;
+    }
+    const publicTransition = Boolean(isPubliclyReadable && !wasPubliclyReadable);
+    const finalIds = refs
+        ? await photoGroupIdsFromRefs(refs, options)
+        : (publicTransition && postId ? await existingPhotoGroupIdsOfPost(postId, options) : new Set());
+    let toCheck = finalIds;
+    if (!isNew && !publicTransition && refs && postId) {
+        const existingIds = await existingPhotoGroupIdsOfPost(postId, options);
+        toCheck = new Set([...finalIds].filter(groupId => !existingIds.has(groupId)));
+    }
+    for (const groupId of toCheck) {
         await checkPhotoGroupWrite(groupId, options);
     }
 }
@@ -479,5 +532,6 @@ module.exports = {
     assertPostTagsInGroup,
     assertTagsOnPosts,
     assertPhotoGroupTagsAccess,
+    assertPhotoGroupTagsOnPostSave,
     photoGroupIdOfTagName
 };

@@ -2,6 +2,7 @@
 const errors = require('@tryghost/errors');
 const db = require('../../data/db');
 const {wherePubliclyReadablePost} = require('./utils/public-post');
+const {photoGroupIdOfTagName} = require('../../lib/photo-group-tag');
 
 // 行事の写真（読者面の公開の口）。
 //
@@ -28,7 +29,6 @@ const {wherePubliclyReadablePost} = require('./utils/public-post');
 // キャッシュの寿命（config の maxAge）の間は返り続けることがある。
 
 const ID_RE = /^[0-9a-f]{24}$/i;
-const PHOTO_GROUP_TAG_RE = /^#写真グループ[:：]\s*([0-9a-f]{24})$/i;
 const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 60;
 
@@ -67,10 +67,7 @@ const findPhotoGroupTagIds = async (groupId) => {
         .where('name', 'like', '%写真グループ%')
         .select('id', 'name');
     const wanted = String(groupId || '').toLowerCase();
-    return tags.filter((tag) => {
-        const match = PHOTO_GROUP_TAG_RE.exec(String(tag.name || '').trim());
-        return Boolean(match && match[1].toLowerCase() === wanted);
-    }).map(tag => tag.id);
+    return tags.filter(tag => photoGroupIdOfTagName(tag.name) === wanted).map(tag => tag.id);
 };
 
 // 行事の写真グループが公開済みの公開 Post に付いているか。付いているときだけ、そのグループの

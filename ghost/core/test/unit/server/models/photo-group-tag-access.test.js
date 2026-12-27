@@ -3,7 +3,7 @@ const sinon = require('sinon');
 const errors = require('@tryghost/errors');
 const models = require('../../../../core/server/models');
 const ghostBookshelf = require('../../../../core/server/models/base');
-const {assertPhotoGroupTagsAccess, photoGroupIdOfTagName} = require('../../../../core/server/models/tag');
+const {assertPhotoGroupTagsAccess, assertPhotoGroupTagsOnPostSave, photoGroupIdOfTagName} = require('../../../../core/server/models/tag');
 
 // 行事の写真グループのタグ（#写真グループ:<id>、Ghost PR #228）。
 // このタグを付けた Post が公開されていると、その公開グループの写真が匿名の読者面に返る。
@@ -137,6 +137,144 @@ describe('Unit: photo group tag access', function () {
         );
         assert.equal(findOne.called, false);
         assert.equal(canAccess.called, false);
+    });
+
+    describe('assertPhotoGroupTagsOnPostSave', function () {
+        function fakePostKnex({refRows = [], existingRows = []} = {}) {
+            const calls = {refsQuery: 0, existingQuery: 0};
+            const knex = (table) => {
+                assert.equal(table, 'tags');
+                return {
+                    select() {
+                        return {
+                            where(fn) {
+                                const cond = [];
+                                fn({orWhereIn(col, vals) {
+                                    cond.push([col, vals]);
+                                }});
+                                calls.refsQuery += 1;
+                                return Promise.resolve(refRows);
+                            }
+                        };
+                    },
+                    join() {
+                        return {
+                            where() {
+                                return {
+                                    select() {
+                                        calls.existingQuery += 1;
+                                        return Promise.resolve(existingRows);
+                                    }
+                                };
+                            }
+                        };
+                    }
+                };
+            };
+            knex.calls = calls;
+            return knex;
+        }
+
+        it('does not check already attached photo group tags on a normal edit (archived or non-member stays editable)', async function () {
+            const findOne = sinon.stub(models.SocialGroup, 'findOne').resolves({id: GROUP_A});
+            const canAccess = sinon.stub(models.SocialGroup, 'canAccessGroup').resolves(false);
+            const knex = fakePostKnex({existingRows: [{name: `#写真グループ:${GROUP_A}`}]});
+            await assertPhotoGroupTagsOnPostSave({
+                postId: 'p1',
+                refs: {names: [`#写真グループ:${GROUP_A}`, '#行事']},
+                isNew: false,
+                wasPubliclyReadable: true,
+                isPubliclyReadable: true,
+                options: {context: {user: 'u1'}, transacting: knex}
+            });
+            assert.equal(findOne.called, false);
+            assert.equal(canAccess.called, false);
+            assert.equal(knex.calls.existingQuery, 1);
+        });
+
+        it('checks only newly attached photo group tags', async function () {
+            const findOne = sinon.stub(models.SocialGroup, 'findOne').callsFake(async ({id}) => ({id}));
+            const canAccess = sinon.stub(models.SocialGroup, 'canAccessGroup').resolves(true);
+            const knex = fakePostKnex({existingRows: [{name: `#写真グループ:${GROUP_A}`}]});
+            await assertPhotoGroupTagsOnPostSave({
+                postId: 'p1',
+                refs: {names: [`#写真グループ:${GROUP_A}`, `#写真グループ:${GROUP_B}`]},
+                isNew: false,
+                wasPubliclyReadable: false,
+                isPubliclyReadable: false,
+                options: {context: {user: 'u1'}, transacting: knex}
+            });
+            assert.deepEqual(findOne.getCalls().map(call => call.args[0].id), [GROUP_B]);
+            assert.equal(canAccess.callCount, 1);
+        });
+
+        it('checks all attached photo group tags when the post becomes publicly readable (no tags sent)', async function () {
+            const findOne = sinon.stub(models.SocialGroup, 'findOne').resolves({id: GROUP_A});
+            const canAccess = sinon.stub(models.SocialGroup, 'canAccessGroup').resolves(false);
+            const knex = fakePostKnex({existingRows: [{name: `#写真グループ:${GROUP_A}`}]});
+            await assert.rejects(
+                assertPhotoGroupTagsOnPostSave({
+                    postId: 'p1',
+                    refs: null,
+                    isNew: false,
+                    wasPubliclyReadable: false,
+                    isPubliclyReadable: true,
+                    options: {context: {user: 'u1'}, transacting: knex}
+                }),
+                err => err instanceof errors.NoPermissionError
+            );
+            assert.equal(findOne.firstCall.args[0].id, GROUP_A);
+            assert.equal(canAccess.firstCall.args[2], 'write');
+        });
+
+        it('checks all attached photo group tags when a draft with the tag is published (tags sent)', async function () {
+            const findOne = sinon.stub(models.SocialGroup, 'findOne').callsFake(async ({id}) => ({id}));
+            const canAccess = sinon.stub(models.SocialGroup, 'canAccessGroup').resolves(true);
+            const knex = fakePostKnex({existingRows: [{name: `#写真グループ:${GROUP_A}`}]});
+            await assertPhotoGroupTagsOnPostSave({
+                postId: 'p1',
+                refs: {names: [`#写真グループ:${GROUP_A}`]},
+                isNew: false,
+                wasPubliclyReadable: false,
+                isPubliclyReadable: true,
+                options: {context: {user: 'u1'}, transacting: knex}
+            });
+            assert.deepEqual(findOne.getCalls().map(call => call.args[0].id), [GROUP_A]);
+            assert.equal(canAccess.callCount, 1);
+        });
+
+        it('does not check when a post goes from publicly readable to draft without tags', async function () {
+            const findOne = sinon.stub(models.SocialGroup, 'findOne').rejects(new Error('must not be called'));
+            const canAccess = sinon.stub(models.SocialGroup, 'canAccessGroup').rejects(new Error('must not be called'));
+            const knex = fakePostKnex({existingRows: [{name: `#写真グループ:${GROUP_A}`}]});
+            await assertPhotoGroupTagsOnPostSave({
+                postId: 'p1',
+                refs: null,
+                isNew: false,
+                wasPubliclyReadable: true,
+                isPubliclyReadable: false,
+                options: {context: {user: 'u1'}, transacting: knex}
+            });
+            assert.equal(findOne.called, false);
+            assert.equal(canAccess.called, false);
+            assert.equal(knex.calls.existingQuery, 0);
+        });
+
+        it('checks all photo group tags on a new published post', async function () {
+            const findOne = sinon.stub(models.SocialGroup, 'findOne').callsFake(async ({id}) => ({id}));
+            const canAccess = sinon.stub(models.SocialGroup, 'canAccessGroup').resolves(true);
+            const knex = fakePostKnex();
+            await assertPhotoGroupTagsOnPostSave({
+                postId: null,
+                refs: {names: [`#写真グループ:${GROUP_A}`]},
+                isNew: true,
+                wasPubliclyReadable: false,
+                isPubliclyReadable: true,
+                options: {context: {user: 'u1'}, transacting: knex}
+            });
+            assert.deepEqual(findOne.getCalls().map(call => call.args[0].id), [GROUP_A]);
+            assert.equal(canAccess.callCount, 1);
+        });
     });
 
     describe('Tag.onSaving', function () {
