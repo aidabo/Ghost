@@ -1,14 +1,14 @@
 // 自治会の総会資料のモデル（総会 1 件と、その章立て）。役員だけ。公開しない。
 //
 // - JichitaiGeneralMeeting: 年度ごとの総会（第 59 回など）。一覧は新しい年度から
-// - JichitaiMeetingSection: 章（並びは sort_order、同じなら作った順）。総会を消すと章も消す（1 つのトランザクション）
+// - JichitaiMeetingSection: 章。本文は Ghost の Post に持ち post_id で指す（並びは sort_order、同じなら作った順）。総会を消すと章も消す（1 つのトランザクション）
 const ObjectId = require('bson-objectid').default;
 const ghostBookshelf = require('./base');
 
 const withId = () => ({id: ObjectId().toHexString()});
 const MEETING_COLUMNS = ['id', 'fiscal_year', 'number', 'title', 'held_on', 'created_by', 'created_at', 'updated_at'];
 const SECTION_COLUMNS = [
-    'id', 'meeting_id', 'sort_order', 'title', 'kind', 'department', 'status', 'body_md',
+    'id', 'meeting_id', 'sort_order', 'title', 'kind', 'department', 'status', 'post_id',
     'source_key', 'source_file', 'imported_at', 'created_by', 'created_at', 'updated_at'
 ];
 
@@ -52,7 +52,7 @@ const JichitaiGeneralMeeting = ghostBookshelf.Model.extend({
 const JichitaiMeetingSection = ghostBookshelf.Model.extend({
     tableName: 'jichitai_meeting_sections',
     defaults() {
-        return {...withId(), sort_order: 0, status: 'draft', department: null, body_md: '', source_key: null, source_file: null, imported_at: null};
+        return {...withId(), sort_order: 0, status: 'draft', department: null, post_id: null, source_key: null, source_file: null, imported_at: null};
     }
 }, {
     permittedAttributes: SECTION_COLUMNS,

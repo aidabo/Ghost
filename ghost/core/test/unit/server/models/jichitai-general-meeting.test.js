@@ -24,7 +24,7 @@ describe('Unit: JichitaiGeneralMeeting / JichitaiMeetingSection（実 DB）', fu
             {id: M1, fiscal_year: 2024, number: 58, title: '第58回 定期総会', created_at: now, updated_at: now},
             {id: M2, fiscal_year: 2025, number: 59, title: '第59回 定期総会', held_on: '2026-04-19', created_at: now, updated_at: now}
         ]);
-        const section = (id, meetingId, sortOrder, title) => ({id, meeting_id: meetingId, sort_order: sortOrder, title, kind: 'text', status: 'draft', body_md: '', created_at: now, updated_at: now});
+        const section = (id, meetingId, sortOrder, title) => ({id, meeting_id: meetingId, sort_order: sortOrder, title, kind: 'text', status: 'draft', post_id: null, created_at: now, updated_at: now});
         await database('jichitai_meeting_sections').insert([
             section(S(3), M2, 2, '会計報告'),
             section(S(4), M2, 1, '事業報告'),

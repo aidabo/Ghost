@@ -9,11 +9,12 @@
 // - `POST /jichitai/general-meetings` body `{fiscal_year: 2025, number: 59, title: '第59回 定期総会', held_on: '2026-04-19'}`
 //   → 201 `{meeting: {...}}`
 // - `POST /jichitai/general-meetings/:id/sections` body `{title: '会計報告', kind: 'source', department: '会計',
-//   source_key: 'audit:2025', source_file: 'kansa.xlsx', body_md: '...'}` → 201 `{section: {...}}`
+//   source_key: 'audit:2025', source_file: 'kansa.xlsx', post_id: '<Post の id>'}` → 201 `{section: {...}}`
 //   （sort_order を省くと最後に。status を省くと 'draft'。source_file があれば imported_at に今）
 // - `PUT /jichitai/general-meetings/:id/sections/order` body `{ids: [...その総会の章の id を全部]}` → `{sections: [...]}`
 // - 総会は 1 年度に 1 件。同じ年度があれば追加・直すは 409
-// - 直す（PUT）は送った項目だけ変える。body_md は 20 万文字まで（本文の上限は 2mb）
+// - 直す（PUT）は送った項目だけ変える
+// - 章の本文は Ghost の Post（下書き・タグ #総会資料）に持ち、post_id で指す。Post を作る・直す・消すのは front（この口は Post に触らない）
 const logging = require('@tryghost/logging');
 const models = require('../../models');
 
@@ -21,7 +22,6 @@ const OBJECT_ID_RE = /^[0-9a-f]{24}$/i;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const KINDS = ['text', 'source', 'draft'];
 const STATUSES = ['draft', 'ready'];
-const MAX_BODY = 200000;
 
 const asText = value => (typeof value === 'string' ? value.trim() : (typeof value === 'number' && Number.isFinite(value) ? String(value) : ''));
 const isId = value => OBJECT_ID_RE.test(String(value || '').trim());
@@ -150,14 +150,12 @@ function validateSection(body = {}, {partial = false} = {}) {
         }
         value.sort_order = sortOrder;
     }
-    if (has(body, 'body_md')) {
-        const bodyMd = isEmpty(body.body_md) ? '' : body.body_md;
-        if (typeof bodyMd !== 'string') {
-            details.body_md = '本文は文字で入れてください。';
-        } else if (bodyMd.length > MAX_BODY) {
-            details.body_md = `本文は ${MAX_BODY} 文字までです。`;
+    if (has(body, 'post_id')) {
+        const postId = isEmpty(body.post_id) ? null : asText(body.post_id);
+        if (postId !== null && !isId(postId)) {
+            details.post_id = '本文の Post の id（24 文字の英数字）を入れてください。';
         }
-        value.body_md = bodyMd;
+        value.post_id = postId;
     }
     if (has(body, 'department')) {
         optionalText(body, 'department', 40, '担当', details, value);
@@ -271,7 +269,7 @@ async function sectionAdd(req, res) {
             return invalid(res, input.details);
         }
         const now = new Date();
-        const value = {status: 'draft', body_md: '', ...input.value};
+        const value = {status: 'draft', ...input.value};
         if (value.sort_order === undefined) {
             value.sort_order = await models.JichitaiMeetingSection.nextSortOrder(meetingId);
         }

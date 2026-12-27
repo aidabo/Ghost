@@ -75,18 +75,20 @@ describe('Unit: jichitai-general-meetings', function () {
     });
 
     describe('validateSection', function () {
-        it('名前・種類は必須。状態・担当・本文の長さを確かめる', function () {
+        it('名前・種類は必須。状態・担当・Post の id を確かめる', function () {
             let result = meetings.validateSection({});
             should.equal(Boolean(result.details.title), true);
             should.equal(Boolean(result.details.kind), true);
 
-            result = meetings.validateSection({title: 'x', kind: 'text', status: 'done', department: 'あ'.repeat(41), body_md: 'a'.repeat(200001)});
+            result = meetings.validateSection({title: 'x', kind: 'text', status: 'done', department: 'あ'.repeat(41), post_id: 'not-an-id'});
             should.equal(Boolean(result.details.status), true);
             should.equal(Boolean(result.details.department), true);
-            should.equal(Boolean(result.details.body_md), true);
+            should.equal(Boolean(result.details.post_id), true);
 
-            result = meetings.validateSection({title: '会計報告', kind: 'source', department: '会計', body_md: 'a'.repeat(200000), source_key: 'audit:2099'});
+            result = meetings.validateSection({title: '会計報告', kind: 'source', department: '会計', post_id: 'c'.repeat(24), source_key: 'audit:2099'});
             should.equal(result.ok, true);
+            should.equal(result.value.post_id, 'c'.repeat(24));
+            should.equal(meetings.validateSection({post_id: ''}, {partial: true}).value.post_id, null);
         });
     });
 
@@ -154,12 +156,13 @@ describe('Unit: jichitai-general-meetings', function () {
 
     it('章の追加: 並びを省くと最後・状態は draft・ファイルがあれば imported_at。無い総会は 404', async function () {
         let res = fakeRes();
-        await meetings.sectionAdd({params: {id: ID}, body: {title: '会計報告', kind: 'source', source_file: 'test.xlsx'}, user: {id: 'u1'}}, res);
+        await meetings.sectionAdd({params: {id: ID}, body: {title: '会計報告', kind: 'source', source_file: 'test.xlsx', post_id: 'd'.repeat(24)}, user: {id: 'u1'}}, res);
         should.equal(res.statusCode, 201);
         const section = res.body.section;
         should.equal(section.sort_order, 4);
         should.equal(section.status, 'draft');
         should.equal(section.meeting_id, ID);
+        should.equal(section.post_id, 'd'.repeat(24));
         should.equal(section.imported_at instanceof Date, true);
 
         res = fakeRes();
