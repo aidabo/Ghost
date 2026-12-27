@@ -155,7 +155,7 @@ function validateSection(body = {}, {partial = false} = {}) {
     if (has(body, 'post_id')) {
         const postId = isEmpty(body.post_id) ? null : asText(body.post_id);
         if (postId !== null && !isId(postId)) {
-            details.post_id = '本文の Post の id（24 文字の英数字）を入れてください。';
+            details.post_id = '本文の Post の id（24 文字の 16 進数：0〜9 と a〜f）を入れてください。';
         }
         value.post_id = postId;
     }
