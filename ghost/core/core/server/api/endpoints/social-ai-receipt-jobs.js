@@ -249,7 +249,6 @@ const controller = {
                 }
 
                 // id・日時は Ghost の base が作る（同じトランザクションの中で Model.add）
-                const createdAt = nowSql();
                 const added = await models.SocialAiReceiptJob.add({
                     status: 'queued',
                     receipt_ids: JSON.stringify(ids),
@@ -260,9 +259,6 @@ const controller = {
                     error: null,
                     result: null,
                     user_id: userId,
-                    // 日時はこの表のほかの書き込み（claim・progress などの nowSql＝UTC）とそろえる（本番は TZ=Asia/Tokyo）。id は base が作る
-                    created_at: createdAt,
-                    updated_at: createdAt,
                     updated_by: userId
                 }, {context: {user: userId}, transacting: trx});
                 const id = added.id;

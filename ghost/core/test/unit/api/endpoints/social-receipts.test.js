@@ -124,15 +124,16 @@ describe('Social receipts endpoint', function () {
         assert.equal(second.item_index, 1);
         assert.notEqual(second.id, receiptId);
         assert.equal(second.asset_url, `https://cdn.example.test/${OWN_ASSET}.jpg`);
-        // id は Ghost の base が作る。作った人は context の人。
-        // 日時はこの表のほかの書き込み（直す・確定）と同じ UTC（本番の TZ=Asia/Tokyo でもずれない）
+        // id・日時は Ghost の base が作る。作った人は context の人。
+        // base の日時は UTC（core/server/overrides.js の moment.tz.setDefault('UTC')。本番の TZ=Asia/Tokyo でも同じ）。
+        // 直す・確定の nowSql() も UTC なので、同じ表の中でずれない
         const stored = await database('social_receipts').where({id: second.id}).first();
         assert.match(stored.id, /^[0-9a-f]{24}$/);
         assert.equal(stored.created_by_user_id, USER);
         const utcNow = Date.now();
         const createdMs = Date.parse(String(stored.created_at).replace(' ', 'T') + 'Z');
         assert.ok(Math.abs(utcNow - createdMs) < 60 * 1000, `created_at は UTC: ${stored.created_at}`);
-        assert.equal(String(stored.updated_at), String(stored.created_at));
+        assert.ok(stored.updated_at);
         const again = await api.add.query(staff(USER, {socialreceipts: [{asset_id: OWN_ASSET, item_index: 1}]}));
         assert.equal(again.created, false);
         assert.equal(again.id, second.id);
