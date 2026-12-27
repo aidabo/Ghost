@@ -581,4 +581,3 @@ async function withPhotoLock(knex, photoSha, fn) {
 }
 
 module.exports = controller;
-module.exports._withPhotoLock = withPhotoLock;
