@@ -1,5 +1,4 @@
 const errors = require('@tryghost/errors');
-const ObjectId = require('bson-objectid').default;
 const models = require('../../models');
 const {isEditorOrAbove} = require('./utils/staff-scope');
 const {getIntegrationId} = require('./utils/integration-context');
@@ -249,10 +248,8 @@ const controller = {
                     throw new errors.ConflictError({message: message.overlapping, context: {job_ids: []}});
                 }
 
-                const id = ObjectId().toHexString();
-                const now = nowSql();
-                await trx(TABLE).insert({
-                    id,
+                // id・日時は Ghost の base が作る（同じトランザクションの中で Model.add）
+                const added = await models.SocialAiReceiptJob.add({
                     status: 'queued',
                     receipt_ids: JSON.stringify(ids),
                     total: ids.length,
@@ -262,10 +259,9 @@ const controller = {
                     error: null,
                     result: null,
                     user_id: userId,
-                    updated_by: userId,
-                    created_at: now,
-                    updated_at: now
-                });
+                    updated_by: userId
+                }, {context: {user: userId}, transacting: trx});
+                const id = added.id;
                 return {row: await trx(TABLE).where({id}).first(), created: true};
             });
             return {...serializeJob(outcome.row), created: outcome.created};

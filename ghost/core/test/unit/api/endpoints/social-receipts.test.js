@@ -4,6 +4,8 @@ const sinon = require('sinon');
 const knex = require('knex');
 const commands = require('../../../../core/server/data/schema/commands');
 const schema = require('../../../../core/server/data/schema/schema');
+const realModels = require('../../../../core/server/models');
+const ghostBookshelf = require('../../../../core/server/models/base');
 
 const endpointPath = require.resolve('../../../../core/server/api/endpoints/social-receipts');
 
@@ -60,7 +62,10 @@ describe('Social receipts endpoint', function () {
         for (const table of ['users', 'social_media_assets', 'social_ai_projects', 'social_receipts']) {
             await commands.createTable(table, database, schema[table]);
         }
-        models = {Base: {knex: database}};
+        // 行は本物のモデル（Ghost の base が id・日時を作る）で足す。knex は試験の sqlite にする
+        realModels.init();
+        sinon.stub(ghostBookshelf, 'knex').value(database);
+        models = {Base: {knex: database}, SocialReceipt: realModels.SocialReceipt};
         api = load();
     });
 
@@ -99,6 +104,7 @@ describe('Social receipts endpoint', function () {
     });
 
     after(async function () {
+        sinon.restore();
         await database.destroy();
     });
 
@@ -118,6 +124,12 @@ describe('Social receipts endpoint', function () {
         assert.equal(second.item_index, 1);
         assert.notEqual(second.id, receiptId);
         assert.equal(second.asset_url, `https://cdn.example.test/${OWN_ASSET}.jpg`);
+        // id・日時は Ghost の base が作る。作った人は context の人
+        const stored = await database('social_receipts').where({id: second.id}).first();
+        assert.match(stored.id, /^[0-9a-f]{24}$/);
+        assert.equal(stored.created_by_user_id, USER);
+        assert.ok(stored.created_at);
+        assert.ok(stored.updated_at);
         const again = await api.add.query(staff(USER, {socialreceipts: [{asset_id: OWN_ASSET, item_index: 1}]}));
         assert.equal(again.created, false);
         assert.equal(again.id, second.id);

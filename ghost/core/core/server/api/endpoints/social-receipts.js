@@ -1,5 +1,4 @@
 const errors = require('@tryghost/errors');
-const ObjectId = require('bson-objectid').default;
 const models = require('../../models');
 const {isEditorOrAbove} = require('./utils/staff-scope');
 
@@ -384,7 +383,7 @@ const controller = {
             }
             // 同じ写真（ハッシュ）の確かめと書き込みは、写真ごとのロックで 1 本ずつにする
             // （ハッシュは一意にできない＝1 枚から明細を何行も作るので、表の制約では守れない）。
-            return withPhotoLock(knex, photoSha, async (db) => {
+            return withPhotoLock(knex, photoSha, async (db, trx) => {
                 // 同じ画像の同じ番号を送り直したら既存の行（行を増やさない・409 にしない）。
                 // created は host が 200/201 を決めるための印（行には持たない）。
                 const existing = await db(TABLE).where({asset_id: assetId, item_index: itemIndex}).first();
@@ -433,24 +432,24 @@ const controller = {
                 }
                 const source = SOURCES.has(String(payload.source || 'ai')) ? String(payload.source || 'ai') : 'ai';
                 const projectId = isId(payload.project_id) ? String(payload.project_id) : (asset.project_id || null);
-                const id = ObjectId().toHexString();
-                const now = nowSql();
+                let id;
                 try {
-                    await db(TABLE).insert({
-                        id,
+                    // id・日時は Ghost の base が作る。ロックの中では同じ接続・同じトランザクションで書く
+                    const added = await models.SocialReceipt.add({
                         asset_id: assetId,
                         item_index: itemIndex,
                         project_id: projectId,
                         photo_sha256: photoSha,
                         status: 'uploaded',
                         source,
-                        created_by_user_id: userId,
-                        created_at: now,
-                        updated_at: now
-                    });
+                        created_by_user_id: userId
+                    }, {context: {user: userId}, ...(trx ? {transacting: trx} : {})});
+                    id = added.id;
                 } catch (insertError) {
                     // 同時の 2 本: 片方が (asset_id, item_index) の一意制約で失敗する。読み直して既存を返す。
-                    const raced = await db(TABLE).where({asset_id: assetId, item_index: itemIndex}).first();
+                    // トランザクションの中では、先に確定した行が見えるように読み直しはロック付きの読みにする。
+                    const query = db(TABLE).where({asset_id: assetId, item_index: itemIndex});
+                    const raced = await (trx ? query.forShare() : query).first();
                     if (raced) {
                         return {...formatWithAsset(raced, asset), created: false};
                     }
@@ -552,15 +551,19 @@ const controller = {
  * 同じ写真のハッシュについての確かめ→書き込みを、ハッシュごとに 1 本ずつ走らせる。
  * MySQL は名前付きロック（GET_LOCK、名前はハッシュ 64 桁）を使う。ロックは接続ごとなので、
  * **1 本の接続を借り、ロック・読み書き・放すを全部その接続で**行う（別の接続を待たない＝
- * プールを使い切って止まらない）。書き込みは autocommit ですぐ確定し、放すのはその後なので、
- * 後から来た方は先の行を見て止まれる。
- * fn には、その接続で表を引く関数 db(table) を渡す。
- * ハッシュが無いとき・MySQL 以外（試験の SQLite は書き込みが 1 本ずつ）は普段の knex で走らせる。
+ * プールを使い切って止まらない）。
+ * 読み書きは、その接続の上のトランザクション（knex.transaction の connection 指定）で行う。
+ * Model.add は transacting にトランザクションしか受けないので、こうして同じ接続で書く。
+ * 順番: ロックを取る → BEGIN → 読み・書き → COMMIT → ロックを放す → 接続を返す。
+ * 放すのは確定の後なので、後から来た方は、ロックを取ってから BEGIN し、最初の読みで
+ * スナップショットを取る（REPEATABLE READ）。そのときには先の行はもう確定していて見える。
+ * fn(db, trx) の db はその接続で表を引く関数、trx は Model.add に渡すトランザクション。
+ * ハッシュが無いとき・MySQL 以外（試験の SQLite は書き込みが 1 本ずつ）は普段の knex で走らせる（trx なし）。
  */
 async function withPhotoLock(knex, photoSha, fn) {
     const client = String(knex.client && knex.client.config && knex.client.config.client || '');
     if (!photoSha || !/mysql/.test(client)) {
-        return fn(table => knex(table));
+        return fn(table => knex(table), null);
     }
     // MySQL のロック名は 64 文字まで。ハッシュ（64 桁）をそのまま名前にする
     const lockName = photoSha;
@@ -571,7 +574,8 @@ async function withPhotoLock(knex, photoSha, fn) {
             throw new errors.InternalServerError({message: '混み合っています。少し待ってからもう一度送ってください。'});
         }
         try {
-            return await fn(table => knex(table).connection(connection));
+            // 渡した接続はトランザクションの後もプールに返されない（返すのは下の finally）
+            return await knex.transaction(trx => fn(table => trx(table), trx), {connection});
         } finally {
             await knex.raw('SELECT RELEASE_LOCK(?)', [lockName]).connection(connection);
         }

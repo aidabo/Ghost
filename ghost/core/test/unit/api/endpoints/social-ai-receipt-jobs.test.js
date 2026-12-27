@@ -4,6 +4,8 @@ const sinon = require('sinon');
 const knex = require('knex');
 const commands = require('../../../../core/server/data/schema/commands');
 const schema = require('../../../../core/server/data/schema/schema');
+const realModels = require('../../../../core/server/models');
+const ghostBookshelf = require('../../../../core/server/models/base');
 
 const endpointPath = require.resolve('../../../../core/server/api/endpoints/social-ai-receipt-jobs');
 
@@ -60,7 +62,10 @@ describe('Social AI receipt jobs endpoint', function () {
         for (const table of ['users', 'social_receipts', 'social_ai_receipt_jobs']) {
             await commands.createTable(table, database, schema[table]);
         }
-        models = {Base: {knex: database}};
+        // 行は本物のモデル（Ghost の base が id・日時を作る）で足す。knex は試験の sqlite にする
+        realModels.init();
+        sinon.stub(ghostBookshelf, 'knex').value(database);
+        models = {Base: {knex: database}, SocialAiReceiptJob: realModels.SocialAiReceiptJob};
         api = load();
     });
 
@@ -80,6 +85,7 @@ describe('Social AI receipt jobs endpoint', function () {
     });
 
     after(async function () {
+        sinon.restore();
         await database.destroy();
     });
 
