@@ -386,6 +386,11 @@ const controller = {
             // created は host が 200/201 を決めるための印（行には持たない）。
             const existing = await knex(TABLE).where({asset_id: assetId, item_index: itemIndex}).first();
             if (existing) {
+                // ハッシュの無い既存の行（移行前・ハッシュなしで作った行）には、同じ asset なので埋めておく
+                if (photoSha && !existing.photo_sha256) {
+                    await knex(TABLE).where({id: existing.id}).update({photo_sha256: photoSha});
+                    existing.photo_sha256 = photoSha;
+                }
                 return {...formatWithAsset(existing, asset), created: false};
             }
             // 同じ写真を選び直すと gallery の asset は新しくなる。中身のハッシュが同じで
@@ -393,7 +398,8 @@ const controller = {
             if (photoSha) {
                 const samePhotoRow = await knex(TABLE)
                     .where({photo_sha256: photoSha})
-                    .whereNot('asset_id', assetId)
+                    // asset を消した行は asset_id が NULL になる（setNullDelete）。それも同じ写真として見る
+                    .where(qb => qb.whereNot('asset_id', assetId).orWhereNull('asset_id'))
                     .orderBy('created_at', 'asc')
                     .first();
                 if (samePhotoRow) {

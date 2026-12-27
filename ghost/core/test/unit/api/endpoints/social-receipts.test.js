@@ -266,6 +266,22 @@ describe('Social receipts endpoint', function () {
             assert.equal(second.created, true);
         });
 
+        it('asset を消した行（asset_id が NULL）も同じ写真として 409', async function () {
+            const first = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, photo_sha256: HASH}]}));
+            await database('social_receipts').where({id: first.id}).update({asset_id: null});
+            await rejects(api.add.query(staff(USER, {socialreceipts: [{asset_id: OWN_ASSET, item_index: 1, photo_sha256: HASH}]})), {errorType: 'ConflictError'});
+        });
+
+        it('ハッシュの無い既存の行は、同じ asset で送り直すと埋める', async function () {
+            const first = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP}]}));
+            assert.equal((await database('social_receipts').where({id: first.id}).first()).photo_sha256, null);
+            const again = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, photo_sha256: HASH}]}));
+            assert.equal(again.id, first.id);
+            assert.equal(again.photo_sha256, HASH);
+            assert.equal((await database('social_receipts').where({id: first.id}).first()).photo_sha256, HASH);
+            await rejects(api.add.query(staff(USER, {socialreceipts: [{asset_id: OWN_ASSET, item_index: 1, photo_sha256: HASH}]})), {errorType: 'ConflictError'});
+        });
+
         it('browse: photo_sha256 で絞る・形が違えば断る', async function () {
             const added = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, photo_sha256: HASH}]}));
             const found = await api.browse.query(staff(USER, {}, {photo_sha256: HASH}));
