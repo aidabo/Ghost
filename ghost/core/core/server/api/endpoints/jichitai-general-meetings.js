@@ -12,6 +12,7 @@
 //   source_key: 'audit:2025', source_file: 'kansa.xlsx', body_md: '...'}` → 201 `{section: {...}}`
 //   （sort_order を省くと最後に。status を省くと 'draft'。source_file があれば imported_at に今）
 // - `PUT /jichitai/general-meetings/:id/sections/order` body `{ids: [...その総会の章の id を全部]}` → `{sections: [...]}`
+// - 総会は 1 年度に 1 件。同じ年度があれば追加・直すは 409
 // - 直す（PUT）は送った項目だけ変える。body_md は 20 万文字まで（本文の上限は 2mb）
 const logging = require('@tryghost/logging');
 const models = require('../../models');
@@ -49,6 +50,15 @@ function sendError(res, error, message) {
 
 const invalid = (res, details) => res.status(400).json({errors: [{message: '入力を確かめてください。', details}]});
 const notFound = (res, what = 'Meeting') => res.status(404).json({errors: [{message: `${what} not found.`}]});
+const DUPLICATE_YEAR = 'この年度の総会資料はもうあります。';
+const duplicateYear = res => res.status(409).json({errors: [{message: DUPLICATE_YEAR}]});
+const isUniqueError = error => error?.code === 'ER_DUP_ENTRY' || String(error?.message || '').includes('UNIQUE constraint failed');
+
+/** その年度にほかの総会があるか（1 年度に 1 件。exceptId は直している総会）。 */
+async function yearTaken(fiscalYear, exceptId = null) {
+    const existing = await models.JichitaiGeneralMeeting.findOne({fiscal_year: fiscalYear}, {require: false});
+    return Boolean(existing) && existing.id !== exceptId;
+}
 const isNotFound = error => error?.statusCode === 404 || error?.errorType === 'NotFoundError';
 
 /** 空なら null、文字なら長さを確かめる。 */
@@ -179,6 +189,9 @@ async function add(req, res) {
         return invalid(res, input.details);
     }
     try {
+        if (await yearTaken(input.value.fiscal_year)) {
+            return duplicateYear(res);
+        }
         const now = new Date();
         const meeting = await models.JichitaiGeneralMeeting.add(
             {...input.value, created_by: req.user?.id || null, created_at: now, updated_at: now},
@@ -186,6 +199,9 @@ async function add(req, res) {
         );
         res.status(201).json({meeting: toJSON(meeting)});
     } catch (error) {
+        if (isUniqueError(error)) {
+            return duplicateYear(res);
+        }
         sendError(res, error, 'Failed to add a general meeting.');
     }
 }
@@ -200,11 +216,17 @@ async function edit(req, res) {
         return invalid(res, input.details);
     }
     try {
+        if (input.value.fiscal_year !== undefined && await yearTaken(input.value.fiscal_year, id)) {
+            return duplicateYear(res);
+        }
         const meeting = await models.JichitaiGeneralMeeting.edit({...input.value, updated_at: new Date()}, {id});
         res.json({meeting: toJSON(meeting)});
     } catch (error) {
         if (isNotFound(error)) {
             return notFound(res);
+        }
+        if (isUniqueError(error)) {
+            return duplicateYear(res);
         }
         sendError(res, error, 'Failed to edit a general meeting.');
     }

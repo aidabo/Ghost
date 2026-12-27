@@ -27,6 +27,11 @@ describe('Migration: 2026-12-26 add jichitai general meetings tables', function 
         // 章の meeting_id は総会の id を指す（総会を消すと章も消える）
         const keys = await db.raw('PRAGMA foreign_key_list(jichitai_meeting_sections)');
         keys.map(key => [key.from, key.table, key.to, key.on_delete]).should.eql([['meeting_id', 'jichitai_general_meetings', 'id', 'CASCADE']]);
+        // 総会は 1 年度に 1 件（fiscal_year に一意）
+        const now = new Date();
+        await db('jichitai_general_meetings').insert({id: 'a'.repeat(24), fiscal_year: 2099, title: 'x', created_at: now, updated_at: now});
+        await db('jichitai_general_meetings').insert({id: 'b'.repeat(24), fiscal_year: 2099, title: 'y', created_at: now, updated_at: now})
+            .should.be.rejectedWith(/UNIQUE constraint failed/);
         await migration.up({connection: db});
         await migration.down({connection: db});
         should.equal(await db.schema.hasTable('jichitai_general_meetings'), false);

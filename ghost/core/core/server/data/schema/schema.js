@@ -1507,7 +1507,7 @@ module.exports = {
     social_ledger_accounts: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
         name: {type: 'string', maxlength: 100, nullable: false},
-        fiscal_year: {type: 'integer', nullable: false, index: true},
+        fiscal_year: {type: 'integer', nullable: false},
         sort_order: {type: 'integer', nullable: false, defaultTo: 0},
         created_at: {type: 'dateTime', nullable: false},
         updated_at: {type: 'dateTime', nullable: false},
@@ -1518,7 +1518,7 @@ module.exports = {
 
     social_ledger_fiscal_years: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        fiscal_year: {type: 'integer', nullable: false, index: true},
+        fiscal_year: {type: 'integer', nullable: false},
         start_month: {type: 'integer', nullable: false, defaultTo: 4},
         opening_balance: {type: 'integer', nullable: false, defaultTo: 0},
         created_at: {type: 'dateTime', nullable: false},
@@ -2711,7 +2711,7 @@ module.exports = {
     // （NULL にしない: 一意（年度・科目・行事）を DB で守るため）
     jichitai_budgets: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        fiscal_year: {type: 'integer', nullable: false, index: true},
+        fiscal_year: {type: 'integer', nullable: false},
         // 支出（expense・既定）か収入（income: 自治会費・助成金など）か。決算報告の収入の部・支出の部に分ける。
         // migration: 2026-12-26-00-00-00-add-jichitai-budgets-kind.js
         kind: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'expense', validations: {isIn: [['expense', 'income']]}},
@@ -2754,17 +2754,21 @@ module.exports = {
     },
 
     // 自治会の総会資料（年度ごとの総会 1 件と、その章立て）。役員だけ。公開しない。
+    // 1 年度に 1 件（臨時総会は同じ年度の資料を直して出す。2026-12-27 の決定）。
     // held_on は 'YYYY-MM-DD'（jichitai_assets の disposed_on と同じく文字）。
     // migration: 2026-12-26-03-00-00-add-jichitai-general-meetings-tables.js
     jichitai_general_meetings: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        fiscal_year: {type: 'integer', nullable: false, index: true},
+        fiscal_year: {type: 'integer', nullable: false},
         number: {type: 'integer', nullable: true},
         title: {type: 'string', maxlength: 191, nullable: false},
         held_on: {type: 'string', maxlength: 10, nullable: true},
         created_by: {type: 'string', maxlength: 24, nullable: true},
         created_at: {type: 'dateTime', nullable: false},
-        updated_at: {type: 'dateTime', nullable: false}
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['fiscal_year']
+        ]
     },
 
     // 総会資料の章（1 行 = 1 章）。kind: text（文を書く）／ source（監査資料などから取り込む）／ draft（下書き）。
@@ -2791,7 +2795,7 @@ module.exports = {
     // （予定は住民向けの日付、当番は役員の割り当て）。氏名・連絡先は持たない（班の名前だけ）。公開しない。
     jichitai_cleaning_duties: {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        fiscal_year: {type: 'integer', nullable: false, index: true},
+        fiscal_year: {type: 'integer', nullable: false},
         // 清掃の日（'YYYY-MM-DD'。出納帳の entry_date と同じく文字で持つ）。
         date: {type: 'string', maxlength: 10, nullable: false, index: true},
         band_name: {type: 'string', maxlength: 191, nullable: false},

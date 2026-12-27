@@ -61,6 +61,12 @@ describe('Unit: JichitaiGeneralMeeting / JichitaiMeetingSection（実 DB）', fu
         keys.map(key => [key.from, key.table, key.on_delete]).should.eql([['meeting_id', 'jichitai_general_meetings', 'CASCADE']]);
     });
 
+    it('新しい DB（schema.js）でも総会は 1 年度に 1 件', async function () {
+        const now = new Date();
+        await database('jichitai_general_meetings').insert({id: '7'.repeat(24), fiscal_year: 2025, title: 'x', created_at: now, updated_at: now})
+            .should.be.rejectedWith(/UNIQUE constraint failed/);
+    });
+
     it('総会を消すと章も消す。無い総会は false', async function () {
         should.equal(await models.JichitaiGeneralMeeting.destroyWithSections(M2), true);
         (await models.JichitaiMeetingSection.listFor(M2)).length.should.equal(0);

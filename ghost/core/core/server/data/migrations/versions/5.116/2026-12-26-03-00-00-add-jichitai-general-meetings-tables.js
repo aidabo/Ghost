@@ -4,13 +4,16 @@ const {combineNonTransactionalMigrations, addTable} = require('../../utils');
 module.exports = combineNonTransactionalMigrations(
     addTable('jichitai_general_meetings', {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},
-        fiscal_year: {type: 'integer', nullable: false, index: true},
+        fiscal_year: {type: 'integer', nullable: false},
         number: {type: 'integer', nullable: true},
         title: {type: 'string', maxlength: 191, nullable: false},
         held_on: {type: 'string', maxlength: 10, nullable: true},
         created_by: {type: 'string', maxlength: 24, nullable: true},
         created_at: {type: 'dateTime', nullable: false},
-        updated_at: {type: 'dateTime', nullable: false}
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['fiscal_year']
+        ]
     }),
     addTable('jichitai_meeting_sections', {
         id: {type: 'string', maxlength: 24, nullable: false, primary: true},

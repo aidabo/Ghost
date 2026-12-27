@@ -34,7 +34,9 @@ describe('Unit: jichitai-general-meetings', function () {
         sinon.stub(models.JichitaiGeneralMeeting, 'list').resolves([]);
         sinon.stub(models.JichitaiGeneralMeeting, 'add').callsFake(async data => fakeModel(data));
         sinon.stub(models.JichitaiGeneralMeeting, 'edit').callsFake(async data => fakeModel(data));
-        sinon.stub(models.JichitaiGeneralMeeting, 'findOne').resolves(fakeModel({id: ID}));
+        // 年度で引くとき（1 年度に 1 件の確かめ）は既定で無し。id で引くときは有り
+        sinon.stub(models.JichitaiGeneralMeeting, 'findOne')
+            .callsFake(async query => (query.fiscal_year !== undefined ? null : fakeModel({id: ID})));
         sinon.stub(models.JichitaiGeneralMeeting, 'destroyWithSections').resolves(true);
         sinon.stub(models.JichitaiMeetingSection, 'listFor').resolves([]);
         sinon.stub(models.JichitaiMeetingSection, 'nextSortOrder').resolves(4);
@@ -121,6 +123,33 @@ describe('Unit: jichitai-general-meetings', function () {
         res = fakeRes();
         await meetings.destroy({params: {id: ID}}, res);
         should.equal(res.statusCode, 404);
+    });
+
+    it('1 年度に 1 件: 同じ年度があれば追加・直すは 409。自分の年度のままなら直せる。DB の一意のエラーも 409', async function () {
+        models.JichitaiGeneralMeeting.findOne.callsFake(async query => fakeModel({id: ID, fiscal_year: query.fiscal_year}));
+        let res = fakeRes();
+        await meetings.add({body: {fiscal_year: 2099, title: '第1回 テスト総会'}}, res);
+        should.equal(res.statusCode, 409);
+        should.equal(res.body.errors[0].message, 'この年度の総会資料はもうあります。');
+        should.equal(models.JichitaiGeneralMeeting.add.called, false);
+
+        res = fakeRes();
+        await meetings.edit({params: {id: 'c'.repeat(24)}, body: {fiscal_year: 2099}}, res);
+        should.equal(res.statusCode, 409);
+
+        res = fakeRes();
+        await meetings.edit({params: {id: ID}, body: {fiscal_year: 2099, title: '第1回 テスト総会（臨時総会を足した）'}}, res);
+        should.equal(res.statusCode, 200);
+
+        models.JichitaiGeneralMeeting.findOne.resolves(null);
+        models.JichitaiGeneralMeeting.add.rejects(Object.assign(new Error('UNIQUE constraint failed: jichitai_general_meetings.fiscal_year'), {code: 'SQLITE_CONSTRAINT'}));
+        res = fakeRes();
+        await meetings.add({body: {fiscal_year: 2099, title: 'x'}}, res);
+        should.equal(res.statusCode, 409);
+        models.JichitaiGeneralMeeting.edit.rejects(Object.assign(new Error('Duplicate entry'), {code: 'ER_DUP_ENTRY'}));
+        res = fakeRes();
+        await meetings.edit({params: {id: ID}, body: {fiscal_year: 2099}}, res);
+        should.equal(res.statusCode, 409);
     });
 
     it('章の追加: 並びを省くと最後・状態は draft・ファイルがあれば imported_at。無い総会は 404', async function () {
