@@ -382,59 +382,82 @@ const controller = {
                     throw new errors.NoPermissionError({message: message.assetNotOwned});
                 }
             }
-            // 同じ画像の同じ番号を送り直したら既存の行（行を増やさない・409 にしない）。
-            // created は host が 200/201 を決めるための印（行には持たない）。
-            const existing = await knex(TABLE).where({asset_id: assetId, item_index: itemIndex}).first();
-            if (existing) {
-                // ハッシュの無い既存の行（移行前・ハッシュなしで作った行）には、同じ asset なので埋めておく
-                if (photoSha && !existing.photo_sha256) {
-                    await knex(TABLE).where({id: existing.id}).update({photo_sha256: photoSha});
-                    existing.photo_sha256 = photoSha;
+            // 同じ写真（ハッシュ）の確かめと書き込みは、写真ごとのロックで 1 本ずつにする
+            // （ハッシュは一意にできない＝1 枚から明細を何行も作るので、表の制約では守れない）。
+            return withPhotoLock(knex, photoSha, async (db) => {
+                // 同じ画像の同じ番号を送り直したら既存の行（行を増やさない・409 にしない）。
+                // created は host が 200/201 を決めるための印（行には持たない）。
+                const existing = await db(TABLE).where({asset_id: assetId, item_index: itemIndex}).first();
+                if (existing) {
+                    // ハッシュの無い既存の行（移行前・ハッシュなしで作った行）には、同じ asset なので埋めておく。
+                    // ただし**別の asset**（または asset を消した行）に同じ写真の行がもうあるなら埋めない
+                    // （同じ写真を 2 行にしない。同じ asset の別の明細＝item_index 違いは同じハッシュでよい）。
+                    // 同時に走る別の行の書き込みとは、外側の写真ごとのロックで順番にする。
+                    // （MySQL は同じ表を UPDATE の副問い合わせに直接書けないので、派生表で包む）。
+                    if (photoSha && !existing.photo_sha256) {
+                        const updatedAt = nowSql();
+                        const changed = await db(TABLE)
+                            .where({id: existing.id})
+                            .whereNull('photo_sha256')
+                            .whereNotExists(function () {
+                                this.select('*').from(function () {
+                                    this.select('id').from(TABLE)
+                                        .where({photo_sha256: photoSha})
+                                        .where(qb => qb.whereNot('asset_id', assetId).orWhereNull('asset_id'))
+                                        .as('same_photo');
+                                });
+                            })
+                            .update({photo_sha256: photoSha, updated_at: updatedAt});
+                        if (changed) {
+                            existing.photo_sha256 = photoSha;
+                            existing.updated_at = updatedAt;
+                        }
+                    }
+                    return {...formatWithAsset(existing, asset), created: false};
                 }
-                return {...formatWithAsset(existing, asset), created: false};
-            }
-            // 同じ写真を選び直すと gallery の asset は新しくなる。中身のハッシュが同じで
-            // asset が違う行があれば、二重に送ったものとして断る。
-            if (photoSha) {
-                const samePhotoRow = await knex(TABLE)
-                    .where({photo_sha256: photoSha})
-                    // asset を消した行は asset_id が NULL になる（setNullDelete）。それも同じ写真として見る
-                    .where(qb => qb.whereNot('asset_id', assetId).orWhereNull('asset_id'))
-                    .orderBy('created_at', 'asc')
-                    .first();
-                if (samePhotoRow) {
-                    throw new errors.ConflictError({
-                        message: message.samePhoto,
-                        context: {receipt_id: samePhotoRow.id, created_at: samePhotoRow.created_at}
+                // 同じ写真を選び直すと gallery の asset は新しくなる。中身のハッシュが同じで
+                // asset が違う行があれば、二重に送ったものとして断る。
+                if (photoSha) {
+                    const samePhotoRow = await db(TABLE)
+                        .where({photo_sha256: photoSha})
+                        // asset を消した行は asset_id が NULL になる（setNullDelete）。それも同じ写真として見る
+                        .where(qb => qb.whereNot('asset_id', assetId).orWhereNull('asset_id'))
+                        .orderBy('created_at', 'asc')
+                        .first();
+                    if (samePhotoRow) {
+                        throw new errors.ConflictError({
+                            message: message.samePhoto,
+                            context: {receipt_id: samePhotoRow.id, created_at: samePhotoRow.created_at}
+                        });
+                    }
+                }
+                const source = SOURCES.has(String(payload.source || 'ai')) ? String(payload.source || 'ai') : 'ai';
+                const projectId = isId(payload.project_id) ? String(payload.project_id) : (asset.project_id || null);
+                const id = ObjectId().toHexString();
+                const now = nowSql();
+                try {
+                    await db(TABLE).insert({
+                        id,
+                        asset_id: assetId,
+                        item_index: itemIndex,
+                        project_id: projectId,
+                        photo_sha256: photoSha,
+                        status: 'uploaded',
+                        source,
+                        created_by_user_id: userId,
+                        created_at: now,
+                        updated_at: now
                     });
+                } catch (insertError) {
+                    // 同時の 2 本: 片方が (asset_id, item_index) の一意制約で失敗する。読み直して既存を返す。
+                    const raced = await db(TABLE).where({asset_id: assetId, item_index: itemIndex}).first();
+                    if (raced) {
+                        return {...formatWithAsset(raced, asset), created: false};
+                    }
+                    throw insertError;
                 }
-            }
-            const source = SOURCES.has(String(payload.source || 'ai')) ? String(payload.source || 'ai') : 'ai';
-            const projectId = isId(payload.project_id) ? String(payload.project_id) : (asset.project_id || null);
-            const id = ObjectId().toHexString();
-            const now = nowSql();
-            try {
-                await knex(TABLE).insert({
-                    id,
-                    asset_id: assetId,
-                    item_index: itemIndex,
-                    project_id: projectId,
-                    photo_sha256: photoSha,
-                    status: 'uploaded',
-                    source,
-                    created_by_user_id: userId,
-                    created_at: now,
-                    updated_at: now
-                });
-            } catch (insertError) {
-                // 同時の 2 本: 片方が (asset_id, item_index) の一意制約で失敗する。読み直して既存を返す。
-                const raced = await knex(TABLE).where({asset_id: assetId, item_index: itemIndex}).first();
-                if (raced) {
-                    return {...formatWithAsset(raced, asset), created: false};
-                }
-                throw insertError;
-            }
-            return {...formatWithAsset(await knex(TABLE).where({id}).first(), asset), created: true};
+                return {...formatWithAsset(await db(TABLE).where({id}).first(), asset), created: true};
+            });
         }
     },
 
@@ -524,5 +547,37 @@ const controller = {
         }
     }
 };
+
+/**
+ * 同じ写真のハッシュについての確かめ→書き込みを、ハッシュごとに 1 本ずつ走らせる。
+ * MySQL は名前付きロック（GET_LOCK、名前はハッシュ 64 桁）を使う。ロックは接続ごとなので、
+ * **1 本の接続を借り、ロック・読み書き・放すを全部その接続で**行う（別の接続を待たない＝
+ * プールを使い切って止まらない）。書き込みは autocommit ですぐ確定し、放すのはその後なので、
+ * 後から来た方は先の行を見て止まれる。
+ * fn には、その接続で表を引く関数 db(table) を渡す。
+ * ハッシュが無いとき・MySQL 以外（試験の SQLite は書き込みが 1 本ずつ）は普段の knex で走らせる。
+ */
+async function withPhotoLock(knex, photoSha, fn) {
+    const client = String(knex.client && knex.client.config && knex.client.config.client || '');
+    if (!photoSha || !/mysql/.test(client)) {
+        return fn(table => knex(table));
+    }
+    // MySQL のロック名は 64 文字まで。ハッシュ（64 桁）をそのまま名前にする
+    const lockName = photoSha;
+    const connection = await knex.client.acquireConnection();
+    try {
+        const [rows] = await knex.raw('SELECT GET_LOCK(?, 10) AS locked', [lockName]).connection(connection);
+        if (!rows || !rows[0] || Number(rows[0].locked) !== 1) {
+            throw new errors.InternalServerError({message: '混み合っています。少し待ってからもう一度送ってください。'});
+        }
+        try {
+            return await fn(table => knex(table).connection(connection));
+        } finally {
+            await knex.raw('SELECT RELEASE_LOCK(?)', [lockName]).connection(connection);
+        }
+    } finally {
+        await knex.client.releaseConnection(connection);
+    }
+}
 
 module.exports = controller;

@@ -282,6 +282,35 @@ describe('Social receipts endpoint', function () {
             await rejects(api.add.query(staff(USER, {socialreceipts: [{asset_id: OWN_ASSET, item_index: 1, photo_sha256: HASH}]})), {errorType: 'ConflictError'});
         });
 
+        it('埋めるときは updated_at も変える', async function () {
+            const first = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP}]}));
+            await database('social_receipts').where({id: first.id}).update({updated_at: '2020-01-01 00:00:00'});
+            await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, photo_sha256: HASH}]}));
+            const row = await database('social_receipts').where({id: first.id}).first();
+            assert.equal(row.photo_sha256, HASH);
+            assert.notEqual(String(row.updated_at), '2020-01-01 00:00:00');
+        });
+
+        it('同じ写真の別の行がもうあれば、ハッシュの無い行には埋めない（同じハッシュを 2 行にしない）', async function () {
+            const withoutHash = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP}]}));
+            const withHash = await api.add.query(staff(USER, {socialreceipts: [{asset_id: OWN_ASSET, item_index: 1, photo_sha256: HASH}]}));
+            const again = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, photo_sha256: HASH}]}));
+            assert.equal(again.id, withoutHash.id);
+            assert.equal(again.created, false);
+            assert.equal((await database('social_receipts').where({id: withoutHash.id}).first()).photo_sha256, null);
+            const rows = await database('social_receipts').where({photo_sha256: HASH});
+            assert.deepEqual(rows.map(row => row.id), [withHash.id]);
+        });
+
+        it('同じ asset の別の明細に同じハッシュがあっても、ハッシュの無い明細には埋める', async function () {
+            const item0 = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP}]}));
+            await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, item_index: 1, photo_sha256: HASH}]}));
+            const again = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, photo_sha256: HASH}]}));
+            assert.equal(again.id, item0.id);
+            assert.equal(again.photo_sha256, HASH);
+            assert.equal((await database('social_receipts').where({id: item0.id}).first()).photo_sha256, HASH);
+        });
+
         it('browse: photo_sha256 で絞る・形が違えば断る', async function () {
             const added = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, photo_sha256: HASH}]}));
             const found = await api.browse.query(staff(USER, {}, {photo_sha256: HASH}));
