@@ -386,10 +386,20 @@ const controller = {
             // created は host が 200/201 を決めるための印（行には持たない）。
             const existing = await knex(TABLE).where({asset_id: assetId, item_index: itemIndex}).first();
             if (existing) {
-                // ハッシュの無い既存の行（移行前・ハッシュなしで作った行）には、同じ asset なので埋めておく
+                // ハッシュの無い既存の行（移行前・ハッシュなしで作った行）には、同じ asset なので埋めておく。
+                // ただし同じ写真の別の行がもうあるなら埋めない（同じハッシュの行を 2 つにしない。
+                // この行は前からある行なので、そのまま返す）。
                 if (photoSha && !existing.photo_sha256) {
-                    await knex(TABLE).where({id: existing.id}).update({photo_sha256: photoSha});
-                    existing.photo_sha256 = photoSha;
+                    const otherRow = await knex(TABLE)
+                        .where({photo_sha256: photoSha})
+                        .whereNot('id', existing.id)
+                        .first();
+                    if (!otherRow) {
+                        const updatedAt = nowSql();
+                        await knex(TABLE).where({id: existing.id}).update({photo_sha256: photoSha, updated_at: updatedAt});
+                        existing.photo_sha256 = photoSha;
+                        existing.updated_at = updatedAt;
+                    }
                 }
                 return {...formatWithAsset(existing, asset), created: false};
             }
