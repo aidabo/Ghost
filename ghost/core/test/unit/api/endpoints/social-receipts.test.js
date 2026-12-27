@@ -233,6 +233,65 @@ describe('Social receipts endpoint', function () {
         await rejects(api.edit.query(staff(USER, {socialreceipts: [{memo: 'x'}]}, {id: receiptId})), {errorType: 'ValidationError'});
     });
 
+    describe('写真のハッシュ（photo_sha256）', function () {
+        const HASH = 'ab'.repeat(32);
+
+        it('64 桁の 16 進だけ受ける（大文字は小文字にそろえる）', async function () {
+            for (const bad of ['xyz', 'a'.repeat(63), 'g'.repeat(64)]) {
+                await rejects(api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, photo_sha256: bad}]})), {errorType: 'ValidationError'});
+            }
+            const added = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, photo_sha256: HASH.toUpperCase()}]}));
+            assert.equal(added.photo_sha256, HASH);
+            assert.equal((await database('social_receipts').where({id: added.id}).first()).photo_sha256, HASH);
+        });
+
+        it('同じハッシュで別の asset は 409（最初の行の id と日時）', async function () {
+            const first = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, photo_sha256: HASH}]}));
+            await rejects(api.add.query(staff(USER, {socialreceipts: [{asset_id: OWN_ASSET, item_index: 1, photo_sha256: HASH}]})), (error) => {
+                assert.equal(error.errorType, 'ConflictError');
+                assert.equal(error.statusCode, 409);
+                assert.equal(error.message, '同じ写真はもう送っています。');
+                assert.deepEqual(error.context, {receipt_id: first.id, created_at: first.created_at});
+                return true;
+            });
+            assert.equal(await database('social_receipts').where({asset_id: OWN_ASSET, item_index: 1}).first(), undefined);
+        });
+
+        it('同じ asset なら今までどおり（同じ番号は同じ行・別の番号は新しい行）', async function () {
+            const first = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, photo_sha256: HASH}]}));
+            const again = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, photo_sha256: HASH}]}));
+            assert.equal(again.id, first.id);
+            assert.equal(again.created, false);
+            const second = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, item_index: 1, photo_sha256: HASH}]}));
+            assert.equal(second.created, true);
+        });
+
+        it('asset を消した行（asset_id が NULL）も同じ写真として 409', async function () {
+            const first = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, photo_sha256: HASH}]}));
+            await database('social_receipts').where({id: first.id}).update({asset_id: null});
+            await rejects(api.add.query(staff(USER, {socialreceipts: [{asset_id: OWN_ASSET, item_index: 1, photo_sha256: HASH}]})), {errorType: 'ConflictError'});
+        });
+
+        it('ハッシュの無い既存の行は、同じ asset で送り直すと埋める', async function () {
+            const first = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP}]}));
+            assert.equal((await database('social_receipts').where({id: first.id}).first()).photo_sha256, null);
+            const again = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, photo_sha256: HASH}]}));
+            assert.equal(again.id, first.id);
+            assert.equal(again.photo_sha256, HASH);
+            assert.equal((await database('social_receipts').where({id: first.id}).first()).photo_sha256, HASH);
+            await rejects(api.add.query(staff(USER, {socialreceipts: [{asset_id: OWN_ASSET, item_index: 1, photo_sha256: HASH}]})), {errorType: 'ConflictError'});
+        });
+
+        it('browse: photo_sha256 で絞る・形が違えば断る', async function () {
+            const added = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, photo_sha256: HASH}]}));
+            const found = await api.browse.query(staff(USER, {}, {photo_sha256: HASH}));
+            assert.deepEqual(found.data.map(row => row.id), [added.id]);
+            const none = await api.browse.query(staff(USER, {}, {photo_sha256: 'cd'.repeat(32)}));
+            assert.equal(none.data.length, 0);
+            await rejects(api.browse.query(staff(USER, {}, {photo_sha256: 'nothex'})), {errorType: 'ValidationError'});
+        });
+    });
+
     it('Editor 未満は 403', async function () {
         await rejects(api.read.query(staff(NO_EDIT, {}, {id: receiptId})), {errorType: 'NoPermissionError'});
         await rejects(api.add.query(staff(NO_EDIT, {socialreceipts: [{asset_id: OWN_ASSET}]})), {errorType: 'NoPermissionError'});

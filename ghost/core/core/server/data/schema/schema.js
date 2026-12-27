@@ -1425,6 +1425,10 @@ module.exports = {
         // 出金（expense・領収書）か入金（income・入金伝票や自治会が出した領収書）か。出納帳に渡すときの kind。
         // migration: 2026-12-25-01-00-00-add-social-receipts-direction.js
         direction: {type: 'string', maxlength: 16, nullable: false, defaultTo: 'expense', validations: {isIn: [['expense', 'income']]}},
+        // 写真の中身の SHA-256（64 桁）。同じ写真を別の asset で 2 回送らないための照合。
+        // 1 枚の写真から何行も作る（item_index）ので一意にはしない。
+        // migration: 2026-12-27-00-00-00-add-social-receipts-photo-hash.js
+        photo_sha256: {type: 'string', maxlength: 64, nullable: true, index: true},
         status: {type: 'string', maxlength: 32, nullable: false, defaultTo: 'uploaded', index: true},
         doc_date: {type: 'string', maxlength: 10, nullable: true, index: true},
         payee: {type: 'string', maxlength: 500, nullable: true},

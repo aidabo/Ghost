@@ -38,7 +38,8 @@ const message = {
     confirmedImmutable: 'A confirmed receipt cannot be changed. Add a reversal row instead.',
     statusNotEditable: 'This receipt status cannot be changed here.',
     amountRequired: 'amount is required to confirm.',
-    confirmChanged: 'The receipt changed while confirming. Reload and try again.'
+    confirmChanged: 'The receipt changed while confirming. Reload and try again.',
+    samePhoto: '同じ写真はもう送っています。'
 };
 
 const nowSql = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -59,6 +60,8 @@ const requireEditor = async (frame) => {
 
 const isDay = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
 const isId = value => /^[0-9a-f]{24}$/i.test(String(value || ''));
+// 写真の中身の SHA-256（64 桁の 16 進・小文字にそろえる）。jichitai-donations と同じ形。
+const PHOTO_SHA_RE = /^[0-9a-f]{64}$/;
 
 const textOrNull = (value, max, field) => {
     if (value === null || value === undefined) {
@@ -88,6 +91,7 @@ const formatReceipt = row => ({
     item_index: Number(row.item_index) || 0,
     project_id: row.project_id || null,
     direction: row.direction === 'income' ? 'income' : 'expense',
+    photo_sha256: row.photo_sha256 || null,
     status: row.status,
     doc_date: row.doc_date || null,
     payee: row.payee || null,
@@ -243,7 +247,7 @@ const controller = {
     browse: {
         headers: {cacheInvalidate: false},
         // 旧名（from/to）も移行の間は受ける（古い front が期間を黙って無視されないように）。
-        options: ['status', 'q', 'date_from', 'date_to', 'from', 'to', 'category', 'asset_id', 'project_id', 'limit', 'order'],
+        options: ['status', 'q', 'date_from', 'date_to', 'from', 'to', 'category', 'asset_id', 'project_id', 'photo_sha256', 'limit', 'order'],
         permissions: false,
         async query(frame) {
             await requireEditor(frame);
@@ -277,6 +281,14 @@ const controller = {
             const projectId = String(frame.options?.project_id || '').trim();
             if (isId(projectId)) {
                 query.where('project_id', projectId);
+            }
+            // 写真を上げる前に、同じ写真がもう送ってあるかを画面が確かめる。
+            const photoSha = String(frame.options?.photo_sha256 || '').trim().toLowerCase();
+            if (photoSha) {
+                if (!PHOTO_SHA_RE.test(photoSha)) {
+                    throw new errors.ValidationError({message: 'photo_sha256 must be 64 hex characters.'});
+                }
+                query.where('photo_sha256', photoSha);
             }
             const q = String(frame.options?.q || '').trim();
             if (q) {
@@ -329,7 +341,7 @@ const controller = {
         statusCode: 201,
         headers: {cacheInvalidate: false},
         options: [],
-        data: ['asset_id', 'item_index', 'project_id', 'source'],
+        data: ['asset_id', 'item_index', 'project_id', 'source', 'photo_sha256'],
         permissions: false,
         async query(frame) {
             const userId = await requireEditor(frame);
@@ -344,6 +356,13 @@ const controller = {
                 throw new errors.ValidationError({message: `item_index must be an integer from 0 to ${MAX_ITEM_INDEX}.`});
             }
             const itemIndex = rawIndex;
+            let photoSha = null;
+            if (payload.photo_sha256 !== undefined && payload.photo_sha256 !== null && payload.photo_sha256 !== '') {
+                photoSha = String(payload.photo_sha256).trim().toLowerCase();
+                if (!PHOTO_SHA_RE.test(photoSha)) {
+                    throw new errors.ValidationError({message: 'photo_sha256 must be 64 hex characters.'});
+                }
+            }
             const asset = await knex('social_media_assets').where({id: assetId}).first();
             if (!asset) {
                 throw new errors.NotFoundError({message: message.assetNotFound});
@@ -367,7 +386,28 @@ const controller = {
             // created は host が 200/201 を決めるための印（行には持たない）。
             const existing = await knex(TABLE).where({asset_id: assetId, item_index: itemIndex}).first();
             if (existing) {
+                // ハッシュの無い既存の行（移行前・ハッシュなしで作った行）には、同じ asset なので埋めておく
+                if (photoSha && !existing.photo_sha256) {
+                    await knex(TABLE).where({id: existing.id}).update({photo_sha256: photoSha});
+                    existing.photo_sha256 = photoSha;
+                }
                 return {...formatWithAsset(existing, asset), created: false};
+            }
+            // 同じ写真を選び直すと gallery の asset は新しくなる。中身のハッシュが同じで
+            // asset が違う行があれば、二重に送ったものとして断る。
+            if (photoSha) {
+                const samePhotoRow = await knex(TABLE)
+                    .where({photo_sha256: photoSha})
+                    // asset を消した行は asset_id が NULL になる（setNullDelete）。それも同じ写真として見る
+                    .where(qb => qb.whereNot('asset_id', assetId).orWhereNull('asset_id'))
+                    .orderBy('created_at', 'asc')
+                    .first();
+                if (samePhotoRow) {
+                    throw new errors.ConflictError({
+                        message: message.samePhoto,
+                        context: {receipt_id: samePhotoRow.id, created_at: samePhotoRow.created_at}
+                    });
+                }
             }
             const source = SOURCES.has(String(payload.source || 'ai')) ? String(payload.source || 'ai') : 'ai';
             const projectId = isId(payload.project_id) ? String(payload.project_id) : (asset.project_id || null);
@@ -379,6 +419,7 @@ const controller = {
                     asset_id: assetId,
                     item_index: itemIndex,
                     project_id: projectId,
+                    photo_sha256: photoSha,
                     status: 'uploaded',
                     source,
                     created_by_user_id: userId,
