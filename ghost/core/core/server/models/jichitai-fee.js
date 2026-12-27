@@ -4,16 +4,10 @@
 // 確定した行は消さず、訂正は **金額が負の取り消しの行**（status: 'reversal'・reversal_of が元の行）。
 // 合計は confirmed + reversal の和。班（band_name）は任意（NULL 可。計画 7 章）。
 const errors = require('@tryghost/errors');
-const ObjectId = require('bson-objectid').default;
 const ghostBookshelf = require('./base');
 
-const withId = () => ({id: ObjectId().toHexString()});
-
 const JichitaiHousehold = ghostBookshelf.Model.extend({
-    tableName: 'jichitai_households',
-    defaults() {
-        return withId();
-    }
+    tableName: 'jichitai_households'
 }, {
     permittedAttributes: ['id', 'name', 'created_at', 'updated_at'],
 
@@ -31,10 +25,7 @@ const JichitaiHousehold = ghostBookshelf.Model.extend({
 });
 
 const JichitaiMemberHousehold = ghostBookshelf.Model.extend({
-    tableName: 'jichitai_member_households',
-    defaults() {
-        return withId();
-    }
+    tableName: 'jichitai_member_households'
 }, {
     permittedAttributes: ['id', 'member_id', 'household_id', 'created_at', 'updated_at'],
 
@@ -46,7 +37,7 @@ const JichitaiMemberHousehold = ghostBookshelf.Model.extend({
      * 会員を世帯に結ぶ（1 人 1 世帯。既にあれば household_id を替える）。
      * 同じ会員への PUT が同時に来て片方が UNIQUE に当たったときは、update でやり直す（upsert）。
      */
-    async setForMember(memberId, householdId) {
+    async setForMember(memberId, householdId, options = {}) {
         const now = new Date();
         const update = () => ghostBookshelf.knex('jichitai_member_households')
             .where('member_id', memberId)
@@ -56,13 +47,7 @@ const JichitaiMemberHousehold = ghostBookshelf.Model.extend({
             await update();
         } else {
             try {
-                await ghostBookshelf.knex('jichitai_member_households').insert({
-                    id: ObjectId().toHexString(),
-                    member_id: memberId,
-                    household_id: householdId,
-                    created_at: now,
-                    updated_at: now
-                });
+                await this.add({member_id: memberId, household_id: householdId}, options);
             } catch (error) {
                 const code = String(error?.code || '');
                 const message = String(error?.message || '');
@@ -113,10 +98,7 @@ const JichitaiMemberHousehold = ghostBookshelf.Model.extend({
 });
 
 const JichitaiFeeRound = ghostBookshelf.Model.extend({
-    tableName: 'jichitai_fee_rounds',
-    defaults() {
-        return withId();
-    }
+    tableName: 'jichitai_fee_rounds'
 }, {
     permittedAttributes: ['id', 'year', 'round', 'name', 'amount', 'due_on', 'created_by', 'created_at', 'updated_at'],
 
@@ -131,7 +113,6 @@ const JichitaiFeePayment = ghostBookshelf.Model.extend({
     tableName: 'jichitai_fee_payments',
     defaults() {
         return {
-            ...withId(),
             method: 'cash',
             memo: '',
             status: 'draft',
@@ -197,7 +178,7 @@ const JichitaiFeePayment = ghostBookshelf.Model.extend({
      * 確定した行を取り消す（金額が負の行を足し、元の行に reversed_at を立てる。元の行は confirmed のまま）。
      * 同じ行を 2 回取り消せない（条件付き更新で守る）。
      */
-    async reverse(id, {byKind = 'staff', byId = null} = {}) {
+    async reverse(id, {byKind = 'staff', byId = null} = {}, options = {}) {
         return await ghostBookshelf.knex.transaction(async (trx) => {
             const now = new Date();
             const marked = await trx('jichitai_fee_payments')
@@ -217,9 +198,8 @@ const JichitaiFeePayment = ghostBookshelf.Model.extend({
                 });
             }
             const original = await trx('jichitai_fee_payments').where('id', id).first();
-            const reversalId = ObjectId().toHexString();
-            await trx('jichitai_fee_payments').insert({
-                id: reversalId,
+            // id・日時は Ghost の base が作る（同じトランザクションの中で Model.add）
+            const reversal = await this.add({
                 round_id: original.round_id,
                 household_id: original.household_id,
                 amount: original.amount === null || original.amount === undefined ? null : -Number(original.amount),
@@ -234,11 +214,9 @@ const JichitaiFeePayment = ghostBookshelf.Model.extend({
                 created_by_id: byId,
                 confirmed_by_kind: byKind,
                 confirmed_by_id: byId,
-                confirmed_at: now,
-                created_at: now,
-                updated_at: now
-            });
-            return await trx('jichitai_fee_payments').where('id', reversalId).first();
+                confirmed_at: now
+            }, {...options, transacting: trx});
+            return await trx('jichitai_fee_payments').where('id', reversal.id).first();
         });
     },
 

@@ -15,6 +15,8 @@ const ATTENDANCE = ['present', 'absent', 'proxy'];
 
 const asText = value => (typeof value === 'string' ? value.trim() : '');
 const isId = value => OBJECT_ID_RE.test(String(value || '').trim());
+/** Ghost の base が id・created_by・日時を作るための context（呼んだ人）。 */
+const contextOf = req => ({context: {user: req.user?.id}});
 
 function dateOnly(value) {
     const text = asText(value);
@@ -147,8 +149,7 @@ async function entryAdd(req, res) {
         return invalid(res, input.details);
     }
     try {
-        const now = new Date();
-        const entry = await models.JichitaiScheduleEntry.add({...input.value, created_at: now, updated_at: now}, {context: {user: req.user?.id}});
+        const entry = await models.JichitaiScheduleEntry.add(input.value, contextOf(req));
         res.status(201).json({entry: entry.toJSON ? entry.toJSON() : entry});
     } catch (error) {
         sendError(res, error, 'Failed to add jichitai schedule entry.');
@@ -165,7 +166,7 @@ async function entryEdit(req, res) {
         return invalid(res, input.details);
     }
     try {
-        const entry = await models.JichitaiScheduleEntry.edit({...input.value, updated_at: new Date()}, {id});
+        const entry = await models.JichitaiScheduleEntry.edit(input.value, {id, ...contextOf(req)});
         res.json({entry: entry.toJSON ? entry.toJSON() : entry});
     } catch (error) {
         if (error?.statusCode === 404 || error?.errorType === 'NotFoundError') {
@@ -205,7 +206,7 @@ async function entriesCopy(req, res) {
         return invalid(res, {year: '写す年度と写す先の年度が同じです。'});
     }
     try {
-        const count = await models.JichitaiScheduleEntry.copyFromYear(fromYear, toYear);
+        const count = await models.JichitaiScheduleEntry.copyFromYear(fromYear, toYear, contextOf(req));
         res.json({copied: count});
     } catch (error) {
         if (error?.statusCode === 409 || error?.errorType === 'ConflictError') {
@@ -231,14 +232,11 @@ async function todoAdd(req, res) {
         return invalid(res, input.details);
     }
     try {
-        const now = new Date();
         const todo = await models.JichitaiTodo.add({
             ...input.value,
             status: 'open',
-            done_at: null,
-            created_at: now,
-            updated_at: now
-        }, {context: {user: req.user?.id}});
+            done_at: null
+        }, contextOf(req));
         res.status(201).json({todo: todo.toJSON ? todo.toJSON() : todo});
     } catch (error) {
         sendError(res, error, 'Failed to add jichitai todo.');
@@ -255,7 +253,7 @@ async function todoEdit(req, res) {
         return invalid(res, input.details);
     }
     try {
-        const todo = await models.JichitaiTodo.edit({...input.value, updated_at: new Date()}, {id});
+        const todo = await models.JichitaiTodo.edit(input.value, {id, ...contextOf(req)});
         res.json({todo: todo.toJSON ? todo.toJSON() : todo});
     } catch (error) {
         if (error?.statusCode === 404 || error?.errorType === 'NotFoundError') {
@@ -275,12 +273,10 @@ async function todoStatus(req, res, status) {
         if (!existing) {
             return notFound(res, 'Todo not found.');
         }
-        const now = new Date();
         const todo = await models.JichitaiTodo.edit({
             status,
-            done_at: status === 'done' ? now : null,
-            updated_at: now
-        }, {id});
+            done_at: status === 'done' ? new Date() : null
+        }, {id, ...contextOf(req)});
         res.json({todo: todo.toJSON ? todo.toJSON() : todo});
     } catch (error) {
         sendError(res, error, 'Failed to update jichitai todo.');
@@ -340,7 +336,7 @@ async function attendanceSet(req, res) {
         if (!post || !officer) {
             return notFound(res, 'Meeting or officer not found.');
         }
-        await models.JichitaiMeetingAttendance.setFor(postId, officerId, status);
+        await models.JichitaiMeetingAttendance.setFor(postId, officerId, status, contextOf(req));
         res.json({attendance: await models.JichitaiMeetingAttendance.listForMeeting(postId)});
     } catch (error) {
         sendError(res, error, 'Failed to update jichitai meeting attendance.');

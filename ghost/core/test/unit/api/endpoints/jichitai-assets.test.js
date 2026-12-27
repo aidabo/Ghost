@@ -79,7 +79,8 @@ describe('Unit: jichitai-assets', function () {
         let res = fakeRes();
         await assets.add({body: {kind: 'equipment', name: '発電機'}, user: {id: 'u1'}}, res);
         should.equal(res.statusCode, 201);
-        should.equal(models.JichitaiAsset.add.firstCall.args[0].created_by, 'u1');
+        should.equal(models.JichitaiAsset.add.firstCall.args[0].created_by, undefined);
+        models.JichitaiAsset.add.firstCall.args[1].should.eql({context: {user: 'u1'}});
 
         res = fakeRes();
         await assets.edit({params: {id: ID}, body: {kind: 'equipment', name: '発電機', disposed_on: '2026-02-01'}}, res);
@@ -111,7 +112,7 @@ describe('Unit: jichitai-assets', function () {
         await assets.importAssets({body: {kind: 'property', items: [{name: '大人神輿', sort_order: 1, acquired: 'S22年 7月'}]}, user: {id: 'u1'}}, res);
         should.equal(res.statusCode, 200);
         res.body.should.eql({imported: 2});
-        models.JichitaiAsset.importRows.firstCall.args.should.eql(['property', [{sort_order: 1, acquired: 'S22年 7月', name: '大人神輿', quantity: '', note: ''}], 'u1']);
+        models.JichitaiAsset.importRows.firstCall.args.should.eql(['property', [{sort_order: 1, acquired: 'S22年 7月', name: '大人神輿', quantity: '', note: ''}], {context: {user: 'u1'}}]);
 
         const conflict = new Error('この一覧にはもう行があります');
         conflict.errorType = 'ConflictError';

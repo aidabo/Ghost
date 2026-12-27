@@ -5,16 +5,14 @@
 // - 処分した行は消さず disposed_on を入れる（その日より後の年度末の一覧に出さない）
 // - 最初の一覧は Excel（会計まとめの「主要財産」「主要備品」）から一度に入れる（importRows。種類に 1 行でもあれば 409）
 const errors = require('@tryghost/errors');
-const ObjectId = require('bson-objectid').default;
 const ghostBookshelf = require('./base');
 
-const withId = () => ({id: ObjectId().toHexString()});
 const COLUMNS = ['id', 'kind', 'sort_order', 'acquired', 'name', 'quantity', 'note', 'disposed_on'];
 
 const JichitaiAsset = ghostBookshelf.Model.extend({
     tableName: 'jichitai_assets',
     defaults() {
-        return {...withId(), sort_order: 0, acquired: '', quantity: '', note: '', disposed_on: null};
+        return {sort_order: 0, acquired: '', quantity: '', note: '', disposed_on: null};
     }
 }, {
     permittedAttributes: [
@@ -42,14 +40,16 @@ const JichitaiAsset = ghostBookshelf.Model.extend({
      * デッドロックで止まる（止まった方は 409。後から通った方は行を見て 409）。
      * sqlite は書き込みが 1 本ずつなので要らない（knex の sqlite は FOR UPDATE を持たない）。
      * @param {'property'|'equipment'} kind
+     * 行は 1 行ずつ Model.add で入れる（同じトランザクションの中。id・created_by・日時は Ghost の base が作る）。
      * @param {Array<{sort_order: number, acquired: string, name: string, quantity: string, note: string}>} rows
+     * @param {Object} [options] add に渡す options（context: 呼んだ人）
      * @returns {Promise<number>} 入れた行の数
      */
-    async importRows(kind, rows, userId = null) {
+    async importRows(kind, rows, options = {}) {
         const knex = ghostBookshelf.knex;
         const isMysql = /mysql/.test(String(knex.client?.config?.client || ''));
         try {
-            return await knex.transaction(trx => insertWhenEmpty(trx, kind, rows, userId, isMysql));
+            return await knex.transaction(trx => insertWhenEmpty(this, trx, kind, rows, options, isMysql));
         } catch (error) {
             if (isLockConflict(error)) {
                 throw new errors.ConflictError({message: 'ほかの取り込みと重なりました。開き直して、入ったかを確かめてください。'});
@@ -66,7 +66,7 @@ const isLockConflict = (error) => {
 };
 
 /** 種類が空なら行を入れる（importRows の中身。ロックの中で呼ぶ）。 */
-async function insertWhenEmpty(trx, kind, rows, userId, lockForUpdate) {
+async function insertWhenEmpty(Model, trx, kind, rows, options, lockForUpdate) {
     const query = trx('jichitai_assets').where('kind', kind).first();
     const existing = await (lockForUpdate ? query.forUpdate() : query);
     if (existing) {
@@ -75,20 +75,17 @@ async function insertWhenEmpty(trx, kind, rows, userId, lockForUpdate) {
     if (rows.length === 0) {
         return 0;
     }
-    const now = new Date();
-    await trx('jichitai_assets').insert(rows.map(row => ({
-        id: ObjectId().toHexString(),
-        kind,
-        sort_order: row.sort_order,
-        acquired: row.acquired,
-        name: row.name,
-        quantity: row.quantity,
-        note: row.note,
-        disposed_on: null,
-        created_by: userId,
-        created_at: now,
-        updated_at: now
-    })));
+    for (const row of rows) {
+        await Model.add({
+            kind,
+            sort_order: row.sort_order,
+            acquired: row.acquired,
+            name: row.name,
+            quantity: row.quantity,
+            note: row.note,
+            disposed_on: null
+        }, {...options, transacting: trx});
+    }
     return rows.length;
 }
 

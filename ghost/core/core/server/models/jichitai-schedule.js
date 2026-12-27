@@ -5,15 +5,12 @@
 // - ToDo: 机だけ。open を先に、期限の近い順、期限なしは後ろ
 // - 出欠: 理事会（下書きの Post 1 本）× 役員。本文（議題）は Post、表は出欠だけ
 const errors = require('@tryghost/errors');
-const ObjectId = require('bson-objectid').default;
 const ghostBookshelf = require('./base');
-
-const withId = () => ({id: ObjectId().toHexString()});
 
 const JichitaiScheduleEntry = ghostBookshelf.Model.extend({
     tableName: 'jichitai_schedule_entries',
     defaults() {
-        return {...withId(), kind: '', note: '', is_public: false};
+        return {kind: '', note: '', is_public: false};
     }
 }, {
     permittedAttributes: [
@@ -49,7 +46,7 @@ const JichitaiScheduleEntry = ghostBookshelf.Model.extend({
      * **写す先の年度に 1 行でもあれば 409**（2 回押して倍になるのを防ぐ。確かめてから消して写し直す）。
      * 注: 日付は年だけずらす。第 2 日曜のような曜日で決まる行事は、写した後に人が確かめる。
      */
-    async copyFromYear(fromYear, toYear) {
+    async copyFromYear(fromYear, toYear, options = {}) {
         const existing = await ghostBookshelf.knex('jichitai_schedule_entries').where('fiscal_year', toYear).first();
         if (existing) {
             throw new errors.ConflictError({message: `${toYear}年度にはもう予定があります（写す前に消してください）。`});
@@ -60,12 +57,10 @@ const JichitaiScheduleEntry = ghostBookshelf.Model.extend({
         if (rows.length === 0) {
             return 0;
         }
-        const now = new Date();
         const inserts = rows.map((row) => {
             const date = new Date(row.date);
             date.setUTCFullYear(date.getUTCFullYear() + (toYear - fromYear));
             return {
-                id: ObjectId().toHexString(),
                 fiscal_year: toYear,
                 date,
                 start_time: row.start_time,
@@ -75,13 +70,15 @@ const JichitaiScheduleEntry = ghostBookshelf.Model.extend({
                 place: row.place,
                 note: row.note,
                 is_public: false, // 写した行は非公開から始める（公開は人が確かめてから）
-                post_id: null,
-                created_by: null,
-                created_at: now,
-                updated_at: now
+                post_id: null
             };
         });
-        await ghostBookshelf.knex('jichitai_schedule_entries').insert(inserts);
+        // 1 行ずつ Model.add（id・created_by・日時は Ghost の base が作る）。全部入るか、何も入らないかにする
+        await ghostBookshelf.knex.transaction(async (trx) => {
+            for (const insert of inserts) {
+                await this.add(insert, {...options, transacting: trx});
+            }
+        });
         return inserts.length;
     }
 });
@@ -89,7 +86,7 @@ const JichitaiScheduleEntry = ghostBookshelf.Model.extend({
 const JichitaiTodo = ghostBookshelf.Model.extend({
     tableName: 'jichitai_todos',
     defaults() {
-        return {...withId(), status: 'open'};
+        return {status: 'open'};
     }
 }, {
     permittedAttributes: [
@@ -117,7 +114,7 @@ const JichitaiTodo = ghostBookshelf.Model.extend({
 const JichitaiMeetingAttendance = ghostBookshelf.Model.extend({
     tableName: 'jichitai_meeting_attendance',
     defaults() {
-        return {...withId(), status: 'absent'};
+        return {status: 'absent'};
     }
 }, {
     permittedAttributes: ['id', 'meeting_post_id', 'officer_id', 'status', 'created_at', 'updated_at'],
@@ -141,7 +138,7 @@ const JichitaiMeetingAttendance = ghostBookshelf.Model.extend({
     },
 
     /** 出欠を 1 人分入れる（同じ理事会・役員は 1 行。同時でも UNIQUE で崩れないように update → insert → update）。 */
-    async setFor(postId, officerId, status) {
+    async setFor(postId, officerId, status, options = {}) {
         const now = new Date();
         const update = () => ghostBookshelf.knex('jichitai_meeting_attendance')
             .where({meeting_post_id: postId, officer_id: officerId})
@@ -151,14 +148,7 @@ const JichitaiMeetingAttendance = ghostBookshelf.Model.extend({
             return;
         }
         try {
-            await ghostBookshelf.knex('jichitai_meeting_attendance').insert({
-                id: ObjectId().toHexString(),
-                meeting_post_id: postId,
-                officer_id: officerId,
-                status,
-                created_at: now,
-                updated_at: now
-            });
+            await this.add({meeting_post_id: postId, officer_id: officerId, status}, options);
         } catch (error) {
             const code = String(error?.code || '');
             const message = String(error?.message || '');
@@ -183,7 +173,7 @@ const parseRoles = (value) => {
 const JichitaiEventShift = ghostBookshelf.Model.extend({
     tableName: 'jichitai_event_shifts',
     defaults() {
-        return {...withId(), note: '', roles: '[]', assignees: '[]', is_public: false};
+        return {note: '', roles: '[]', assignees: '[]', is_public: false};
     }
 }, {
     permittedAttributes: ['id', 'event_post_id', 'date', 'start_time', 'end_time', 'title', 'note', 'roles', 'assignees', 'is_public', 'created_at', 'updated_at'],

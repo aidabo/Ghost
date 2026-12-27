@@ -218,8 +218,7 @@ async function add(req, res) {
         if (hash.present) {
             value.photo_sha256 = hash.value;
         }
-        const now = new Date();
-        const donation = await models.JichitaiDonation.add({...value, created_at: now, updated_at: now}, {context: {user: userId}});
+        const donation = await models.JichitaiDonation.add(value, {context: {user: userId}});
         res.status(201).json({donation: donation.toJSON ? donation.toJSON() : donation});
     } catch (error) {
         sendError(res, error, 'Failed to add jichitai donation.');
@@ -280,7 +279,7 @@ async function edit(req, res) {
             // 同じ id を送り返す画面（班や金額だけ直す）ではハッシュを残す
             value.photo_sha256 = null;
         }
-        const donation = await models.JichitaiDonation.edit(value, {id});
+        const donation = await models.JichitaiDonation.edit(value, {id, context: {user: req.user?.id}});
         res.json({donation: donation.toJSON ? donation.toJSON() : donation});
     } catch (error) {
         if (error?.statusCode === 404 || error?.errorType === 'NotFoundError') {

@@ -21,6 +21,8 @@ const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 const asText = value => (typeof value === 'string' ? value.trim() : '');
 const isId = value => OBJECT_ID_RE.test(String(value || '').trim());
+/** Ghost の base が id・created_by・日時を作るための context（呼んだ人）。 */
+const contextOf = req => ({context: {user: req.user?.id}});
 const validYear = value => Number.isInteger(value) && value >= 2000 && value <= 2100;
 
 /** 'YYYY-MM-DD' で、実在する日か（2026-02-30 を弾く）。 */
@@ -110,11 +112,7 @@ async function add(req, res) {
         if (existing) {
             return res.status(409).json({errors: [{message: '同じ日・同じ班の当番があります。'}]});
         }
-        const now = new Date();
-        const duty = await models.JichitaiCleaningDuty.add(
-            {...input.value, created_at: now, updated_at: now},
-            {context: {user: req.user?.id}}
-        );
+        const duty = await models.JichitaiCleaningDuty.add(input.value, contextOf(req));
         res.status(201).json({duty: duty.toJSON ? duty.toJSON() : duty});
     } catch (error) {
         if (isDuplicateKey(error)) {
@@ -139,10 +137,7 @@ async function edit(req, res) {
         if (existing) {
             return res.status(409).json({errors: [{message: '同じ日・同じ班の当番があります。'}]});
         }
-        const duty = await models.JichitaiCleaningDuty.edit(
-            {...input.value, updated_at: new Date()},
-            {id}
-        );
+        const duty = await models.JichitaiCleaningDuty.edit(input.value, {id, ...contextOf(req)});
         res.json({duty: duty.toJSON ? duty.toJSON() : duty});
     } catch (error) {
         if (isDuplicateKey(error)) {
@@ -184,7 +179,7 @@ async function copy(req, res) {
     }
     try {
         // 応答は名前を挙げて返す（モデルに項目が増えても、そのまま外に出さない）
-        const result = await models.JichitaiCleaningDuty.copyFromYear(fromYear, toYear);
+        const result = await models.JichitaiCleaningDuty.copyFromYear(fromYear, toYear, contextOf(req));
         res.json({copied: Number(result?.copied) || 0, skipped: Number(result?.skipped) || 0});
     } catch (error) {
         if (error?.statusCode === 409 || error?.errorType === 'ConflictError') {

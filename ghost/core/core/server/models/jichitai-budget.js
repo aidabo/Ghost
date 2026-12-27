@@ -6,10 +6,8 @@
 //   まとめて数える（二重に持たない）
 // - 前年度から写す（写す先に 1 行でもあれば 409。2 回押して倍になるのを防ぐ）
 const errors = require('@tryghost/errors');
-const ObjectId = require('bson-objectid').default;
 const ghostBookshelf = require('./base');
 
-const withId = () => ({id: ObjectId().toHexString()});
 const kindOf = value => (value === 'income' ? 'income' : 'expense');
 
 /**
@@ -92,7 +90,7 @@ function buildReportRows(fiscalYear, budgets, previous, current, totals = {}) {
 const JichitaiBudget = ghostBookshelf.Model.extend({
     tableName: 'jichitai_budgets',
     defaults() {
-        return {...withId(), kind: 'expense', event: '', amount: 0, note: ''};
+        return {kind: 'expense', event: '', amount: 0, note: ''};
     }
 }, {
     permittedAttributes: [
@@ -122,7 +120,7 @@ const JichitaiBudget = ghostBookshelf.Model.extend({
      * 前年度から写す（金額はそのまま）。写した行の数を返す。
      * **写す先の年度に 1 行でもあれば 409**（schedule の copyFromYear と同じ）。
      */
-    async copyFromYear(fromYear, toYear) {
+    async copyFromYear(fromYear, toYear, options = {}) {
         const existing = await ghostBookshelf.knex('jichitai_budgets').where('fiscal_year', toYear).first();
         if (existing) {
             throw new errors.ConflictError({message: `${toYear}年度にはもう予算があります（写す前に消してください）。`});
@@ -133,19 +131,19 @@ const JichitaiBudget = ghostBookshelf.Model.extend({
         if (rows.length === 0) {
             return 0;
         }
-        const now = new Date();
-        await ghostBookshelf.knex('jichitai_budgets').insert(rows.map(row => ({
-            id: ObjectId().toHexString(),
-            fiscal_year: toYear,
-            kind: kindOf(row.kind),
-            category: row.category,
-            event: row.event,
-            amount: row.amount,
-            note: row.note,
-            created_by: null,
-            created_at: now,
-            updated_at: now
-        })));
+        // 1 行ずつ Model.add（id・created_by・日時は Ghost の base が作る）。全部入るか、何も入らないかにする
+        await ghostBookshelf.knex.transaction(async (trx) => {
+            for (const row of rows) {
+                await this.add({
+                    fiscal_year: toYear,
+                    kind: kindOf(row.kind),
+                    category: row.category,
+                    event: row.event,
+                    amount: row.amount,
+                    note: row.note
+                }, {...options, transacting: trx});
+            }
+        });
         return rows.length;
     },
 

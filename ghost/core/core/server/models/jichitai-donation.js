@@ -4,7 +4,6 @@
 // - 公開の口: **is_public が真の行だけ**、金額・種類・行事・品物を返す。
 //   名前は **publish_donor_name の行だけ**（2026-12-06 の決定。行ごとの専用の印。既定は伏せる）。
 //   メモ・日付・班・印そのものは返さない
-const ObjectId = require('bson-objectid').default;
 const ghostBookshelf = require('./base');
 
 /** 公開の口が返す列（公開の境界。変えるときはテストもこの定数を見る） */
@@ -14,7 +13,6 @@ const JichitaiDonation = ghostBookshelf.Model.extend({
     tableName: 'jichitai_donations',
     defaults() {
         return {
-            id: ObjectId().toHexString(),
             event: '',
             donor_name: '',
             amount: 0,

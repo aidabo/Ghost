@@ -5,6 +5,8 @@
 // - 差額の理由は memo に残す（「振込手数料」「未集金 1 件」など）
 const logging = require('@tryghost/logging');
 const models = require('../../models');
+/** Ghost の base が id・created_by・日時を作るための context（呼んだ人）。 */
+const contextOf = req => ({context: {user: req.user?.id}});
 
 const MAX_AMOUNT = 1000000000;
 const ID_RE = /^[0-9a-f]{24}$/i;
@@ -93,8 +95,7 @@ async function add(req, res) {
         if (!(await roundExists(input.value.round_id))) {
             return res.status(400).json({errors: [{message: '入力を確かめてください。', details: {round_id: '回が見つかりません。'}}]});
         }
-        const now = new Date();
-        const deposit = await models.JichitaiDeposit.add({...input.value, created_at: now, updated_at: now}, {context: {user: req.user?.id}});
+        const deposit = await models.JichitaiDeposit.add(input.value, contextOf(req));
         res.status(201).json({deposit: deposit.toJSON ? deposit.toJSON() : deposit});
     } catch (error) {
         sendError(res, error, 'Failed to add jichitai deposit.');
@@ -114,7 +115,7 @@ async function edit(req, res) {
         if (!(await roundExists(input.value.round_id))) {
             return res.status(400).json({errors: [{message: '入力を確かめてください。', details: {round_id: '回が見つかりません。'}}]});
         }
-        const deposit = await models.JichitaiDeposit.edit({...input.value, updated_at: new Date()}, {id});
+        const deposit = await models.JichitaiDeposit.edit(input.value, {id, ...contextOf(req)});
         res.json({deposit: deposit.toJSON ? deposit.toJSON() : deposit});
     } catch (error) {
         if (error?.statusCode === 404 || error?.errorType === 'NotFoundError') {

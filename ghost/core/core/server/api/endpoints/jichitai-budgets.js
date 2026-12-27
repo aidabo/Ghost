@@ -14,6 +14,8 @@ const MAX_AMOUNT = 4294967295;
 
 const asText = value => (typeof value === 'string' ? value.trim() : '');
 const isId = value => OBJECT_ID_RE.test(String(value || '').trim());
+/** Ghost の base が id・created_by・日時を作るための context（呼んだ人）。 */
+const contextOf = req => ({context: {user: req.user?.id}});
 const validYear = value => Number.isInteger(value) && value >= 2000 && value <= 2100;
 
 function sendError(res, error, message) {
@@ -98,11 +100,7 @@ async function add(req, res) {
         if (existing) {
             return res.status(409).json({errors: [{message: '同じ年度・科目・行事の予算があります（1 つの科目は収入か支出のどちらか一方です）。'}]});
         }
-        const now = new Date();
-        const budget = await models.JichitaiBudget.add(
-            {kind: 'expense', ...input.value, created_at: now, updated_at: now},
-            {context: {user: req.user?.id}}
-        );
+        const budget = await models.JichitaiBudget.add({kind: 'expense', ...input.value}, contextOf(req));
         res.status(201).json({budget: budget.toJSON ? budget.toJSON() : budget});
     } catch (error) {
         sendError(res, error, 'Failed to add jichitai budget.');
@@ -124,10 +122,7 @@ async function edit(req, res) {
         if (existing) {
             return res.status(409).json({errors: [{message: '同じ年度・科目・行事の予算があります（1 つの科目は収入か支出のどちらか一方です）。'}]});
         }
-        const budget = await models.JichitaiBudget.edit(
-            {...input.value, updated_at: new Date()},
-            {id}
-        );
+        const budget = await models.JichitaiBudget.edit(input.value, {id, ...contextOf(req)});
         res.json({budget: budget.toJSON ? budget.toJSON() : budget});
     } catch (error) {
         if (error?.statusCode === 404 || error?.errorType === 'NotFoundError') {
@@ -165,7 +160,7 @@ async function copy(req, res) {
         return invalid(res, {year: '写す年度と写す先の年度が同じです。'});
     }
     try {
-        const count = await models.JichitaiBudget.copyFromYear(fromYear, toYear);
+        const count = await models.JichitaiBudget.copyFromYear(fromYear, toYear, contextOf(req));
         res.json({copied: count});
     } catch (error) {
         if (error?.statusCode === 409 || error?.errorType === 'ConflictError') {

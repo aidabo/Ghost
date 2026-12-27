@@ -26,8 +26,16 @@ describe('Unit: JichitaiAsset（実 DB）', function () {
         const imported = await models.JichitaiAsset.importRows('property', [
             {sort_order: 2, acquired: 'S23年', name: '山車小屋', quantity: '21.28㎡', note: '木造建て'},
             {sort_order: 1, acquired: 'S22年 7月', name: '大人神輿', quantity: '１基', note: ''}
-        ], 'u1');
+        ], {context: {user: 'aaaaaaaaaaaaaaaaaaaaaaaa'}});
         should.equal(imported, 2);
+        // id・created_by・日時は Ghost の base が作る
+        const stored = await database('jichitai_assets').select('id', 'created_by', 'created_at', 'updated_at');
+        stored.forEach((row) => {
+            row.id.should.match(/^[0-9a-f]{24}$/);
+            should.equal(row.created_by, 'aaaaaaaaaaaaaaaaaaaaaaaa');
+            should.exist(row.created_at);
+            should.exist(row.updated_at);
+        });
         await models.JichitaiAsset.importRows('equipment', [{sort_order: 1, acquired: 'H 4年 7月', name: '物置', quantity: '1戸', note: ''}]);
         const rows = await models.JichitaiAsset.list();
         rows.map(row => [row.kind, row.sort_order, row.name]).should.eql([

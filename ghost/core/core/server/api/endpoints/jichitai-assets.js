@@ -20,6 +20,8 @@ const MAX_IMPORT = 500;
 
 const asText = value => (typeof value === 'string' ? value.trim() : (typeof value === 'number' && Number.isFinite(value) ? String(value) : ''));
 const isId = value => OBJECT_ID_RE.test(String(value || '').trim());
+/** Ghost の base が id・created_by・日時を作るための context（呼んだ人）。 */
+const contextOf = req => ({context: {user: req.user?.id}});
 
 /** 'YYYY-MM-DD' で、実在する日か。 */
 function isDate(value) {
@@ -103,11 +105,7 @@ async function add(req, res) {
         return invalid(res, input.details);
     }
     try {
-        const now = new Date();
-        const asset = await models.JichitaiAsset.add(
-            {...input.value, created_by: req.user?.id || null, created_at: now, updated_at: now},
-            {context: {user: req.user?.id}}
-        );
+        const asset = await models.JichitaiAsset.add(input.value, contextOf(req));
         res.status(201).json({asset: asset.toJSON ? asset.toJSON() : asset});
     } catch (error) {
         sendError(res, error, 'Failed to add a jichitai asset.');
@@ -124,7 +122,7 @@ async function edit(req, res) {
         return invalid(res, input.details);
     }
     try {
-        const asset = await models.JichitaiAsset.edit({...input.value, updated_at: new Date()}, {id});
+        const asset = await models.JichitaiAsset.edit(input.value, {id, ...contextOf(req)});
         res.json({asset: asset.toJSON ? asset.toJSON() : asset});
     } catch (error) {
         if (error?.statusCode === 404 || error?.errorType === 'NotFoundError') {
@@ -178,7 +176,7 @@ async function importAssets(req, res) {
         return invalid(res, details);
     }
     try {
-        const imported = await models.JichitaiAsset.importRows(kind, rows, req.user?.id || null);
+        const imported = await models.JichitaiAsset.importRows(kind, rows, contextOf(req));
         res.json({imported: Number(imported) || 0});
     } catch (error) {
         if (error?.statusCode === 409 || error?.errorType === 'ConflictError') {
