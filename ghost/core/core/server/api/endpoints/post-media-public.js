@@ -1,6 +1,7 @@
 /* eslint-disable ghost/ghost-custom/max-api-complexity */
 const errors = require('@tryghost/errors');
 const db = require('../../data/db');
+const {wherePubliclyReadablePost} = require('./utils/public-post');
 const allowedTypes = new Set(['image', 'video', 'audio']);
 // tag は Ghost のタグの slug（イベントのタグは slug が event- で始まる。2026-12-07 の決め）。小文字・数字・ハイフンだけ。
 const TAG_SLUG = /^[a-z0-9-]{1,191}$/;
@@ -22,7 +23,9 @@ module.exports = {
             if (tag && !TAG_SLUG.test(tag)) {
                 throw new errors.ValidationError({message: 'tag must be a tag slug (lowercase letters, digits and hyphens).'});
             }
-            const base = db.knex('post_media as pm').join('posts as p', 'p.id', 'pm.post_id').where('p.type', 'post').where('p.status', 'published').where('p.visibility', 'public').where('p.public_post', true).whereIn('pm.media_type', types);
+            const base = db.knex('post_media as pm').join('posts as p', 'p.id', 'pm.post_id');
+            wherePubliclyReadablePost(base, 'p');
+            base.whereIn('pm.media_type', types);
             if (tag) {
                 // 何番目のタグでもよい。posts_tags を exists で見るので行は重ならない。
                 base.whereExists(function () {

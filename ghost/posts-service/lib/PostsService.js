@@ -277,6 +277,13 @@ class PostsService {
                 {transacting: options.transacting}
             );
         }
+        // 行事の写真グループのタグ（#写真グループ:<id>）は、そのグループに書ける人だけ
+        if (typeof this.models.Tag.assertPhotoGroupTagsAccess === 'function') {
+            await this.models.Tag.assertPhotoGroupTagsAccess(
+                {ids: data.tags.map(tag => tag.id)},
+                {transacting: options.transacting, context: options.context}
+            );
+        }
 
         const postTags = data.tags.reduce((pt, tag) => {
             return pt.concat(postRows.map((post) => {

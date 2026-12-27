@@ -19,7 +19,8 @@ const mobiledocLib = require('../lib/mobiledoc');
 const lexicalLib = require('../lib/lexical');
 const relations = require('./relations');
 const urlUtils = require('../../shared/url-utils');
-const {Tag, assertTagsInGroup, assertPostTagsInGroup} = require('./tag');
+const {Tag, assertTagsInGroup, assertPostTagsInGroup, assertPhotoGroupTagsOnPostSave} = require('./tag');
+const {hasPublicPostFields, PUBLISHING_POST_STATUSES} = require('../lib/public-post');
 const {Newsletter} = require('./newsletter');
 const {BadRequestError} = require('@tryghost/errors');
 const {PostRevisions} = require('@tryghost/post-revisions');
@@ -892,6 +893,31 @@ Post = ghostBookshelf.Model.extend({
             } else if (this.id && options.method !== 'insert' && this.hasChanged('group_id') && (this.previous('group_id') || null) !== postGroupId) {
                 await assertPostTagsInGroup(this.id, postGroupId, options);
             }
+            // 行事の写真グループのタグは、そのグループに書ける人だけ（新しく付くタグ・公開条件が変わる保存）。
+            // 予約（scheduled）は内部の保存で published になるため、公開と同じ扱いで確かめる。
+            const readableByAnyone = post => hasPublicPostFields(post, PUBLISHING_POST_STATUSES);
+            await assertPhotoGroupTagsOnPostSave({
+                postId: this.id || null,
+                refs: tagsToSave ? {
+                    ids: tagsToSave.map(tag => tag.id || tag.tag_id),
+                    slugs: tagsToSave.map(tag => tag.slug),
+                    names: tagsToSave.map(tag => tag.name)
+                } : null,
+                isNew: options.method === 'insert',
+                wasPubliclyReadable: Boolean(this.id) && readableByAnyone({
+                    type: this.previous('type'),
+                    status: this.previous('status'),
+                    visibility: this.previous('visibility'),
+                    public_post: this.previous('public_post')
+                }),
+                isPubliclyReadable: readableByAnyone({
+                    type: this.get('type'),
+                    status: this.get('status'),
+                    visibility: this.get('visibility'),
+                    public_post: this.get('public_post')
+                }),
+                options
+            });
         }
 
         /**
