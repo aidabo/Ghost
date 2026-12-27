@@ -28,15 +28,16 @@ describe('Unit: JichitaiAsset（実 DB）', function () {
             {sort_order: 1, acquired: 'S22年 7月', name: '大人神輿', quantity: '１基', note: ''}
         ], {context: {user: 'aaaaaaaaaaaaaaaaaaaaaaaa'}});
         should.equal(imported, 2);
-        // id・created_by・日時は Ghost の base が作る
+        await models.JichitaiAsset.importRows('equipment', [{sort_order: 1, acquired: 'H 4年 7月', name: '物置', quantity: '1戸', note: ''}], {context: {user: 'aaaaaaaaaaaaaaaaaaaaaaaa'}});
+        // id・created_by・日時は Ghost の base が作る（財産・備品の全部の行で確かめる）
         const stored = await database('jichitai_assets').select('id', 'created_by', 'created_at', 'updated_at');
+        should.equal(stored.length, 3);
         stored.forEach((row) => {
             row.id.should.match(/^[0-9a-f]{24}$/);
             should.equal(row.created_by, 'aaaaaaaaaaaaaaaaaaaaaaaa');
             should.exist(row.created_at);
             should.exist(row.updated_at);
         });
-        await models.JichitaiAsset.importRows('equipment', [{sort_order: 1, acquired: 'H 4年 7月', name: '物置', quantity: '1戸', note: ''}]);
         const rows = await models.JichitaiAsset.list();
         rows.map(row => [row.kind, row.sort_order, row.name]).should.eql([
             ['property', 1, '大人神輿'],
