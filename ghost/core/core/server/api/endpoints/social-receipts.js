@@ -435,6 +435,7 @@ const controller = {
                 let id;
                 try {
                     // id・日時は Ghost の base が作る。ロックの中では同じ接続・同じトランザクションで書く
+                    const createdAt = nowSql();
                     const added = await models.SocialReceipt.add({
                         asset_id: assetId,
                         item_index: itemIndex,
@@ -442,7 +443,12 @@ const controller = {
                         photo_sha256: photoSha,
                         status: 'uploaded',
                         source,
-                        created_by_user_id: userId
+                        created_by_user_id: userId,
+                        // 日時はこの表のほかの書き込み（直す・確定の nowSql＝UTC）とそろえる。
+                        // base に任せると、本番（TZ=Asia/Tokyo）では日本時間の文字列になり 9 時間ずれる。
+                        // id は base が作る（Ghost の決まり）。
+                        created_at: createdAt,
+                        updated_at: createdAt
                     }, {context: {user: userId}, ...(trx ? {transacting: trx} : {})});
                     id = added.id;
                 } catch (insertError) {
