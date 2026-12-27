@@ -2753,6 +2753,44 @@ module.exports = {
         ]
     },
 
+    // 自治会の総会資料（年度ごとの総会 1 件と、その章立て）。役員だけ。公開しない。
+    // 1 年度に 1 件（臨時総会は同じ年度の資料を直して出す。2026-12-27 の決定）。
+    // held_on は 'YYYY-MM-DD'（jichitai_assets の disposed_on と同じく文字）。
+    // migration: 2026-12-26-03-00-00-add-jichitai-general-meetings-tables.js
+    jichitai_general_meetings: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        fiscal_year: {type: 'integer', nullable: false},
+        number: {type: 'integer', nullable: true},
+        title: {type: 'string', maxlength: 191, nullable: false},
+        held_on: {type: 'string', maxlength: 10, nullable: true},
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false},
+        '@@UNIQUE_CONSTRAINTS@@': [
+            ['fiscal_year']
+        ]
+    },
+
+    // 総会資料の章（1 行 = 1 章）。kind: text（文を書く）／ source（監査資料などから取り込む）／ draft（下書き）。
+    // 本文は Ghost の Post（下書き・タグ #総会資料）に持ち、post_id で指す（post_revisions で前の版が残る）。
+    // Post を作る・直す・消すのは front。source_key は 'audit:2025' など取り込み元の印。
+    jichitai_meeting_sections: {
+        id: {type: 'string', maxlength: 24, nullable: false, primary: true},
+        meeting_id: {type: 'string', maxlength: 24, nullable: false, index: true, references: 'jichitai_general_meetings.id', cascadeDelete: true},
+        sort_order: {type: 'integer', nullable: false, defaultTo: 0},
+        title: {type: 'string', maxlength: 191, nullable: false},
+        kind: {type: 'string', maxlength: 20, nullable: false, validations: {isIn: [['text', 'source', 'draft']]}},
+        department: {type: 'string', maxlength: 40, nullable: true},
+        status: {type: 'string', maxlength: 20, nullable: false, defaultTo: 'draft', validations: {isIn: [['draft', 'ready']]}},
+        post_id: {type: 'string', maxlength: 24, nullable: true, index: true},
+        source_key: {type: 'string', maxlength: 191, nullable: true},
+        source_file: {type: 'string', maxlength: 191, nullable: true},
+        imported_at: {type: 'dateTime', nullable: true},
+        created_by: {type: 'string', maxlength: 24, nullable: true},
+        created_at: {type: 'dateTime', nullable: false},
+        updated_at: {type: 'dateTime', nullable: false}
+    },
+
     // 自治会の清掃の当番（docs/planning/jichitai-budget-cleaning-plan.md）。
     // 日付 × 班 で 1 行。年間予定（jichitai_schedule_entries）の「自治会館清掃」とは別に持つ
     // （予定は住民向けの日付、当番は役員の割り当て）。氏名・連絡先は持たない（班の名前だけ）。公開しない。
