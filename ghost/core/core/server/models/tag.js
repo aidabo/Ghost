@@ -9,8 +9,31 @@ const messages = {
     groupLocked: 'The group of a tag cannot be changed after posts, pages or albums use the tag.',
     groupNoPermission: 'You do not have permission to set this group on a tag.',
     tagOutsideGroup: 'The event tag {slug} belongs to a group. Only posts and pages of that group can use it.',
-    groupPublic: 'A tag cannot belong to a public group. Posts of a public group are public, so the event would be public.'
+    groupPublic: 'A tag cannot belong to a public group. Posts of a public group are public, so the event would be public.',
+    photoGroupNoPermission: 'You do not have permission to use the photo group {groupId} tag.'
 };
+
+const PHOTO_GROUP_TAG_RE = /^#写真グループ[:：]\s*([0-9a-f]{24})$/i;
+
+/** タグ名が行事の写真グループ（#写真グループ:<id>）を指すならそのグループ id（無ければ null） */
+function photoGroupIdOfTagName(name) {
+    const match = PHOTO_GROUP_TAG_RE.exec(String(name || '').trim());
+    return match ? match[1].toLowerCase() : null;
+}
+
+/** 写真グループのタグを付けるには、そのグループに書けること（canAccessGroup の write） */
+async function checkPhotoGroupWrite(groupId, options) {
+    const userId = options.context && options.context.user;
+    if (!userId) {
+        return;
+    }
+    const group = await ghostBookshelf.model('SocialGroup').findOne({id: groupId}, options.transacting ? {transacting: options.transacting} : {});
+    // @ts-ignore
+    const allowed = group && await ghostBookshelf.model('SocialGroup').canAccessGroup(group, userId, 'write', options);
+    if (!allowed) {
+        throw new errors.NoPermissionError({message: tpl(messages.photoGroupNoPermission, {groupId})});
+    }
+}
 
 /**
  * tags.group_id を返してよい読み手: ログインしたスタッフ（context.user）・内部・Admin API の鍵。
@@ -201,6 +224,12 @@ Tag = ghostBookshelf.Model.extend({
         // name: #later slug: hash-later
         if (/^#/.test(newTag.get('name'))) {
             this.set('visibility', 'internal');
+        }
+
+        // 写真グループのタグは、そのグループに書ける人だけ（新しく作る・名前を変えるとき）
+        const photoGroupId = photoGroupIdOfTagName(this.get('name'));
+        if (photoGroupId && (this.isNew() || this.hasChanged('name')) && options.context && options.context.user && !options.context.internal) {
+            await checkPhotoGroupWrite(photoGroupId, options);
         }
 
         if (this.hasChanged('slug') || (!this.get('slug') && this.get('name'))) {
@@ -395,13 +424,60 @@ async function assertTagsOnPosts(tagIds, postIds, options = {}) {
     }
 }
 
+/**
+ * 行事の写真グループのタグ（#写真グループ:<id>）を付けるには、そのグループに書けること。
+ * グループに書けない人（Author 等）がこのタグを公開 Post に付けると、その公開グループの
+ * 共有前の写真が匿名で読めてしまう（social-gallery-group-public.js）。
+ * ログインしたスタッフの保存だけで確かめる（内部・取り込み・移行・API 鍵の保存は通す）。
+ * @param {{ids?: string[], slugs?: string[], names?: string[]}} refs
+ */
+async function assertPhotoGroupTagsAccess(refs = {}, options = {}) {
+    if (options.importing || options.migrating || (options.context && options.context.internal)) {
+        return;
+    }
+    if (!(options.context && options.context.user)) {
+        return;
+    }
+    const ids = (refs.ids || []).filter(Boolean);
+    const slugs = (refs.slugs || []).filter(Boolean);
+    const names = [...(refs.names || []).filter(Boolean)];
+    if (!ids.length && !slugs.length && !names.length) {
+        return;
+    }
+    const knex = options.transacting || ghostBookshelf.knex;
+    const rows = await knex('tags').select('name').where((qb) => {
+        if (ids.length) {
+            qb.orWhereIn('tags.id', ids);
+        }
+        if (slugs.length) {
+            qb.orWhereIn('tags.slug', slugs);
+        }
+        if (names.length) {
+            qb.orWhereIn('tags.name', names);
+        }
+    });
+    const groupIds = new Set();
+    for (const name of [...names, ...rows.map(row => row.name)]) {
+        const groupId = photoGroupIdOfTagName(name);
+        if (groupId) {
+            groupIds.add(groupId);
+        }
+    }
+    for (const groupId of groupIds) {
+        await checkPhotoGroupWrite(groupId, options);
+    }
+}
+
 // PostsService（別のパッケージ）は models を受け取るので、モデルからも呼べるようにする
 Tag.assertTagsOnPosts = assertTagsOnPosts;
+Tag.assertPhotoGroupTagsAccess = assertPhotoGroupTagsAccess;
 
 module.exports = {
     Tag: ghostBookshelf.model('Tag', Tag),
     Tags: ghostBookshelf.collection('Tags', Tags),
     assertTagsInGroup,
     assertPostTagsInGroup,
-    assertTagsOnPosts
+    assertTagsOnPosts,
+    assertPhotoGroupTagsAccess,
+    photoGroupIdOfTagName
 };

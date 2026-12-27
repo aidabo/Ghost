@@ -210,7 +210,7 @@ describe('Social Gallery group (public) Content API', function () {
     it('行事の写真グループ（#写真グループ:<id>）は、公開済み Post に付いていれば Post に添付していない画像も返す', async function () {
         const groupId = await createGroup({name: `g-${ObjectId().toHexString()}`});
         const draftOnlyGroupId = await createGroup({name: `g-${ObjectId().toHexString()}`});
-        const photoId = await createAsset({groupId});
+        const photoId = await createAsset({groupId, createdAt: new Date('2026-11-01T00:00:00Z')});
         const otherPhotoId = await createAsset({groupId, createdAt: new Date('2026-11-05T00:00:00Z')});
         await createAsset({groupId: draftOnlyGroupId, name: 'draft-only.jpg'});
 
@@ -229,6 +229,24 @@ describe('Social Gallery group (public) Content API', function () {
         const draftTagId = await createPhotoGroupTag(draftOnlyGroupId, {colon: '：'});
         await attachTag(await createPost({groupId: null, status: 'draft'}), draftTagId);
         (await fetchGallery(draftOnlyGroupId)).body.socialgallerypublic.should.have.length(0);
+    });
+
+    it('タグの付いた公開 Post を下書き・会員限定・非公開扱いにすると、そのグループの写真は返らなくなる', async function () {
+        const groupId = await createGroup({name: `g-${ObjectId().toHexString()}`});
+        const photoId = await createAsset({groupId});
+        const tagId = await createPhotoGroupTag(groupId);
+        const postId = await createPost({groupId: null});
+        await attachTag(postId, tagId);
+        (await fetchGallery(groupId)).body.socialgallerypublic.map(row => row.id).should.eql([photoId]);
+
+        await testUtils.knex('posts').where('id', postId).update({status: 'draft'});
+        (await fetchGallery(groupId)).body.socialgallerypublic.should.have.length(0);
+
+        await testUtils.knex('posts').where('id', postId).update({status: 'published', visibility: 'members'});
+        (await fetchGallery(groupId)).body.socialgallerypublic.should.have.length(0);
+
+        await testUtils.knex('posts').where('id', postId).update({visibility: 'public', public_post: false});
+        (await fetchGallery(groupId)).body.socialgallerypublic.should.have.length(0);
     });
 
     it('全角コロンの #写真グループ：<id> タグでも、公開済み Post に付いていれば返す', async function () {

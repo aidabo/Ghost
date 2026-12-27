@@ -19,7 +19,7 @@ const mobiledocLib = require('../lib/mobiledoc');
 const lexicalLib = require('../lib/lexical');
 const relations = require('./relations');
 const urlUtils = require('../../shared/url-utils');
-const {Tag, assertTagsInGroup, assertPostTagsInGroup} = require('./tag');
+const {Tag, assertTagsInGroup, assertPostTagsInGroup, assertPhotoGroupTagsAccess} = require('./tag');
 const {Newsletter} = require('./newsletter');
 const {BadRequestError} = require('@tryghost/errors');
 const {PostRevisions} = require('@tryghost/post-revisions');
@@ -889,6 +889,12 @@ Post = ghostBookshelf.Model.extend({
                     slugs: tagsToSave.map(tag => tag.slug),
                     names: tagsToSave.map(tag => tag.name)
                 }, postGroupId, options);
+                // 行事の写真グループのタグは、そのグループに書ける人だけ
+                await assertPhotoGroupTagsAccess({
+                    ids: tagsToSave.map(tag => tag.id || tag.tag_id),
+                    slugs: tagsToSave.map(tag => tag.slug),
+                    names: tagsToSave.map(tag => tag.name)
+                }, options);
             } else if (this.id && options.method !== 'insert' && this.hasChanged('group_id') && (this.previous('group_id') || null) !== postGroupId) {
                 await assertPostTagsInGroup(this.id, postGroupId, options);
             }

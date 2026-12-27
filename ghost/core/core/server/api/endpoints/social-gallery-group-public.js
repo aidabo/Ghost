@@ -1,13 +1,14 @@
 /* eslint-disable ghost/ghost-custom/max-api-complexity */
 const errors = require('@tryghost/errors');
 const db = require('../../data/db');
+const {wherePubliclyReadablePost} = require('./utils/public-post');
 
 // 行事の写真（読者面の公開の口）。
 //
 // 自治会の読者面は、行事の Post に付けた内部タグ `#写真グループ:<id>` から
 // グループの id を引き、そのグループの写真を**ログインなしで**読む。
 // グループ名は改名できて鍵にできないので、**id だけ**を受ける
-// （docs/planning/jichitai-tenant-plan.md 5.1）。
+// （docs/planning/jichikai-tenant-plan.md 5.1）。
 //
 // 返すのは許可した列だけ（URL・サムネイル・名前・created_at）。
 // 上げた人の id・メール・置き場所（storage_key）は返さない。
@@ -18,7 +19,9 @@ const db = require('../../data/db');
 //   添付され、post_media に載っている画像（simple screen・/panel・/editor のグループ記事）
 // - このグループが行事の写真グループ（`#写真グループ:<group_id>`）として、公開済み Post に
 //   付いている場合のそのグループの画像（行事の写真は Post 本文に埋め込まず、タグでグループを
-//   結ぶ。docs/planning/jichikai-tenant-plan.md 5.1）
+//   結ぶ。docs/planning/jichikai-tenant-plan.md 5.1）。タグを付けられるのはそのグループに
+//   書ける人だけ（models/tag.js の assertPhotoGroupTagsAccess）。タグの付いた Post が公開されて
+//   いる間は、後からそのグループに上げた画像も共有済みとして返る（行事ごとに専用グループを作る運用）
 // 下書き・会員限定・unpublish、まだ Post に添付していない画像は読者面に出さない。
 //
 // 注意: Content API は応答をキャッシュするので、グループを非公開に変えても
@@ -43,23 +46,19 @@ const findPublicGroup = async (groupId) => db.knex('social_groups')
 // （ここを増やすと、写真のつもりのグループから他のファイルが匿名で外に出る）。
 // 同じグループ id でも、持ち主が user の行（個人の gallery）は返さない。
 //
-// 公開済みの公開 Post の条件は post-media-public.js と同じ（読者面に出る記事だけ）。
-const wherePublishedPublicPost = query => query
-    .where('p.type', 'post')
-    .andWhere('p.status', 'published')
-    .andWhere('p.visibility', 'public')
-    .andWhere('p.public_post', true);
+// 公開済みの公開 Post の条件は post-media-public.js と同じ（utils/public-post.js の共通の判定）。
+const wherePublishedPublicPost = query => wherePubliclyReadablePost(query, 'p');
 
 // このグループの公開済み Post に添付され、post_media に載っている画像。
 // post_media.media_id が無い行（URL だけ一致した行）もあるので storage_url でも見る。
-const sharedByGroupPost = groupId => db.knex('post_media as pm')
-    .join('posts as p', 'p.id', 'pm.post_id')
-    .where(function () {
-        wherePublishedPublicPost(this);
-    })
-    .andWhere('p.group_id', groupId)
-    .whereRaw('(pm.media_id = sma.id OR pm.source_url = sma.storage_url)')
-    .select(db.knex.raw('1'));
+const sharedByGroupPost = (groupId) => {
+    const query = db.knex('post_media as pm').join('posts as p', 'p.id', 'pm.post_id');
+    wherePublishedPublicPost(query);
+    return query
+        .andWhere('p.group_id', groupId)
+        .whereRaw('(pm.media_id = sma.id OR pm.source_url = sma.storage_url)')
+        .select(db.knex.raw('1'));
+};
 
 // このグループを行事の写真グループとして指すタグの id。
 // Host の parsePhotoGroupId と同じく、全角コロン・前後の空白・大文字の id も受ける。
@@ -80,13 +79,11 @@ const isPhotoGroupShared = async (tagIds) => {
     if (tagIds.length === 0) {
         return false;
     }
-    const row = await db.knex('posts_tags as pt')
+    const query = db.knex('posts_tags as pt')
         .join('posts as p', 'p.id', 'pt.post_id')
-        .whereIn('pt.tag_id', tagIds)
-        .where(function () {
-            wherePublishedPublicPost(this);
-        })
-        .first('p.id');
+        .whereIn('pt.tag_id', tagIds);
+    wherePublishedPublicPost(query);
+    const row = await query.first('p.id');
     return Boolean(row);
 };
 
