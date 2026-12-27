@@ -1,13 +1,11 @@
 // 会費の入金（銀行への入金。計画 5.3）。
 // 回ごとに複数行（同じ回に分けて振り込むことがある）。手数料は引いて集金の合計と突き合わせる。
-const ObjectId = require('bson-objectid').default;
 const ghostBookshelf = require('./base');
 
 const JichitaiDeposit = ghostBookshelf.Model.extend({
     tableName: 'jichitai_deposits',
     defaults() {
         return {
-            id: ObjectId().toHexString(),
             amount: 0,
             fee: 0,
             memo: ''

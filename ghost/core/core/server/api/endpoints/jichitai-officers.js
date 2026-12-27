@@ -14,6 +14,8 @@
 // 設計: docs/planning/jichitai-tenant-plan.md 4.1・4.2・13.5・未決 21。
 const logging = require('@tryghost/logging');
 const models = require('../../models');
+/** Ghost の base が id・created_by・日時を作るための context（呼んだ人）。 */
+const contextOf = req => ({context: {user: req.user?.id}});
 const membersService = require('../../services/members');
 
 const OBJECT_ID_RE = /^[0-9a-f]{24}$/i;
@@ -145,12 +147,7 @@ async function add(req, res) {
         return res.status(400).json({errors: [{message: '入力を確かめてください。', details: input.errors}]});
     }
     try {
-        const now = new Date();
-        const officer = await models.JichitaiOfficer.add({
-            ...input.value,
-            created_at: now,
-            updated_at: now
-        });
+        const officer = await models.JichitaiOfficer.add(input.value, contextOf(req));
         res.status(201).json({officer: normalizeDeskRow(jsonOf(officer))});
     } catch (error) {
         sendError(res, error, 'Failed to add jichitai officer.');
@@ -169,10 +166,7 @@ async function edit(req, res) {
     }
     try {
         // 事前の findOne はしない（その間に行が消される競合を作らない）。無ければ model の edit が 404 を投げる。
-        const officer = await models.JichitaiOfficer.edit({
-            ...input.value,
-            updated_at: new Date()
-        }, {id});
+        const officer = await models.JichitaiOfficer.edit(input.value, {id, ...contextOf(req)});
         res.json({officer: normalizeDeskRow(jsonOf(officer))});
     } catch (error) {
         if (error?.statusCode === 404 || error?.errorType === 'NotFoundError') {

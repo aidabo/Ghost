@@ -5,7 +5,6 @@
 // - 読者面（会員セッションあり）: tel_consent（本人の同意）がある行だけ電話を返す
 // - 机（staff セッション）: 名簿の管理用に全部（電話・同意・メモ）を返す
 // メモ（note）は読者面には返さない（4.1・4.2・13.5・未決 21）。
-const ObjectId = require('bson-objectid').default;
 const ghostBookshelf = require('./base');
 
 const JichitaiOfficer = ghostBookshelf.Model.extend({
@@ -13,7 +12,6 @@ const JichitaiOfficer = ghostBookshelf.Model.extend({
 
     defaults() {
         return {
-            id: ObjectId().toHexString(),
             role: '',
             tel: '',
             tel_consent: false,

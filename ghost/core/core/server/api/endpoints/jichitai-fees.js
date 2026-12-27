@@ -20,6 +20,8 @@ const METHODS = ['cash', 'transfer'];
 
 const asText = value => (typeof value === 'string' ? value.trim() : '');
 const isId = value => OBJECT_ID_RE.test(String(value || '').trim());
+/** Ghost の base が id・created_by・日時を作るための context（呼んだ人）。 */
+const contextOf = req => ({context: {user: req.user?.id}});
 
 /** 'YYYY-MM-DD' を UTC の 0 時にする（形が違う・ありえない日付は null）。 */
 function dateOnly(value) {
@@ -153,8 +155,7 @@ async function householdAdd(req, res) {
         return invalid(res, {name: '世帯の名前は 191 文字までです。'});
     }
     try {
-        const now = new Date();
-        const household = await models.JichitaiHousehold.add({name, created_at: now, updated_at: now});
+        const household = await models.JichitaiHousehold.add({name}, contextOf(req));
         res.status(201).json({household: household.toJSON ? household.toJSON() : household});
     } catch (error) {
         if (error?.code === 'ER_DUP_ENTRY' || String(error?.message || '').includes('UNIQUE constraint failed')) {
@@ -177,7 +178,7 @@ async function householdEdit(req, res) {
         return invalid(res, {name: '世帯の名前は 191 文字までです。'});
     }
     try {
-        const household = await models.JichitaiHousehold.edit({name, updated_at: new Date()}, {id});
+        const household = await models.JichitaiHousehold.edit({name}, {id, ...contextOf(req)});
         res.json({household: household.toJSON ? household.toJSON() : household});
     } catch (error) {
         if (error?.statusCode === 404 || error?.errorType === 'NotFoundError') {
@@ -258,7 +259,7 @@ async function memberHouseholdSet(req, res) {
         if (!household) {
             return res.status(404).json({errors: [{message: '世帯が見つかりません。'}]});
         }
-        const link = await models.JichitaiMemberHousehold.setForMember(memberId, householdId);
+        const link = await models.JichitaiMemberHousehold.setForMember(memberId, householdId, contextOf(req));
         res.json({member_household: link});
     } catch (error) {
         sendError(res, error, 'Failed to link jichitai member household.');
@@ -284,15 +285,10 @@ async function roundAdd(req, res) {
         return invalid(res, input.details);
     }
     try {
-        const now = new Date();
         // `created_by` はベースモデル（events プラグイン）が options.context.user から入れる。
         // **context を渡さないと、この列は行の id になってしまう**（contextUser が this.get('id') に落ちるため。
         // 2026-12-01 に手元の Ghost で確認）。データ側で created_by を指定しても上書きされる。
-        const round = await models.JichitaiFeeRound.add({
-            ...input.value,
-            created_at: now,
-            updated_at: now
-        }, {context: {user: req.user?.id}});
+        const round = await models.JichitaiFeeRound.add(input.value, contextOf(req));
         res.status(201).json({round: round.toJSON ? round.toJSON() : round});
     } catch (error) {
         if (error?.code === 'ER_DUP_ENTRY' || String(error?.message || '').includes('UNIQUE constraint failed')) {
@@ -312,7 +308,7 @@ async function roundEdit(req, res) {
         return invalid(res, input.details);
     }
     try {
-        const round = await models.JichitaiFeeRound.edit({...input.value, updated_at: new Date()}, {id});
+        const round = await models.JichitaiFeeRound.edit(input.value, {id, ...contextOf(req)});
         res.json({round: round.toJSON ? round.toJSON() : round});
     } catch (error) {
         if (error?.statusCode === 404 || error?.errorType === 'NotFoundError') {
@@ -352,15 +348,12 @@ async function paymentAdd(req, res) {
         if (!household) {
             return res.status(404).json({errors: [{message: '世帯が見つかりません。'}]});
         }
-        const now = new Date();
         const payment = await models.JichitaiFeePayment.add({
             ...input.value,
             status: 'draft',
             created_by_kind: 'staff',
-            created_by_id: req.user?.id || null,
-            created_at: now,
-            updated_at: now
-        });
+            created_by_id: req.user?.id || null
+        }, contextOf(req));
         res.status(201).json({payment: payment.toJSON ? payment.toJSON() : payment});
     } catch (error) {
         sendError(res, error, 'Failed to add jichitai fee payment.');
@@ -446,7 +439,7 @@ async function paymentReverse(req, res) {
         const payment = await models.JichitaiFeePayment.reverse(id, {
             byKind: 'staff',
             byId: req.user?.id || null
-        });
+        }, contextOf(req));
         res.status(201).json({payment});
     } catch (error) {
         if (error?.statusCode === 404 || error?.errorType === 'NotFoundError') {

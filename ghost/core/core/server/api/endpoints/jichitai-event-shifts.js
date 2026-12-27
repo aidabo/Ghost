@@ -18,6 +18,8 @@ const MAX_ASSIGNEES = 10;
 
 const asText = value => (typeof value === 'string' ? value.trim() : '');
 const isId = value => OBJECT_ID_RE.test(String(value || '').trim());
+/** Ghost の base が id・created_by・日時を作るための context（呼んだ人）。 */
+const contextOf = req => ({context: {user: req.user?.id}});
 
 function dateOnly(value) {
     const text = asText(value);
@@ -139,8 +141,7 @@ async function add(req, res) {
         if (!post) {
             return notFound(res, 'Event not found.');
         }
-        const now = new Date();
-        const shift = await models.JichitaiEventShift.add({...input.value, event_post_id: postId, created_at: now, updated_at: now});
+        const shift = await models.JichitaiEventShift.add({...input.value, event_post_id: postId}, contextOf(req));
         res.status(201).json({shift: shift.toJSON ? shift.toJSON() : shift});
     } catch (error) {
         sendError(res, error, 'Failed to add jichitai event shift.');
@@ -162,7 +163,7 @@ async function edit(req, res) {
         if (!existing) {
             return notFound(res, 'Shift not found.');
         }
-        const shift = await models.JichitaiEventShift.edit({...input.value, updated_at: new Date()}, {id});
+        const shift = await models.JichitaiEventShift.edit(input.value, {id, ...contextOf(req)});
         res.json({shift: shift.toJSON ? shift.toJSON() : shift});
     } catch (error) {
         sendError(res, error, 'Failed to edit jichitai event shift.');

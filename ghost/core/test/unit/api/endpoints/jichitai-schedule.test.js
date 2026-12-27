@@ -193,7 +193,7 @@ describe('Unit: jichitai-schedule', function () {
             const res = fakeRes();
             await schedule.attendanceSet({params: {post_id: ID, officer_id: ID}, body: {status: 'proxy'}}, res);
             should.equal(res.statusCode, 200);
-            should.deepEqual(models.JichitaiMeetingAttendance.setFor.args[0], [ID, ID, 'proxy']);
+            should.deepEqual(models.JichitaiMeetingAttendance.setFor.args[0].slice(0, 3), [ID, ID, 'proxy']);
             should.equal(Array.isArray(res.body.attendance), true);
         });
     });

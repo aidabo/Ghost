@@ -6,10 +6,7 @@
 // - 前年度から写す: 月日はそのまま・年だけ足す（写す先に 1 行でもあれば 409。2 回押して倍になるのを防ぐ）
 //   うるう日（2/29）は、写す先がうるう年でなければ 2/28 に寄せる（同じ班の 2/28 がすでにあれば 2/29 は写さない）
 const errors = require('@tryghost/errors');
-const ObjectId = require('bson-objectid').default;
 const ghostBookshelf = require('./base');
-
-const withId = () => ({id: ObjectId().toHexString()});
 
 /**
  * 'YYYY-MM-DD' の年だけ足す（月日はそのまま）。清掃の当番を前年度から写すのに使う（純粋関数）。
@@ -74,7 +71,7 @@ function planCopyRows(rows, offset) {
 const JichitaiCleaningDuty = ghostBookshelf.Model.extend({
     tableName: 'jichitai_cleaning_duties',
     defaults() {
-        return {...withId(), note: ''};
+        return {note: ''};
     }
 }, {
     permittedAttributes: [
@@ -106,7 +103,7 @@ const JichitaiCleaningDuty = ghostBookshelf.Model.extend({
      * うるう日の寄せなどで同じ (日付, 班) が 2 行になるときは先の 1 行だけを写す（planCopyRows）。
      * @returns {Promise<{copied: number, skipped: number}>} copied=写した行、skipped=写さなかった行
      */
-    async copyFromYear(fromYear, toYear) {
+    async copyFromYear(fromYear, toYear, options = {}) {
         const existing = await ghostBookshelf.knex('jichitai_cleaning_duties').where('fiscal_year', toYear).first();
         if (existing) {
             throw new errors.ConflictError({message: `${toYear}年度にはもう当番があります（写す前に消してください）。`});
@@ -122,18 +119,18 @@ const JichitaiCleaningDuty = ghostBookshelf.Model.extend({
         if (copied.length === 0) {
             return {copied: 0, skipped};
         }
-        const now = new Date();
         try {
-            await ghostBookshelf.knex('jichitai_cleaning_duties').insert(copied.map(row => ({
-                id: ObjectId().toHexString(),
-                fiscal_year: toYear,
-                date: row.date,
-                band_name: row.band_name,
-                note: row.note,
-                created_by: null,
-                created_at: now,
-                updated_at: now
-            })));
+            // 1 行ずつ Model.add（id・created_by・日時は Ghost の base が作る）。全部入るか、何も入らないかにする
+            await ghostBookshelf.knex.transaction(async (trx) => {
+                for (const row of copied) {
+                    await this.add({
+                        fiscal_year: toYear,
+                        date: row.date,
+                        band_name: row.band_name,
+                        note: row.note
+                    }, {...options, transacting: trx});
+                }
+            });
         } catch (error) {
             // 年度の行が空でも、日付の年がずれた行と (date, band_name) が当たることがある（UNIQUE は年度をまたぐ）
             if (isDuplicateKey(error)) {
