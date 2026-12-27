@@ -302,6 +302,15 @@ describe('Social receipts endpoint', function () {
             assert.deepEqual(rows.map(row => row.id), [withHash.id]);
         });
 
+        it('同じ asset の別の明細に同じハッシュがあっても、ハッシュの無い明細には埋める', async function () {
+            const item0 = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP}]}));
+            await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, item_index: 1, photo_sha256: HASH}]}));
+            const again = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, photo_sha256: HASH}]}));
+            assert.equal(again.id, item0.id);
+            assert.equal(again.photo_sha256, HASH);
+            assert.equal((await database('social_receipts').where({id: item0.id}).first()).photo_sha256, HASH);
+        });
+
         it('browse: photo_sha256 で絞る・形が違えば断る', async function () {
             const added = await api.add.query(staff(USER, {socialreceipts: [{asset_id: GROUP_PROJECT_ASSET_NO_GROUP, photo_sha256: HASH}]}));
             const found = await api.browse.query(staff(USER, {}, {photo_sha256: HASH}));

@@ -387,16 +387,25 @@ const controller = {
             const existing = await knex(TABLE).where({asset_id: assetId, item_index: itemIndex}).first();
             if (existing) {
                 // ハッシュの無い既存の行（移行前・ハッシュなしで作った行）には、同じ asset なので埋めておく。
-                // ただし同じ写真の別の行がもうあるなら埋めない（同じハッシュの行を 2 つにしない。
-                // この行は前からある行なので、そのまま返す）。
+                // ただし**別の asset**（または asset を消した行）に同じ写真の行がもうあるなら埋めない
+                // （同じ写真を 2 行にしない。同じ asset の別の明細＝item_index 違いは同じハッシュでよい）。
+                // 確かめと書き込みを 1 つの UPDATE にして、同時に走っても両方が確かめを通らないようにする
+                // （MySQL は同じ表を UPDATE の副問い合わせに直接書けないので、派生表で包む）。
                 if (photoSha && !existing.photo_sha256) {
-                    const otherRow = await knex(TABLE)
-                        .where({photo_sha256: photoSha})
-                        .whereNot('id', existing.id)
-                        .first();
-                    if (!otherRow) {
-                        const updatedAt = nowSql();
-                        await knex(TABLE).where({id: existing.id}).update({photo_sha256: photoSha, updated_at: updatedAt});
+                    const updatedAt = nowSql();
+                    const changed = await knex(TABLE)
+                        .where({id: existing.id})
+                        .whereNull('photo_sha256')
+                        .whereNotExists(function () {
+                            this.select('*').from(function () {
+                                this.select('id').from(TABLE)
+                                    .where({photo_sha256: photoSha})
+                                    .where(qb => qb.whereNot('asset_id', assetId).orWhereNull('asset_id'))
+                                    .as('same_photo');
+                            });
+                        })
+                        .update({photo_sha256: photoSha, updated_at: updatedAt});
+                    if (changed) {
                         existing.photo_sha256 = photoSha;
                         existing.updated_at = updatedAt;
                     }
