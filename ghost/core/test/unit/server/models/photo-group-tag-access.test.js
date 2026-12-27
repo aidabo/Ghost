@@ -4,6 +4,7 @@ const errors = require('@tryghost/errors');
 const models = require('../../../../core/server/models');
 const ghostBookshelf = require('../../../../core/server/models/base');
 const {assertPhotoGroupTagsAccess, assertPhotoGroupTagsOnPostSave, photoGroupIdOfTagName} = require('../../../../core/server/models/tag');
+const {hasPublicPostFields, PUBLISHING_POST_STATUSES} = require('../../../../core/server/lib/public-post');
 
 // 行事の写真グループのタグ（#写真グループ:<id>、Ghost PR #228）。
 // このタグを付けた Post が公開されていると、その公開グループの写真が匿名の読者面に返る。
@@ -46,6 +47,15 @@ describe('Unit: photo group tag access', function () {
         knex.calls = calls;
         return knex;
     }
+
+    it('treats scheduled posts with the public fields as publishing for the tag check', function () {
+        const state = status => ({type: 'post', status, visibility: 'public', public_post: true});
+        assert.equal(hasPublicPostFields(state('scheduled'), PUBLISHING_POST_STATUSES), true);
+        assert.equal(hasPublicPostFields(state('published'), PUBLISHING_POST_STATUSES), true);
+        assert.equal(hasPublicPostFields(state('draft'), PUBLISHING_POST_STATUSES), false);
+        assert.equal(hasPublicPostFields({...state('published'), visibility: 'members'}, PUBLISHING_POST_STATUSES), false);
+        assert.equal(hasPublicPostFields({...state('published'), public_post: false}, PUBLISHING_POST_STATUSES), false);
+    });
 
     it('parses photo group tag names (half/full-width colon, spaces, uppercase id)', function () {
         assert.equal(photoGroupIdOfTagName(`#写真グループ:${GROUP_A}`), GROUP_A);

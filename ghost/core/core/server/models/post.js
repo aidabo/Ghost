@@ -20,6 +20,7 @@ const lexicalLib = require('../lib/lexical');
 const relations = require('./relations');
 const urlUtils = require('../../shared/url-utils');
 const {Tag, assertTagsInGroup, assertPostTagsInGroup, assertPhotoGroupTagsOnPostSave} = require('./tag');
+const {hasPublicPostFields, PUBLISHING_POST_STATUSES} = require('../lib/public-post');
 const {Newsletter} = require('./newsletter');
 const {BadRequestError} = require('@tryghost/errors');
 const {PostRevisions} = require('@tryghost/post-revisions');
@@ -892,8 +893,9 @@ Post = ghostBookshelf.Model.extend({
             } else if (this.id && options.method !== 'insert' && this.hasChanged('group_id') && (this.previous('group_id') || null) !== postGroupId) {
                 await assertPostTagsInGroup(this.id, postGroupId, options);
             }
-            // 行事の写真グループのタグは、そのグループに書ける人だけ（新しく付くタグ・公開条件が変わる保存）
-            const readableByAnyone = post => Boolean(post && post.type === 'post' && post.status === 'published' && post.visibility === 'public' && post.public_post === true);
+            // 行事の写真グループのタグは、そのグループに書ける人だけ（新しく付くタグ・公開条件が変わる保存）。
+            // 予約（scheduled）は内部の保存で published になるため、公開と同じ扱いで確かめる。
+            const readableByAnyone = post => hasPublicPostFields(post, PUBLISHING_POST_STATUSES);
             await assertPhotoGroupTagsOnPostSave({
                 postId: this.id || null,
                 refs: tagsToSave ? {
@@ -901,7 +903,7 @@ Post = ghostBookshelf.Model.extend({
                     slugs: tagsToSave.map(tag => tag.slug),
                     names: tagsToSave.map(tag => tag.name)
                 } : null,
-                isNew: !this.id,
+                isNew: options.method === 'insert',
                 wasPubliclyReadable: Boolean(this.id) && readableByAnyone({
                     type: this.previous('type'),
                     status: this.previous('status'),
