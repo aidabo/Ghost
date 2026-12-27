@@ -67,6 +67,19 @@ describe('Unit: JichitaiGeneralMeeting / JichitaiMeetingSection（実 DB）', fu
             .should.be.rejectedWith(/UNIQUE constraint failed/);
     });
 
+    it('追加すると id・created_by・日時は Ghost の base が作る', async function () {
+        const user = 'e'.repeat(24);
+        const meeting = await models.JichitaiGeneralMeeting.add({fiscal_year: 2099, title: '第1回 テスト総会'}, {context: {user}});
+        meeting.id.should.match(/^[0-9a-f]{24}$/);
+        should.equal(meeting.get('created_by'), user);
+        should.equal(meeting.get('created_at') instanceof Date, true);
+        const section = await models.JichitaiMeetingSection.add({meeting_id: meeting.id, title: '事業報告', kind: 'text'}, {context: {user}});
+        section.id.should.match(/^[0-9a-f]{24}$/);
+        should.equal(section.get('created_by'), user);
+        should.equal(section.get('status'), 'draft');
+        await models.JichitaiGeneralMeeting.destroyWithSections(meeting.id);
+    });
+
     it('総会を消すと章も消す。無い総会は false', async function () {
         should.equal(await models.JichitaiGeneralMeeting.destroyWithSections(M2), true);
         (await models.JichitaiMeetingSection.listFor(M2)).length.should.equal(0);

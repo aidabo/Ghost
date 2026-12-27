@@ -100,7 +100,10 @@ describe('Unit: jichitai-general-meetings', function () {
         res = fakeRes();
         await meetings.add({body: {fiscal_year: 2099, title: '第1回 テスト総会'}, user: {id: 'u1'}}, res);
         should.equal(res.statusCode, 201);
-        should.equal(res.body.meeting.created_by, 'u1');
+        // id・created_by・日時は Ghost の base が作る（口は渡さず、context の人だけ渡す）
+        const [data, options] = models.JichitaiGeneralMeeting.add.firstCall.args;
+        data.should.eql({fiscal_year: 2099, number: null, title: '第1回 テスト総会', held_on: null});
+        options.should.eql({context: {user: 'u1'}});
 
         res = fakeRes();
         await meetings.add({body: {title: ''}}, res);
@@ -164,6 +167,10 @@ describe('Unit: jichitai-general-meetings', function () {
         should.equal(section.meeting_id, ID);
         should.equal(section.post_id, 'd'.repeat(24));
         should.equal(section.imported_at instanceof Date, true);
+        const [sectionData, sectionOptions] = models.JichitaiMeetingSection.add.firstCall.args;
+        should.equal(sectionData.id, undefined);
+        should.equal(sectionData.created_by, undefined);
+        sectionOptions.should.eql({context: {user: 'u1'}});
 
         res = fakeRes();
         await meetings.sectionAdd({params: {id: ID}, body: {title: '事業報告', kind: 'text', sort_order: 1}}, res);

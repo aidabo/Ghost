@@ -27,6 +27,8 @@ const asText = value => (typeof value === 'string' ? value.trim() : (typeof valu
 const isId = value => OBJECT_ID_RE.test(String(value || '').trim());
 const isEmpty = value => value === undefined || value === null || value === '';
 const has = (body, key) => Object.prototype.hasOwnProperty.call(body || {}, key);
+/** Ghost の base が id・created_by・日時を作るための context（呼んだ人）。 */
+const contextOf = req => ({context: {user: req.user?.id}});
 const toJSON = model => (model?.toJSON ? model.toJSON() : model);
 
 /** 'YYYY-MM-DD' で、実在する日か。 */
@@ -190,11 +192,7 @@ async function add(req, res) {
         if (await yearTaken(input.value.fiscal_year)) {
             return duplicateYear(res);
         }
-        const now = new Date();
-        const meeting = await models.JichitaiGeneralMeeting.add(
-            {...input.value, created_by: req.user?.id || null, created_at: now, updated_at: now},
-            {context: {user: req.user?.id}}
-        );
+        const meeting = await models.JichitaiGeneralMeeting.add(input.value, contextOf(req));
         res.status(201).json({meeting: toJSON(meeting)});
     } catch (error) {
         if (isUniqueError(error)) {
@@ -217,7 +215,7 @@ async function edit(req, res) {
         if (input.value.fiscal_year !== undefined && await yearTaken(input.value.fiscal_year, id)) {
             return duplicateYear(res);
         }
-        const meeting = await models.JichitaiGeneralMeeting.edit({...input.value, updated_at: new Date()}, {id});
+        const meeting = await models.JichitaiGeneralMeeting.edit(input.value, {id, ...contextOf(req)});
         res.json({meeting: toJSON(meeting)});
     } catch (error) {
         if (isNotFound(error)) {
@@ -276,10 +274,7 @@ async function sectionAdd(req, res) {
         if (value.source_file) {
             value.imported_at = now;
         }
-        const section = await models.JichitaiMeetingSection.add(
-            {...value, meeting_id: meetingId, created_by: req.user?.id || null, created_at: now, updated_at: now},
-            {context: {user: req.user?.id}}
-        );
+        const section = await models.JichitaiMeetingSection.add({...value, meeting_id: meetingId}, contextOf(req));
         res.status(201).json({section: toJSON(section)});
     } catch (error) {
         sendError(res, error, 'Failed to add a meeting section.');
@@ -300,12 +295,11 @@ async function sectionEdit(req, res) {
         if (!existing) {
             return notFound(res, 'Section');
         }
-        const now = new Date();
-        const value = {...input.value, updated_at: now};
+        const value = {...input.value};
         if (has(input.value, 'source_file') && input.value.source_file && input.value.source_file !== existing.get('source_file')) {
-            value.imported_at = now;
+            value.imported_at = new Date();
         }
-        const section = await models.JichitaiMeetingSection.edit(value, {id});
+        const section = await models.JichitaiMeetingSection.edit(value, {id, ...contextOf(req)});
         res.json({section: toJSON(section)});
     } catch (error) {
         if (isNotFound(error)) {
