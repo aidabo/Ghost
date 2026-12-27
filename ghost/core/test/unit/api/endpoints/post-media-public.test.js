@@ -36,17 +36,17 @@ describe('Unit: post-media-public', function () {
 
     const browse = (options = {}) => api.browse.query({options});
 
-    const addPost = async (n, {status = 'published', visibility = 'public', tags = []} = {}) => {
+    const addPost = async (n, {status = 'published', visibility = 'public', publicPost = true, type = 'post', tags = []} = {}) => {
         const postId = id('a', n);
         await database('posts').insert({
             id: postId,
             uuid: `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`,
             title: `post ${n}`,
             slug: `post-${n}`,
-            type: 'post',
+            type,
             status,
             visibility,
-            public_post: true,
+            public_post: publicPost,
             published_at: `2026-12-0${n} 00:00:00`,
             email_recipient_filter: 'all',
             created_at: NOW,
@@ -98,6 +98,24 @@ describe('Unit: post-media-public', function () {
         const result = await browse();
         assert.deepEqual(result.data.map(row => row.post_id).sort(), [id('a', 1), id('a', 2), id('a', 3), id('a', 4)]);
         assert.equal(result.meta.pagination.total, 4);
+    });
+
+    it('公開の条件（status / visibility / public_post / type）を満たさない Post の写真は返さない', async function () {
+        await addPost(6, {status: 'sent'});
+        await addPost(7, {visibility: 'members'});
+        await addPost(8, {visibility: 'paid'});
+        await addPost(9, {publicPost: false});
+        await addPost(10, {type: 'page'});
+        // status=draft の Post 5 は beforeEach で入っている
+        const result = await browse();
+        assert.deepEqual(result.data.map(row => row.post_id).sort(), [id('a', 1), id('a', 2), id('a', 3), id('a', 4)]);
+        assert.equal(result.meta.pagination.total, 4);
+    });
+
+    it('公開 Post media は group_id / post_id / project_id のスコープを受け付けない', function () {
+        for (const option of ['group_id', 'post_id', 'project_id']) {
+            assert.equal(api.browse.options.includes(option), false, option);
+        }
     });
 
     it('tag（内部タグの slug）の付いた公開の Post の写真だけ（最初のタグでなくても）', async function () {
