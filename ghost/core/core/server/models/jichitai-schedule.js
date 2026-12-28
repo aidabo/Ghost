@@ -76,7 +76,8 @@ const JichitaiScheduleEntry = ghostBookshelf.Model.extend({
                 kind: row.kind,
                 place: row.place,
                 note,
-                is_public: false, // 写した行は非公開から始める（公開は人が確かめてから）
+                // 公開の印は去年の行のまま引き継ぐ（作る人が決めた印。2026-12-28 決定。写した後で人が付け外しできる）
+                is_public: Boolean(row.is_public),
                 post_id: null
             };
         });
