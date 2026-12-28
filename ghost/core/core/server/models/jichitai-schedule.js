@@ -63,7 +63,9 @@ const JichitaiScheduleEntry = ghostBookshelf.Model.extend({
         const inserts = rows.map((row) => {
             const {date, moved} = shiftScheduleDate(row.date, toYear - fromYear, {fixedDay: fixed.has(fixedDayKeyOf(row))});
             const movedNote = moved ? `前年度 ${dayLabel(row.date)} から曜日に合わせて動かした` : '';
-            const note = [movedNote, row.note].filter(Boolean).join('\n').slice(0, 1000);
+            // 元のメモは切らない。動かした印は、メモの上限（1000 文字）に収まるときだけ頭に足す
+            const withMoved = [movedNote, row.note].filter(Boolean).join('\n');
+            const note = withMoved.length <= 1000 ? withMoved : (row.note || '');
             return {
                 fiscal_year: toYear,
                 date,

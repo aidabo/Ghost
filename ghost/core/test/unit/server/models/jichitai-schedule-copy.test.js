@@ -39,6 +39,17 @@ describe('Unit: JichitaiScheduleEntry.copyFromYear（実 DB）', function () {
         ]);
     });
 
+    it('元のメモが長いときは切らない（動かした印は足さない）', async function () {
+        const long = 'あ'.repeat(995);
+        await models.JichitaiScheduleEntry.add({
+            fiscal_year: 2030, date: new Date('2030-04-14T00:00:00.000Z'), title: '例の長いメモ', kind: '行事', note: long
+        }, {context: {user}});
+        await models.JichitaiScheduleEntry.copyFromYear(2030, 2031, {context: {user}});
+        const row = await database('jichitai_schedule_entries').where('fiscal_year', 2031).first();
+        should.equal(row.note, long);
+        should.equal(toUtcDate(row.date).toISOString().slice(0, 10), '2031-04-13');
+    });
+
     it('写す先に予定があれば 409', async function () {
         await models.JichitaiScheduleEntry.copyFromYear(2026, 2027, {context: {user}}).should.be.rejectedWith(/もう予定があります/);
     });
