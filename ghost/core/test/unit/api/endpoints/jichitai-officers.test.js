@@ -68,13 +68,12 @@ describe('Unit: jichitai-officers', function () {
     });
 
     describe('publicList（読者面）', function () {
-        it('未ログインは withTel:false で引く（応答に電話を足さない）', async function () {
-            models.JichitaiOfficer.listForReader.resolves([{id: row().id, role: '会長', name: '山田', tel: ''}]);
+        it('未ログインは名前も返さない（表を読まずに空）', async function () {
             const res = fakeRes();
             await officers.publicList({}, res);
             should.equal(res.statusCode, 200);
-            should.equal(models.JichitaiOfficer.listForReader.args[0][0].withTel, false);
-            should.deepEqual(res.body, {officers: [{id: row().id, role: '会長', name: '山田', tel: ''}]});
+            should.equal(models.JichitaiOfficer.listForReader.called, false);
+            should.deepEqual(res.body, {officers: []});
         });
 
         it('会員セッションがあれば withTel:true（同意の行だけ電話が入るのは model の役目）', async function () {
@@ -85,15 +84,17 @@ describe('Unit: jichitai-officers', function () {
             should.equal(models.JichitaiOfficer.listForReader.args[0][0].withTel, true);
         });
 
-        it('Cookie 無し（400）・セッションの失敗は未ログインとして扱う（面を落とさない）', async function () {
+        it('Cookie 無し（400）・セッションの失敗は未ログインとして扱う（面を落とさない・名前も返さない）', async function () {
             membersService.ssr.getMemberDataFromSession.rejects(Object.assign(new Error('no session'), {statusCode: 403}));
             const res = fakeRes();
             await officers.publicList({}, res);
             should.equal(res.statusCode, 200);
-            should.equal(models.JichitaiOfficer.listForReader.args[0][0].withTel, false);
+            should.equal(models.JichitaiOfficer.listForReader.called, false);
+            should.deepEqual(res.body, {officers: []});
         });
 
         it('model が落ちたら 500（中身を出さない）', async function () {
+            membersService.ssr.getMemberDataFromSession.resolves({id: 'b'.repeat(24)});
             models.JichitaiOfficer.listForReader.rejects(new Error('table missing: jichitai_officers'));
             const res = fakeRes();
             await officers.publicList({}, res);

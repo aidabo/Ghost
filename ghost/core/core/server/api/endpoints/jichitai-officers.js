@@ -1,7 +1,8 @@
 // 自治会の役員の名簿（jichitai_officers）の口。
 //
 // - 読者面: `GET /members/api/jichitai/officers`（未ログインでも呼べる）
-//   - 未ログイン: 役職・名前だけ。電話・メモは返さない
+//   - 未ログイン: **何も返さない**（`officers: []`。名前も個人情報。2026-12-28 決定: 役員・班長の
+//     名前はログインした会員だけに見せる。DB も読まない）
 //   - 会員セッションがある: **同意（tel_consent）がある行だけ**電話を返す
 //   - メモ（note）は返さない（画面に出さない決まり）
 // - 役員の机: `/ghost/api/admin/jichitai/officers`（staff セッション。authAdminApi）
@@ -122,7 +123,11 @@ async function memberOf(req, res) {
 async function publicList(req, res) {
     try {
         const member = await memberOf(req, res);
-        const officers = await models.JichitaiOfficer.listForReader({withTel: Boolean(member)});
+        // 名前は会員だけ（未ログインには表を読まずに空を返す）
+        if (!member) {
+            return res.json({officers: []});
+        }
+        const officers = await models.JichitaiOfficer.listForReader({withTel: true});
         res.json({officers});
     } catch (error) {
         logging.error(error);
