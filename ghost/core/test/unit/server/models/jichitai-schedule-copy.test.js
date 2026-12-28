@@ -34,7 +34,7 @@ describe('Unit: JichitaiScheduleEntry.copyFromYear（実 DB）', function () {
         should.equal(copied, 2);
         const rows = await database('jichitai_schedule_entries').where('fiscal_year', 2027).orderBy('date');
         rows.map(row => [toUtcDate(row.date).toISOString().slice(0, 10), row.title, row.note, Boolean(row.is_public)]).should.eql([
-            ['2027-04-11', '例の理事会（1）', '前年度 4/12（日） から曜日に合わせて動かした\n会館', false],
+            ['2027-04-11', '例の理事会（1）', '2026年度の 4/12（日）から曜日に合わせて動かした\n会館', false],
             ['2027-06-10', '例のパトロール', '', false]
         ]);
     });

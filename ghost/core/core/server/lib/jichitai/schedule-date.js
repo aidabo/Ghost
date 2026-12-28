@@ -7,7 +7,7 @@
  *   2/29 が無い年は 2/28
  * - **毎月同じ日の予定**（同じ題名が 3 か月以上、同じ日にある。「毎月 10 日の防犯パトロール」）は、
  *   土日でも同じ月日に写す（fixedDays で渡す。fixedDayTitles で作る）
- * - moved: 月日が変わったか（変わった行は、写した後で人が確かめる）
+ * - moved: 月日が変わったか。reason: 'weekday'（曜日に合わせた）／'month-end'（その月に無い日なので月末へ）（変わった行は、写した後で人が確かめる）
  */
 /**
  * DB から来た日付を Date に。MySQL（mysql2・timezone 'Z'）は Date で来るが、
@@ -30,7 +30,8 @@ function shiftScheduleDate(value, yearDelta, {fixedDay = false} = {}) {
 
     if (fixedDay || (weekday !== 0 && weekday !== 6)) {
         const date = new Date(Date.UTC(year, month, Math.min(day, daysInMonth)));
-        return {date, moved: date.getUTCDate() !== day};
+        const moved = date.getUTCDate() !== day;
+        return {date, moved, reason: moved ? 'month-end' : null};
     }
     const nth = Math.ceil(day / 7);
     const firstWeekday = new Date(Date.UTC(year, month, 1)).getUTCDay();
@@ -39,7 +40,7 @@ function shiftScheduleDate(value, yearDelta, {fixedDay = false} = {}) {
         target -= 7;
     }
     const date = new Date(Date.UTC(year, month, target));
-    return {date, moved: target !== day};
+    return {date, moved: target !== day, reason: target !== day ? 'weekday' : null};
 }
 
 /** 毎月同じ日の予定の「題名|日」の集まり（同じ題名・同じ日が 3 か月以上）。 */

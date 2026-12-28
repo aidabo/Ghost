@@ -46,7 +46,7 @@ const JichitaiScheduleEntry = ghostBookshelf.Model.extend({
      * 前年度から写す（机）。写す行の数を返す。
      * **写す先の年度に 1 行でもあれば 409**（2 回押して倍になるのを防ぐ。確かめてから消して写し直す）。
      * 日付: 土日の予定は同じ月の「第 n ○曜日」、平日の予定と毎月同じ日の予定は同じ月日に写す（lib/jichitai/schedule-date.js）。
-     * 月日が動いた行は、メモの頭に「前年度 4/13（日）から曜日に合わせて動かした」を足す（人が確かめられるように）。
+     * 月日が動いた行は、メモの頭に「2026年度の 4/12（日）から曜日に合わせて動かした」（その月に無い日は「月末に合わせて動かした」）を足す（人が確かめられるように）。
      */
     async copyFromYear(fromYear, toYear, options = {}) {
         const existing = await ghostBookshelf.knex('jichitai_schedule_entries').where('fiscal_year', toYear).first();
@@ -61,8 +61,9 @@ const JichitaiScheduleEntry = ghostBookshelf.Model.extend({
         }
         const fixed = fixedDayKeys(rows);
         const inserts = rows.map((row) => {
-            const {date, moved} = shiftScheduleDate(row.date, toYear - fromYear, {fixedDay: fixed.has(fixedDayKeyOf(row))});
-            const movedNote = moved ? `前年度 ${dayLabel(row.date)} から曜日に合わせて動かした` : '';
+            const {date, moved, reason} = shiftScheduleDate(row.date, toYear - fromYear, {fixedDay: fixed.has(fixedDayKeyOf(row))});
+            const why = reason === 'month-end' ? '月末に合わせて動かした' : '曜日に合わせて動かした';
+            const movedNote = moved ? `${fromYear}年度の ${dayLabel(row.date)}から${why}` : '';
             // 元のメモは切らない。動かした印は、メモの上限（1000 文字）に収まるときだけ頭に足す
             const withMoved = [movedNote, row.note].filter(Boolean).join('\n');
             const note = withMoved.length <= 1000 ? withMoved : (row.note || '');

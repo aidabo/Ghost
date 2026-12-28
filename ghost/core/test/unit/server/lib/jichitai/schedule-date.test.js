@@ -36,6 +36,8 @@ describe('jichitai schedule-date: 前年度から写す日付', function () {
         const {date, moved} = shiftScheduleDate(d('2028-02-29'), 1);
         should.equal(ymd(date), '2029-02-28');
         should.equal(moved, true);
+        should.equal(shiftScheduleDate(d('2028-02-29'), 1).reason, 'month-end');
+        should.equal(shiftScheduleDate(d('2026-04-12'), 1).reason, 'weekday');
     });
 
     it('同じ曜日になる年は動かない', function () {
