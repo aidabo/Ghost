@@ -6,6 +6,7 @@
 // - 出欠: 理事会（下書きの Post 1 本）× 役員。本文（議題）は Post、表は出欠だけ
 const errors = require('@tryghost/errors');
 const ghostBookshelf = require('./base');
+const {shiftScheduleDate, dayLabel, fixedDayKeys, fixedDayKeyOf} = require('../lib/jichitai/schedule-date');
 
 const JichitaiScheduleEntry = ghostBookshelf.Model.extend({
     tableName: 'jichitai_schedule_entries',
@@ -44,7 +45,8 @@ const JichitaiScheduleEntry = ghostBookshelf.Model.extend({
     /**
      * 前年度から写す（机）。写す行の数を返す。
      * **写す先の年度に 1 行でもあれば 409**（2 回押して倍になるのを防ぐ。確かめてから消して写し直す）。
-     * 注: 日付は年だけずらす。第 2 日曜のような曜日で決まる行事は、写した後に人が確かめる。
+     * 日付: 土日の予定は同じ月の「第 n ○曜日」、平日の予定と毎月同じ日の予定は同じ月日に写す（lib/jichitai/schedule-date.js）。
+     * 月日が動いた行は、メモの頭に「前年度 4/13（日）から曜日に合わせて動かした」を足す（人が確かめられるように）。
      */
     async copyFromYear(fromYear, toYear, options = {}) {
         const existing = await ghostBookshelf.knex('jichitai_schedule_entries').where('fiscal_year', toYear).first();
@@ -57,9 +59,11 @@ const JichitaiScheduleEntry = ghostBookshelf.Model.extend({
         if (rows.length === 0) {
             return 0;
         }
+        const fixed = fixedDayKeys(rows);
         const inserts = rows.map((row) => {
-            const date = new Date(row.date);
-            date.setUTCFullYear(date.getUTCFullYear() + (toYear - fromYear));
+            const {date, moved} = shiftScheduleDate(row.date, toYear - fromYear, {fixedDay: fixed.has(fixedDayKeyOf(row))});
+            const movedNote = moved ? `前年度 ${dayLabel(row.date)} から曜日に合わせて動かした` : '';
+            const note = [movedNote, row.note].filter(Boolean).join('\n').slice(0, 1000);
             return {
                 fiscal_year: toYear,
                 date,
@@ -68,7 +72,7 @@ const JichitaiScheduleEntry = ghostBookshelf.Model.extend({
                 title: row.title,
                 kind: row.kind,
                 place: row.place,
-                note: row.note,
+                note,
                 is_public: false, // 写した行は非公開から始める（公開は人が確かめてから）
                 post_id: null
             };
