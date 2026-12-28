@@ -17,11 +17,11 @@ describe('Unit: JichitaiScheduleEntry.copyFromYear（実 DB）', function () {
         database = knex({client: 'sqlite3', connection: {filename: ':memory:'}, useNullAsDefault: true});
         await commands.createTable('jichitai_schedule_entries', database, schema.jichitai_schedule_entries);
         sinon.stub(ghostBookshelf, 'knex').value(database);
-        const add = (date, title, note = '', isPublic = false) => models.JichitaiScheduleEntry.add({
-            fiscal_year: 2026, date: new Date(`${date}T00:00:00.000Z`), start_time: '18:00', title, kind: '理事会', note, is_public: isPublic
+        const add = (date, title, note = '') => models.JichitaiScheduleEntry.add({
+            fiscal_year: 2026, date: new Date(`${date}T00:00:00.000Z`), start_time: '18:00', title, kind: '理事会', note, is_public: true
         }, {context: {user}});
         await add('2026-04-12', '例の理事会（1）', '会館');
-        await add('2026-06-10', '例のパトロール', '', true);
+        await add('2026-06-10', '例のパトロール');
     });
 
     after(async function () {
@@ -29,13 +29,13 @@ describe('Unit: JichitaiScheduleEntry.copyFromYear（実 DB）', function () {
         await database.destroy();
     });
 
-    it('写した行: 日曜は第 2 日曜へ動かしてメモに残す。平日は同じ月日でメモはそのまま。公開の印は去年のまま', async function () {
+    it('写した行: 日曜は第 2 日曜へ動かしてメモに残す。平日は同じ月日でメモはそのまま。公開は外す', async function () {
         const copied = await models.JichitaiScheduleEntry.copyFromYear(2026, 2027, {context: {user}});
         should.equal(copied, 2);
         const rows = await database('jichitai_schedule_entries').where('fiscal_year', 2027).orderBy('date');
         rows.map(row => [toUtcDate(row.date).toISOString().slice(0, 10), row.title, row.note, Boolean(row.is_public)]).should.eql([
             ['2027-04-11', '例の理事会（1）', '2026年度の 4/12（日）から曜日に合わせて動かした\n会館', false],
-            ['2027-06-10', '例のパトロール', '', true]
+            ['2027-06-10', '例のパトロール', '', false]
         ]);
     });
 
