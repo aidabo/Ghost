@@ -78,7 +78,7 @@ module.exports = function setupMembersApp() {
     membersApp.get('/api/invoices', memberInvoices.list);
     // Post の「読んだ」（会員セッション。何度送っても 1 行）
     membersApp.post('/api/posts/:post_id/read', bodyParser.json({limit: '1kb'}), memberPostReads.markRead);
-    // 自治会の役員の窓口（未ログインは役職・名前だけ。会員は同意の行だけ電話つき）
+    // 自治会の役員の窓口（未ログインは空。会員は全員の役職・名前と、同意の行だけ電話）
     membersApp.get('/api/jichitai/officers', jichitaiOfficers.publicList);
     // 会員の「自分の世帯の会費」（会員セッション。ほかの世帯は返さない）
     membersApp.get('/api/jichitai/fees', jichitaiMemberFees.mine);
