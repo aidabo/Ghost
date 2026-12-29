@@ -27,7 +27,7 @@ const JichitaiOfficer = ghostBookshelf.Model.extend({
 
     /**
      * 読者面の一覧（新しい順ではなく、名簿の並び＝sort_order → 作った順）。
-     * `withTel` が false のときは電話を返さない（未ログイン）。true でも同意の行だけ。
+     * `withTel` が false のときは電話を返さない。true でも同意の行だけ（読者面の窓口は会員だけに true で呼ぶ。未ログインは呼ばずに空）。
      * メモはどちらでも返さない（画面に出さない決まり）。
      */
     async listForReader({withTel} = {}) {

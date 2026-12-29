@@ -7,7 +7,7 @@ const logging = require('@tryghost/logging');
 const officers = require('../../../../core/server/api/endpoints/jichitai-officers');
 const {requireDeskRole} = require('../../../../core/server/api/endpoints/utils/jichitai-desk-role');
 
-// 自治会の役員の窓口。未ログインは役職・名前だけ、会員は同意（tel_consent）の行だけ電話つき。
+// 自治会の役員の窓口。未ログインは空（名前も返さない。#230）、会員は役職・名前と、同意（tel_consent）の行だけ電話つき。
 // 電話は my_config に置かない（Content API の公開の settings に出るため。2026-12-01 決定）。
 
 function fakeRes() {
