@@ -119,7 +119,7 @@ async function memberOf(req, res) {
     }
 }
 
-/** 読者面の一覧。未ログインは役職・名前だけ、会員は同意の行だけ電話つき。 */
+/** 読者面の一覧。未ログインは空（役職・名前も返さない。表も読まない）。会員は全員の役職・名前と、同意（tel_consent）の行だけ電話。 */
 async function publicList(req, res) {
     try {
         const member = await memberOf(req, res);
