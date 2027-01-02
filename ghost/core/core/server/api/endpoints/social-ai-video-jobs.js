@@ -909,9 +909,10 @@ const controller = {
             assertWorker(frame, row);
             const payload = parseJson(row.payload, {});
             const ids = [...new Set([
-                ...(Array.isArray(payload.scenes) ? payload.scenes.map(scene => scene?.image_asset_id) : []),
+                ...(Array.isArray(payload.scenes) ? payload.scenes.flatMap(scene => [scene?.image_asset_id, scene?.video_asset_id]) : []),
                 payload.avatar?.photo_asset_id,
                 payload.clip?.video_asset_id,
+                payload.voice?.audio_asset_id,
                 // explainer pictures (scenes[].asset_id, steps[].asset_id): the same
                 // reading that add used to check access
                 ...(payload.template_id === explainer.TEMPLATE ? explainer.assetIdsOf(payload) : [])

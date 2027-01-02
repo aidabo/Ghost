@@ -222,8 +222,9 @@ i2v・t2v は off、上限は全部既定。入れる手順は front の `docs/o
 ### 口播 `oral-video`
 
 - `scenes[]` は `key`・`title` と画像または動画の asset id 1 つ。動画素材には `duration_seconds` が必要。字幕・語り `lines[]` は `scene_key`・`text`・scene 内の `start_seconds` / `end_seconds` を持ち、同じ scene 内で重複・逆行せず、素材の長さを越えない。
-- `voice.source` は `tts` または本人録音 `recording`。録音は `audio_asset_id` が必須。TTS は行ごとの声費用を計上し、録音には TTS 費用を計上しない。顔は `avatar.mode` の `none`（既定）／`all`／`first_last`。`paid_generation: true` が明示されるまでアバター生成費用は 0。lipsync は受け付けない。
+- `voice.source` は `tts` または本人録音 `recording`。録音は `audio_asset_id` が必須。TTS は行ごとの声費用を計上し、録音には TTS 費用を計上しない。顔は `avatar.mode` の `none`（既定）／`all`／`first_last`。`paid_generation: true` が明示されるまでアバター生成費用は 0。明示時は有効な `consent_id` も必須。lipsync は受け付けない。
 - 画像・音声は利用可能な asset を確認し、動画は本人が自分の場所へ上げた video asset に限る。asset の `project_id` がある場合は job の project と一致する必要がある。
+- 配布順: worker が `oral-video` を描画し、scene の動画と録音音声を `inputAssets` から取得できる版を先に配布する。その後に Ghost を配布する。Ghost は既定で受け付けるため、worker 対応前の Ghost 配布は行わない。
 
 空の値（`VAR=`）は既定として読む（`Number('')` を 0 にしない）。なので compose には `${VAR:-}` の形で書いてよい:
 

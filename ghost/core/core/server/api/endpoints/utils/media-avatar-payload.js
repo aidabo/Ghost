@@ -29,8 +29,8 @@ const VOICE_PROVIDERS = ['qwen'];
 // asks for one sentence per line, and the runner joins and times the
 // narration line by line), so `first` is the whole of lines[0], even if a
 // creator wrote two sentences on it; without a script it is the first
-// segment of the transcription. `none` (no face) is not taken yet: it needs the
-// presenter to be optional (plan §3.1), a later PR.
+// segment of the transcription. `first_last` applies the face to the first and
+// last sentence; `none` omits the face and presenter.
 const FACE_SCOPES = ['all', 'first', 'first_last', 'none'];
 const FIELDS = new Set(['video_asset_id', 'presenter', 'lines', 'voice', 'original_audio_volume', 'captions', 'trim_start', 'trim_end',
     'aspect', 'fit', 'source_duration_seconds', 'base_job_id', 'face_scope']);

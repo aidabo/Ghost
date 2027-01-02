@@ -1365,6 +1365,9 @@ describe('Video jobs and avatar consents', function () {
             assert.equal(job.estimate.avatar_usd, 0);
             assert.equal(job.estimate.voice_usd, 0);
             assert.equal(job.estimate.video_seconds, 3);
+            const claim = await jobs.claim.query(worker({worker_id: 'oral-video-worker'}));
+            const inputs = await jobs.inputAssets.query(worker(lease(claim), {id: job.id}));
+            assert.deepEqual(inputs.assets.map(asset => asset.id).sort(), [OWN_PHOTO, OWN_AUDIO].sort());
         });
 
         it('rejects private, cross-project, and wrong media type assets before creating a job', async function () {
@@ -1380,6 +1383,15 @@ describe('Video jobs and avatar consents', function () {
             const job = await jobs.add.query(addFrame(USER, {payload: oral}));
             assert.equal(job.estimate.video_seconds, 12);
             assert.equal(job.estimate.avatar_usd, 0);
+            const claim = await jobs.claim.query(worker({worker_id: 'oral-video-worker'}));
+            const inputs = await jobs.inputAssets.query(worker(lease(claim), {id: job.id}));
+            assert.deepEqual(inputs.assets.map(asset => asset.id).sort(), [OWN_VIDEO, OWN_AUDIO].sort());
+        });
+
+        it('requires consent before accepting explicitly paid avatar generation', async function () {
+            await rejects(jobs.add.query(addFrame(USER, {payload: payload(OWN_PHOTO, {
+                avatar: {mode: 'all', photo_asset_id: OWN_PHOTO, paid_generation: true}
+            })})), {code: 'VIDEO_JOB_CONSENT_REQUIRED'});
         });
     });
 

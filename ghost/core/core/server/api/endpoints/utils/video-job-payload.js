@@ -572,6 +572,9 @@ const validateOralVideo = (payload, cfg) => {
     } else if (!photoAssetId) {
         fail(`avatar.photo_asset_id is required when avatar.mode is ${avatar.mode}.`);
     }
+    if (avatar.paid_generation === true && !consentId) {
+        fail('avatar.consent_id is required for paid avatar generation.', 'VIDEO_JOB_CONSENT_REQUIRED');
+    }
 
     const assetIds = [...new Set([...sceneAssetIds, ...videoAssetIds, voiceAssetId, photoAssetId].filter(Boolean))];
     const estimateResult = estimate(payload);
