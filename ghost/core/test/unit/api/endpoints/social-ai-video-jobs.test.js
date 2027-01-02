@@ -30,6 +30,7 @@ const OTHER_VIDEO = 'ddddddddddddddddddddddd5';
 const GROUP_VIDEO = 'ddddddddddddddddddddddd6';
 const OWN_AUDIO = 'ddddddddddddddddddddddd7';
 const OTHER_PROJECT_PHOTO = 'ddddddddddddddddddddddd8';
+const OWN_PRESENTER_PHOTO = 'ddddddddddddddddddddddd0';
 const MIB = 1024 * 1024;
 
 const staff = (user, data = {}, options = {}) => ({data, options: {...options, context: {user}}});
@@ -156,6 +157,7 @@ describe('Video jobs and avatar consents', function () {
         await database('social_media_assets').insert([
             asset(OWN_PHOTO, USER), asset(OTHER_PRIVATE, OTHER), asset(OTHER_IN_GROUP, OTHER, GROUP_OK),
             asset(OWN_AUDIO, USER, null, 'audio'), asset(OTHER_PROJECT_PHOTO, USER, null, 'image', OWN_PROJECT_2),
+            asset(OWN_PRESENTER_PHOTO, USER),
             asset(OWN_VIDEO, USER, null, 'video'), asset(OTHER_VIDEO, OTHER, null, 'video'), asset(GROUP_VIDEO, USER, GROUP_OK, 'video')
         ]);
     });
@@ -1404,6 +1406,20 @@ describe('Video jobs and avatar consents', function () {
             await rejects(jobs.add.query(addFrame(USER, {payload: payload(OWN_PHOTO, {
                 avatar: {mode: 'all', photo_asset_id: OWN_PHOTO, paid_generation: true}
             })})), {code: 'VIDEO_JOB_CONSENT_REQUIRED'});
+        });
+
+        it('stores a valid consent on explicitly paid avatar generation', async function () {
+            const consent = await consents.add.query(staff(USER, {socialaiavatarconsents: [{
+                photo_asset_id: OWN_PRESENTER_PHOTO,
+                subject_name: '本人',
+                consented_by_name: '本人',
+                uses: ['video_avatar']
+            }]}));
+            const job = await jobs.add.query(addFrame(USER, {payload: payload(OWN_PHOTO, {
+                avatar: {mode: 'all', photo_asset_id: OWN_PRESENTER_PHOTO, consent_id: consent.id, paid_generation: true}
+            })}));
+            assert.equal(job.avatar_consent_id, consent.id);
+            assert.ok(job.estimate.avatar_usd > 0);
         });
     });
 
