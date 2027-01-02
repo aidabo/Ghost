@@ -1402,6 +1402,13 @@ describe('Video jobs and avatar consents', function () {
             await rejects(jobs.add.query(addFrame(USER, {payload: oral})), {code: 'VIDEO_JOB_ORAL_ASSET_ROLE_CONFLICT'});
         });
 
+        it('allows the same image in a scene and as an unpaid avatar photo', async function () {
+            const job = await jobs.add.query(addFrame(USER, {payload: payload(OWN_PHOTO, {
+                avatar: {mode: 'all', photo_asset_id: OWN_PHOTO}
+            })}));
+            assert.equal(job.estimate.avatar_usd, 0);
+        });
+
         it('requires consent before accepting explicitly paid avatar generation', async function () {
             await rejects(jobs.add.query(addFrame(USER, {payload: payload(OWN_PHOTO, {
                 avatar: {mode: 'all', photo_asset_id: OWN_PHOTO, paid_generation: true}

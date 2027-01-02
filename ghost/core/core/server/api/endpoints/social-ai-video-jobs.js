@@ -570,10 +570,12 @@ const controller = {
                     const asset = assetById.get(assetId);
                     const assetType = String(asset?.asset_type || '').trim().toLowerCase();
                     const roles = rolesByAsset.get(assetId);
-                    if (!roles || roles.size !== 1) {
-                        throw new errors.ValidationError({message: `Oral-video asset ${assetId} cannot be used for multiple media roles.`, code: 'VIDEO_JOB_ORAL_ASSET_ROLE_CONFLICT'});
+                    const expectedTypes = roles ? [...new Set(roles.values())] : [];
+                    if (expectedTypes.length !== 1) {
+                        const roleNames = roles ? [...roles.keys()].join(', ') : 'unknown';
+                        throw new errors.ValidationError({message: `Oral-video asset ${assetId} has incompatible media roles: ${roleNames}.`, code: 'VIDEO_JOB_ORAL_ASSET_ROLE_CONFLICT'});
                     }
-                    const expected = [...roles.values()][0];
+                    const expected = expectedTypes[0];
                     if (assetType !== expected) {
                         throw new errors.ValidationError({message: `Oral-video asset ${assetId} must be a ${expected}.`, code: 'VIDEO_JOB_ORAL_ASSET_TYPE_INVALID'});
                     }
