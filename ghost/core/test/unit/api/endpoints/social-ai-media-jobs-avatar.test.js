@@ -275,6 +275,9 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             const firstLast = avatarPayload.validateMediaAvatarInput(input({face_scope: 'first_last'}), {lang: 'ja'});
             assert.deepEqual([firstLast.estimate.face_scope, firstLast.estimate.face_seconds], ['first_last', 24]);
             assert.equal(firstLast.estimate.max_seconds, 120);
+            const oneLineFirstLast = avatarPayload.validateMediaAvatarInput(input({face_scope: 'first_last', lines: [{text: '一言だけです。'}]}), {lang: 'ja'});
+            const oneLineFirst = avatarPayload.validateMediaAvatarInput(input({face_scope: 'first', lines: [{text: '一言だけです。'}]}), {lang: 'ja'});
+            assert.equal(oneLineFirstLast.estimate.face_seconds, oneLineFirst.estimate.face_seconds);
             assert.equal(all.total_usd, 3.562);
             // The length and the held seconds are those of the whole narration, whatever the scope.
             assert.equal(first.estimate.narration_seconds, all.narration_seconds);

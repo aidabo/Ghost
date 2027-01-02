@@ -81,10 +81,9 @@ const limits = () => {
         // Wan3's list price, 0.05 USD a second (plan §11 decision 3).
         faceSecondCostUsd: shared.prices.face_second_usd,
         maxVideoSeconds: shared.max_seconds.media_avatar,
-        // With the face on the first line only, the length is no longer
-        // bounded by the face seconds: the longest voice-only video (the
-        // technical cap unless one job's USD is tiny). The cost (the first
-        // line's face + the voice) is still checked against the per-job cap.
+        // `first`, `first_last`, and `none` are no longer bounded by face
+        // seconds: use the longest voice-only video (technical cap unless one
+        // job's USD is tiny). Their face and voice costs still share the cap.
         maxFirstScopeSeconds: shared.max_seconds.voice_only,
         shared
     };

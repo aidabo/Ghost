@@ -1374,6 +1374,9 @@ describe('Video jobs and avatar consents', function () {
             await rejects(jobs.add.query(addFrame(USER, {payload: payload(OTHER_PRIVATE)})), {code: 'VIDEO_JOB_ORAL_ASSET_NOT_USABLE'});
             await rejects(jobs.add.query(addFrame(USER, {payload: payload(OTHER_PROJECT_PHOTO)})), {code: 'VIDEO_JOB_ORAL_ASSET_PROJECT_MISMATCH'});
             await rejects(jobs.add.query(addFrame(USER, {payload: payload(OWN_VIDEO)})), {code: 'VIDEO_JOB_ORAL_ASSET_TYPE_INVALID'});
+            const groupVideoPayload = payload();
+            groupVideoPayload.scenes = [{key: 's1', title: '共有動画', video_asset_id: GROUP_VIDEO, duration_seconds: 12}];
+            await rejects(jobs.add.query(addFrame(USER, {payload: groupVideoPayload})), {code: 'VIDEO_JOB_ORAL_ASSET_NOT_USABLE'});
             assert.equal(await database('social_ai_video_jobs').count('* as count').first().then(row => Number(row.count)), 0);
         });
 
@@ -1386,6 +1389,15 @@ describe('Video jobs and avatar consents', function () {
             const claim = await jobs.claim.query(worker({worker_id: 'oral-video-worker'}));
             const inputs = await jobs.inputAssets.query(worker(lease(claim), {id: job.id}));
             assert.deepEqual(inputs.assets.map(asset => asset.id).sort(), [OWN_VIDEO, OWN_AUDIO].sort());
+        });
+
+        it('rejects using one gallery asset in different media roles', async function () {
+            const oral = payload();
+            oral.scenes = [
+                {key: 's1', title: '画像として', image_asset_id: OWN_VIDEO},
+                {key: 's2', title: '動画として', video_asset_id: OWN_VIDEO, duration_seconds: 12}
+            ];
+            await rejects(jobs.add.query(addFrame(USER, {payload: oral})), {code: 'VIDEO_JOB_ORAL_ASSET_ROLE_CONFLICT'});
         });
 
         it('requires consent before accepting explicitly paid avatar generation', async function () {
