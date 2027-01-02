@@ -1428,6 +1428,32 @@ describe('Video jobs and avatar consents', function () {
             assert.equal(job.avatar_consent_id, consent.id);
             assert.ok(job.estimate.avatar_usd > 0);
         });
+
+        it('allows the same image in a scene and as a paid avatar photo with consent', async function () {
+            const consent = await consents.add.query(staff(USER, {socialaiavatarconsents: [{
+                photo_asset_id: OWN_PHOTO,
+                subject_name: '本人',
+                consented_by_name: '本人',
+                uses: ['video_avatar']
+            }]}));
+            const job = await jobs.add.query(addFrame(USER, {payload: payload(OWN_PHOTO, {
+                avatar: {mode: 'all', photo_asset_id: OWN_PHOTO, consent_id: consent.id, paid_generation: true}
+            })}));
+            assert.equal(job.avatar_consent_id, consent.id);
+            assert.ok(job.estimate.avatar_usd > 0);
+        });
+
+        it('refuses another user\'s consent record for a paid oral-video avatar', async function () {
+            const consent = await consents.add.query(staff(OTHER, {socialaiavatarconsents: [{
+                photo_asset_id: OTHER_IN_GROUP,
+                subject_name: '本人',
+                consented_by_name: '本人',
+                uses: ['video_avatar']
+            }]}));
+            await rejects(jobs.add.query(addFrame(USER, {payload: payload(OWN_PHOTO, {
+                avatar: {mode: 'all', photo_asset_id: OTHER_IN_GROUP, consent_id: consent.id, paid_generation: true}
+            })})), {errorType: 'NoPermissionError'});
+        });
     });
 
     describe('presenter consent (still face)', function () {
