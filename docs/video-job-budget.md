@@ -27,6 +27,8 @@ front の `docs/planning/video-limits-simplify-plan.md`（決め §11）。**人
 |---|---|---|
 | `media_avatar`（顔は全部の文、`face_scope: all`） | `media_avatar` | 139 |
 | `media_avatar`（顔は最初の 1 文だけ、`face_scope: first`） | `voice_only` | 180 |
+| `media_avatar`（顔は冒頭と最後、`face_scope: first_last`）／顔なし（`none`） | `voice_only` | 180 |
+| `oral-video`（写真・動画素材と時刻付き字幕） | `voice_only`（有料アバターを明示した `mode: all` のときは `media_avatar`） | 180／139 |
 | `photo-story`・写真 → 動画・文字 → 動画 | `i2v["720P"]`・`i2v["1080P"]`（job の解像度） | 69・46 |
 | `intro`・`memories`・`clip-presenter`（声だけ） | `voice_only` | 180 |
 
@@ -187,9 +189,9 @@ front の `docs/planning/video-i2v-plan.md` §8.1・PR 6a-G。手元の動画に
 
 ### 顔の範囲 `face_scope`（2026-12-03、front `talking-video-flow-plan.md` §5）
 
-- `avatar.face_scope`: `all`（既定＝今まで。欄の無い古い front もこれ）／`first`（最初の 1 文＝`lines` の 1 行目だけ顔。そのあとは丸を出さず、声と字幕は最後まで）。`none`（顔なし）はまだ受けない（presenter を任意にする別の PR）。ほかの値は 422 `MEDIA_AVATAR_INVALID_INPUT`。
-- 見込み: 声は全部の行。顔は `first` なら 1 行目の秒（15 秒を超える 1 行目は 2 かたまり）、原稿なしは 1 かたまり（顔 15 秒＝runner の 1 回の最大）。`estimate.face_scope` に範囲。
-- 長さ: `first` は顔の秒で縛らず `voice_only`（7 USD で 180 秒）。費用は 1 本の USD で今どおり確かめる。job の写し `estimate.max_seconds` も範囲の値（runner はこれで比べる）。
+- `avatar.face_scope`: `all`（既定＝今まで。欄の無い古い front もこれ）／`first`（最初の 1 文）／`first_last`（最初と最後の 1 文）／`none`（顔なし。presenter は省略し、送った場合は拒否）。声と字幕はどの範囲でも最後まで。ほかの値は 422 `MEDIA_AVATAR_INVALID_INPUT`。
+- 見込み: 声は全部の行。顔は `first` なら 1 行目、`first_last` なら最初と最後の行（1 行だけなら重複計上しない）。原稿なしは `first` なら先頭 1 かたまり、`first_last` は先頭と末尾の各 1 かたまり。`none` は顔秒・顔費用とも 0。`estimate.face_scope` に範囲。
+- 長さ: `first`・`first_last`・`none` は顔の秒で縛らず `voice_only`（7 USD で 180 秒）。`all` は `media_avatar`（139 秒）。費用は 1 本の USD で今どおり確かめる。job の写し `estimate.max_seconds` も範囲の値（runner はこれで比べる）。
 - 配る順: **Ghost を先に**（古い front は欄を送らず `all` のまま）→ front の画面と runner を一緒に。front だけ先だと古い Ghost が知らない欄で 422、runner だけ古いと `first` でも全部の文に顔を作る（見込みより多く使う）。
 
 ### 配る順（2026-12-02、口合わせ PR 2・3）
@@ -215,7 +217,15 @@ i2v・t2v は off、上限は全部既定。入れる手順は front の `docs/o
 | `VIDEO_JOB_MAX_SECONDS`・`VIDEO_JOB_PHOTO_STORY_MAX_PHOTOS`・`VIDEO_JOB_MAX_CLIP_LINES` | 渡さない | 要らない。残っていれば自動の値との小さい方（上の節） |
 | `MEDIA_AVATAR_FACE_SECOND_COST_USD` | 0.05 | `utils/video-limits.js`（ふつうは渡さない） |
 | `VIDEO_JOB_VOICE_LINE_COST_USD` | 0.002 | payload・`media-avatar-payload.js` |
-| `VIDEO_JOB_TEMPLATE_IDS`（既定 `intro,memories,clip-presenter,photo-story`。渡すなら `photo-story` を入れる。説明動画 `explainer` は既定に無く、開けるテナントだけ足す＝front explainer-video-plan.md 決め 10。例 `intro,memories,clip-presenter,photo-story,explainer`）・`VIDEO_JOB_MAX_SCENES`・`VIDEO_JOB_MAX_LINES`（既定 60）・`VIDEO_JOB_MAX_LINE_CHARS`・`VIDEO_JOB_CLIP_MAX_MB` | 上の表 | ふつうは渡さない（既定で動く） |
+| `VIDEO_JOB_TEMPLATE_IDS`（既定 `intro,memories,clip-presenter,photo-story,oral-video`。説明動画 `explainer` は既定に無く、開けるテナントだけ足す。環境変数を明示すると既定を置き換える）・`VIDEO_JOB_MAX_SCENES`・`VIDEO_JOB_MAX_LINES`（既定 60）・`VIDEO_JOB_MAX_LINE_CHARS`・`VIDEO_JOB_CLIP_MAX_MB` | 上の表 | ふつうは渡さない（既定で動く） |
+
+### 口播 `oral-video`
+
+- `scenes[]` は `key`・`title` と画像または動画の asset id 1 つ。動画素材には `duration_seconds` が必要。字幕・語り `lines[]` は `scene_key`・`text`・scene 内の `start_seconds` / `end_seconds` を持ち、同じ scene 内で重複・逆行せず、素材の長さを越えない。
+- `voice.source` は `tts` または本人録音 `recording`。録音は `audio_asset_id` が必須。TTS は行ごとの声費用を計上し、録音には TTS 費用を計上しない。顔は `avatar.mode` の `none`（既定）／`all`／`first_last`。oral-video の `first_last` は最初と最後の**シーン**、media_avatar の `face_scope: first_last` は最初と最後の**原稿の行**を指す。`paid_generation: true` が明示されるまでアバター生成費用は 0。明示時は `consent_id` が必須で、作成者本人の有効・未取消の同意であり、`avatar.photo_asset_id` と同じ写真を指す必要がある。満たさない場合は 422 `VIDEO_JOB_CONSENT_REQUIRED`。lipsync は受け付けない。
+- 画像・音声は利用可能な asset を確認し、動画は本人が自分の場所へ上げた video asset に限る。asset の `project_id` がある場合は job の project と一致する必要がある。
+- 同じ画像 asset は複数の画像用途に使える。画像・動画・録音音声の種類が食い違う用途への兼用は 422 `VIDEO_JOB_ORAL_ASSET_ROLE_CONFLICT`。
+- 配布順: worker が `oral-video` を描画し、scene の動画と録音音声を `inputAssets` から取得できる版を先に配布する。その後に Ghost を配布する。Ghost は既定で受け付けるため、worker 対応前の Ghost 配布は行わない。
 
 空の値（`VAR=`）は既定として読む（`Number('')` を 0 にしない）。なので compose には `${VAR:-}` の形で書いてよい:
 

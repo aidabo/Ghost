@@ -514,12 +514,22 @@ const controller = {
                 throw new errors.ValidationError({message: 'user_id does not exist.'});
             }
             const ownership = await resolveOwnership(actor, payloadInput);
-            const usableAssets = await assertAssetsUsable({
-                knex: models.Base.knex,
-                // @ts-ignore
-                SocialGroup: models.SocialGroup,
-                isSystemAdmin
-            }, actor, validated.assetIds);
+            let usableAssets;
+            try {
+                usableAssets = await assertAssetsUsable({
+                    knex: models.Base.knex,
+                    // @ts-ignore
+                    SocialGroup: models.SocialGroup,
+                    isSystemAdmin
+                }, actor, validated.assetIds);
+            } catch (error) {
+                // oral-video reports assets denied by the access check as invalid
+                // job input (422); missing assets and older templates retain 404.
+                if (validated.payload.template_id === 'oral-video' && error instanceof errors.NoPermissionError) {
+                    throw new errors.ValidationError({message: 'An oral-video asset is not available to this user.', code: 'VIDEO_JOB_ORAL_ASSET_NOT_USABLE'});
+                }
+                throw error;
+            }
             // explainer background music: a tenant-wide BGM row with its information
             // filled in (front explainer-bgm-assets-plan §6). Anyone may use it.
             if (validated.payload.bgm_asset_id && !(await bgmTracks.loadUsableBgm(models.Base.knex, validated.payload.bgm_asset_id))) {
@@ -536,6 +546,53 @@ const controller = {
             // (front explainer-video-plan §3.3), so a video is refused here, not at render.
             if (validated.payload.template_id === 'explainer' && usableAssets.some(row => String(row.asset_type || '').trim().toLowerCase() !== 'image')) {
                 throw new errors.ValidationError({message: 'The pictures of an explainer video must be images.', code: 'VIDEO_JOB_EXPLAINER_NOT_IMAGE'});
+            }
+            if (validated.payload.template_id === 'oral-video') {
+                const rolesByAsset = new Map();
+                const addAssetRole = (assetId, role, expectedType) => {
+                    if (!assetId) {
+                        return;
+                    }
+                    const roles = rolesByAsset.get(assetId) || new Map();
+                    roles.set(role, expectedType);
+                    rolesByAsset.set(assetId, roles);
+                };
+                validated.payload.scenes.forEach((scene) => {
+                    addAssetRole(scene.image_asset_id, 'scene-image', 'image');
+                    addAssetRole(scene.video_asset_id, 'scene-video', 'video');
+                });
+                if (validated.payload.voice.source === 'recording') {
+                    addAssetRole(validated.payload.voice.audio_asset_id, 'voice-audio', 'audio');
+                }
+                addAssetRole(validated.photoAssetId, 'avatar-photo', 'image');
+                const assetById = new Map(usableAssets.map(row => [row.id, row]));
+                for (const assetId of validated.assetIds) {
+                    const asset = assetById.get(assetId);
+                    const assetType = String(asset?.asset_type || '').trim().toLowerCase();
+                    const roles = rolesByAsset.get(assetId);
+                    const expectedTypes = roles ? [...new Set(roles.values())] : [];
+                    if (expectedTypes.length !== 1) {
+                        const roleNames = roles ? [...roles.keys()].join(', ') : 'unknown';
+                        throw new errors.ValidationError({message: `Oral-video asset ${assetId} has incompatible media roles: ${roleNames}.`, code: 'VIDEO_JOB_ORAL_ASSET_ROLE_CONFLICT'});
+                    }
+                    const expected = expectedTypes[0];
+                    if (assetType !== expected) {
+                        throw new errors.ValidationError({message: `Oral-video asset ${assetId} must be a ${expected}.`, code: 'VIDEO_JOB_ORAL_ASSET_TYPE_INVALID'});
+                    }
+                    if (asset.project_id && asset.project_id !== ownership.projectId) {
+                        throw new errors.ValidationError({message: 'An oral-video asset belongs to another project.', code: 'VIDEO_JOB_ORAL_ASSET_PROJECT_MISMATCH'});
+                    }
+                }
+                for (const videoAssetId of validated.videoAssetIds) {
+                    try {
+                        await assertOwnVideo({knex: models.Base.knex}, actor, videoAssetId, 'scenes[].video_asset_id');
+                    } catch (error) {
+                        if (error instanceof errors.NoPermissionError) {
+                            throw new errors.ValidationError({message: 'An oral-video video asset must be your own video.', code: 'VIDEO_JOB_ORAL_ASSET_NOT_USABLE'});
+                        }
+                        throw error;
+                    }
+                }
             }
             if (validated.clipAssetId) {
                 await assertOwnVideo({knex: models.Base.knex}, actor, validated.clipAssetId);
@@ -869,9 +926,10 @@ const controller = {
             assertWorker(frame, row);
             const payload = parseJson(row.payload, {});
             const ids = [...new Set([
-                ...(Array.isArray(payload.scenes) ? payload.scenes.map(scene => scene?.image_asset_id) : []),
+                ...(Array.isArray(payload.scenes) ? payload.scenes.flatMap(scene => [scene?.image_asset_id, scene?.video_asset_id]) : []),
                 payload.avatar?.photo_asset_id,
                 payload.clip?.video_asset_id,
+                payload.voice?.audio_asset_id,
                 // explainer pictures (scenes[].asset_id, steps[].asset_id): the same
                 // reading that add used to check access
                 ...(payload.template_id === explainer.TEMPLATE ? explainer.assetIdsOf(payload) : [])

@@ -29,9 +29,9 @@ const VOICE_PROVIDERS = ['qwen'];
 // asks for one sentence per line, and the runner joins and times the
 // narration line by line), so `first` is the whole of lines[0], even if a
 // creator wrote two sentences on it; without a script it is the first
-// segment of the transcription. `none` (no face) is not taken yet: it needs the
-// presenter to be optional (plan §3.1), a later PR.
-const FACE_SCOPES = ['all', 'first'];
+// segment of the transcription. `first_last` applies the face to the first and
+// last sentence; `none` omits the face and presenter.
+const FACE_SCOPES = ['all', 'first', 'first_last', 'none'];
 const FIELDS = new Set(['video_asset_id', 'presenter', 'lines', 'voice', 'original_audio_volume', 'captions', 'trim_start', 'trim_end',
     'aspect', 'fit', 'source_duration_seconds', 'base_job_id', 'face_scope']);
 const PRESENTER_FIELDS = new Set(['profile_id', 'photo_asset_id', 'people_consent']);
@@ -81,10 +81,9 @@ const limits = () => {
         // Wan3's list price, 0.05 USD a second (plan §11 decision 3).
         faceSecondCostUsd: shared.prices.face_second_usd,
         maxVideoSeconds: shared.max_seconds.media_avatar,
-        // With the face on the first line only, the length is no longer
-        // bounded by the face seconds: the longest voice-only video (the
-        // technical cap unless one job's USD is tiny). The cost (the first
-        // line's face + the voice) is still checked against the per-job cap.
+        // `first`, `first_last`, and `none` are no longer bounded by face
+        // seconds: use the longest voice-only video (technical cap unless one
+        // job's USD is tiny). Their face and voice costs still share the cap.
         maxFirstScopeSeconds: shared.max_seconds.voice_only,
         shared
     };
@@ -167,7 +166,7 @@ const money = value => Math.round(value * 10000) / 10000;
 const chunkedFaceSeconds = (seconds, chunks) => Math.max(FACE_MIN_SECONDS, Math.ceil(seconds + chunks * ESTIMATE_EXTRA_SECONDS_PER_CHUNK - 1e-9));
 
 /** The longest (trimmed) video of a face scope. */
-const maxSecondsOf = (cfg, faceScope) => (faceScope === 'first' ? cfg.maxFirstScopeSeconds : cfg.maxVideoSeconds);
+const maxSecondsOf = (cfg, faceScope) => (faceScope === 'all' ? cfg.maxVideoSeconds : cfg.maxFirstScopeSeconds);
 
 /**
  * The job type of a create request. Anything but the two known types is
@@ -229,7 +228,9 @@ const estimate = (avatar, lang) => {
         chunks = Math.max(1, Math.ceil(spoken / ESTIMATE_CHUNK_SECONDS));
     }
     let faceSeconds = chunkedFaceSeconds(spoken, chunks);
-    if (avatar.face_scope === 'first') {
+    if (avatar.face_scope === 'none') {
+        faceSeconds = 0;
+    } else if (avatar.face_scope === 'first') {
         if (avatar.lines.length) {
             const first = narrationPlan(avatar.lines.slice(0, 1), rate);
             faceSeconds = chunkedFaceSeconds(first.seconds, first.chunks);
@@ -242,12 +243,23 @@ const estimate = (avatar, lang) => {
             // the real seconds against the per-job cap before sending.
             faceSeconds = chunkedFaceSeconds(Math.min(spoken, ESTIMATE_CHUNK_SECONDS), 1);
         }
+    } else if (avatar.face_scope === 'first_last') {
+        if (avatar.lines.length) {
+            const first = narrationPlan(avatar.lines.slice(0, 1), rate);
+            const last = avatar.lines.length > 1 ? narrationPlan(avatar.lines.slice(-1), rate) : null;
+            faceSeconds = chunkedFaceSeconds(first.seconds, first.chunks)
+                + (last ? chunkedFaceSeconds(last.seconds, last.chunks) : 0);
+        } else {
+            const firstSeconds = Math.min(spoken, ESTIMATE_CHUNK_SECONDS);
+            const lastSeconds = spoken > ESTIMATE_CHUNK_SECONDS ? Math.min(spoken - firstSeconds, ESTIMATE_CHUNK_SECONDS) : 0;
+            faceSeconds = chunkedFaceSeconds(firstSeconds, 1) + (lastSeconds ? chunkedFaceSeconds(lastSeconds, 1) : 0);
+        }
     }
     const voiceUsd = money(lines * cfg.voiceLineCostUsd);
     const faceUsd = money(faceSeconds * cfg.faceSecondCostUsd);
     return {
         voice_lines: lines,
-        face_scope: avatar.face_scope === 'first' ? 'first' : 'all',
+        face_scope: avatar.face_scope,
         narration_seconds: round1(spoken),
         // Seconds the runner holds the video's last frame when the narration
         // runs past the video (within SCRIPT_OVER_GRACE_SECONDS); 0 otherwise.
@@ -290,30 +302,39 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
         fail('avatar.video_asset_id must be the gallery id of your own video.');
     }
 
+    const faceScope = choice(input.face_scope, 'avatar.face_scope', FACE_SCOPES, 'all');
     const presenter = input.presenter;
-    if (!isObject(presenter)) {
-        fail('avatar.presenter is required.');
-    }
-    onlyFields(presenter, PRESENTER_FIELDS, 'avatar.presenter');
-    const profileId = presenter.profile_id || null;
-    const photoAssetId = presenter.photo_asset_id || null;
-    if (Boolean(profileId) === Boolean(photoAssetId)) {
-        fail('avatar.presenter needs exactly one of profile_id or photo_asset_id.');
-    }
-    if (profileId && (typeof profileId !== 'string' || !ID.test(profileId))) {
-        fail('avatar.presenter.profile_id must be an avatar profile id.');
-    }
-    if (photoAssetId && (typeof photoAssetId !== 'string' || !ID.test(photoAssetId))) {
-        fail('avatar.presenter.photo_asset_id must be a gallery asset id.');
-    }
-    if (presenter.people_consent !== undefined && typeof presenter.people_consent !== 'boolean') {
-        fail('avatar.presenter.people_consent must be true or false.');
-    }
-    // An uploaded photo is sent to an AI abroad: the creator must confirm the
-    // person in it agreed (plan §5, §8.1). A registered profile was approved
-    // (rights_status) when it was registered.
-    if (photoAssetId && presenter.people_consent !== true) {
-        fail('A presenter photo needs the creator to confirm that the person in it agreed (avatar.presenter.people_consent).', 'MEDIA_AVATAR_PEOPLE_CONSENT_REQUIRED');
+    let profileId = null;
+    let photoAssetId = null;
+    if (faceScope === 'none') {
+        if (presenter !== undefined && presenter !== null) {
+            fail('avatar.presenter must be omitted when avatar.face_scope is none.');
+        }
+    } else {
+        if (!isObject(presenter)) {
+            fail('avatar.presenter is required unless avatar.face_scope is none.');
+        }
+        onlyFields(presenter, PRESENTER_FIELDS, 'avatar.presenter');
+        profileId = presenter.profile_id || null;
+        photoAssetId = presenter.photo_asset_id || null;
+        if (Boolean(profileId) === Boolean(photoAssetId)) {
+            fail('avatar.presenter needs exactly one of profile_id or photo_asset_id.');
+        }
+        if (profileId && (typeof profileId !== 'string' || !ID.test(profileId))) {
+            fail('avatar.presenter.profile_id must be an avatar profile id.');
+        }
+        if (photoAssetId && (typeof photoAssetId !== 'string' || !ID.test(photoAssetId))) {
+            fail('avatar.presenter.photo_asset_id must be a gallery asset id.');
+        }
+        if (presenter.people_consent !== undefined && typeof presenter.people_consent !== 'boolean') {
+            fail('avatar.presenter.people_consent must be true or false.');
+        }
+        // An uploaded photo is sent to an AI abroad: the creator must confirm the
+        // person in it agreed (plan §5, §8.1). A registered profile was approved
+        // (rights_status) when it was registered.
+        if (photoAssetId && presenter.people_consent !== true) {
+            fail('A presenter photo needs the creator to confirm that the person in it agreed (avatar.presenter.people_consent).', 'MEDIA_AVATAR_PEOPLE_CONSENT_REQUIRED');
+        }
     }
 
     const rawLines = input.lines === undefined || input.lines === null ? [] : input.lines;
@@ -356,8 +377,6 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
     }
     const usedSeconds = trimEnd - trimStart;
 
-    const faceScope = choice(input.face_scope, 'avatar.face_scope', FACE_SCOPES, 'all');
-
     const baseJobId = input.base_job_id || null;
     if (baseJobId && (typeof baseJobId !== 'string' || !ID.test(baseJobId))) {
         fail('avatar.base_job_id must be a media job id.');
@@ -365,7 +384,7 @@ const validateMediaAvatarInput = (input, {lang} = {}) => {
 
     const avatar = {
         video_asset_id: videoAssetId,
-        presenter: {
+        presenter: faceScope === 'none' ? null : {
             profile_id: profileId,
             photo_asset_id: photoAssetId,
             people_consent: presenter.people_consent === true
