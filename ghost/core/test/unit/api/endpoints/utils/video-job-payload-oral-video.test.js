@@ -5,6 +5,7 @@ const photo = 'ddddddddddddddddddddddd1';
 const video = 'ddddddddddddddddddddddd2';
 const presenter = 'ddddddddddddddddddddddd3';
 const audio = 'ddddddddddddddddddddddd4';
+const consent = 'ddddddddddddddddddddddd5';
 
 const scene = (key, asset = photo, duration_seconds) => ({
     key,
@@ -62,14 +63,19 @@ describe('oral-video payload', function () {
             ...extra
         });
         const free = validateVideoJobPayload(payload({avatar: {mode: 'all', photo_asset_id: presenter}})).estimate;
-        const paidAll = validateVideoJobPayload(payload({avatar: {mode: 'all', photo_asset_id: presenter, paid_generation: true}})).estimate;
-        const paidFirstLast = validateVideoJobPayload(payload({avatar: {mode: 'first_last', photo_asset_id: presenter, paid_generation: true}})).estimate;
+        const paidAll = validateVideoJobPayload(payload({avatar: {mode: 'all', photo_asset_id: presenter, paid_generation: true, consent_id: consent}})).estimate;
+        const paidFirstLast = validateVideoJobPayload(payload({avatar: {mode: 'first_last', photo_asset_id: presenter, paid_generation: true, consent_id: consent}})).estimate;
         assert.equal(free.avatar_face_seconds, 0);
         assert.equal(free.avatar_usd, 0);
         assert.ok(paidAll.avatar_face_seconds > paidFirstLast.avatar_face_seconds);
         assert.ok(paidFirstLast.avatar_face_seconds > 0);
         assert.ok(paidAll.cost_usd > free.cost_usd);
         assert.ok(paidFirstLast.cost_usd > free.cost_usd);
+        // 有料の顔生成には写真の人物の同意（consent_id）が要る
+        failsWith(() => validateVideoJobPayload(payload({avatar: {mode: 'all', photo_asset_id: presenter, paid_generation: true}})), 'VIDEO_JOB_CONSENT_REQUIRED');
+        const paid = validateVideoJobPayload(payload({avatar: {mode: 'all', photo_asset_id: presenter, paid_generation: true, consent_id: consent}}));
+        assert.equal(paid.consentId, consent);
+        assert.equal(paid.photoAssetId, presenter);
     });
 
     it('accepts user recorded audio and video scenes and returns both media assets', function () {

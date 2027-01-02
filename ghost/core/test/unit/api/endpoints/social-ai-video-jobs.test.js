@@ -1367,11 +1367,25 @@ describe('Video jobs and avatar consents', function () {
             assert.equal(job.estimate.video_seconds, 3);
         });
 
-        it('rejects private, cross-project, and wrong media type assets before creating a job', async function () {
+        it('rejects private, missing, cross-project, and wrong media type assets before creating a job', async function () {
             await rejects(jobs.add.query(addFrame(USER, {payload: payload(OTHER_PRIVATE)})), {code: 'VIDEO_JOB_ORAL_ASSET_NOT_USABLE'});
+            await rejects(jobs.add.query(addFrame(USER, {payload: payload(MISSING_ASSET)})), {code: 'VIDEO_JOB_ORAL_ASSET_NOT_USABLE'});
             await rejects(jobs.add.query(addFrame(USER, {payload: payload(OTHER_PROJECT_PHOTO)})), {code: 'VIDEO_JOB_ORAL_ASSET_PROJECT_MISMATCH'});
             await rejects(jobs.add.query(addFrame(USER, {payload: payload(OWN_VIDEO)})), {code: 'VIDEO_JOB_ORAL_ASSET_TYPE_INVALID'});
             assert.equal(await database('social_ai_video_jobs').count('* as count').first().then(row => Number(row.count)), 0);
+        });
+
+        it('refuses the same asset in two different roles even when one role would fit', async function () {
+            const oral = payload();
+            oral.scenes = [
+                {key: 's1', title: '動画', video_asset_id: OWN_VIDEO, duration_seconds: 12},
+                {key: 's2', title: '写真', image_asset_id: OWN_VIDEO}
+            ];
+            oral.lines = [
+                {key: 'l1', scene_key: 's1', text: '動画の本文です。', start_seconds: 0, end_seconds: 3},
+                {key: 'l2', scene_key: 's2', text: '写真の本文です。', start_seconds: 0, end_seconds: 3}
+            ];
+            await rejects(jobs.add.query(addFrame(USER, {payload: oral})), {code: 'VIDEO_JOB_ORAL_ASSET_TYPE_INVALID'});
         });
 
         it('accepts an owned video scene and checks its asset through the own-video rule', async function () {
@@ -1380,6 +1394,33 @@ describe('Video jobs and avatar consents', function () {
             const job = await jobs.add.query(addFrame(USER, {payload: oral}));
             assert.equal(job.estimate.video_seconds, 12);
             assert.equal(job.estimate.avatar_usd, 0);
+            // A video uploaded into a group area (shared) is refused even when the creator owns it
+            const shared = payload();
+            shared.scenes = [{key: 's1', title: '動画', video_asset_id: GROUP_VIDEO, duration_seconds: 12}];
+            await rejects(jobs.add.query(addFrame(USER, {payload: shared})), {code: 'VIDEO_JOB_ORAL_ASSET_NOT_USABLE'});
+        });
+
+        it('returns the oral-video video scene and recorded voice assets to the worker', async function () {
+            const oral = payload();
+            oral.scenes = [{key: 's1', title: '動画', video_asset_id: OWN_VIDEO, duration_seconds: 12}];
+            const job = await jobs.add.query(addFrame(USER, {payload: oral}));
+            const claim = await jobs.claim.query(worker({worker_id: 'video-1'}));
+            const result = await jobs.inputAssets.query(worker(lease(claim), {id: job.id}));
+            assert.deepEqual(result.assets.map(a => a.id).sort(), [OWN_AUDIO, OWN_VIDEO].sort());
+            assert.equal(result.assets.find(a => a.id === OWN_VIDEO).asset_type, 'video');
+            assert.equal(result.assets.find(a => a.id === OWN_AUDIO).asset_type, 'audio');
+        });
+
+        it('needs the person\'s consent for a paid avatar generation', async function () {
+            const paid = avatar => payload(OWN_PHOTO, {avatar: {mode: 'all', photo_asset_id: OWN_PHOTO, paid_generation: true, ...avatar}});
+            await rejects(jobs.add.query(addFrame(USER, {payload: paid({})})), {errorType: 'ValidationError', code: 'VIDEO_JOB_CONSENT_REQUIRED'});
+            const consent = await consents.add.query(staff(USER, {
+                socialaiavatarconsents: [{photo_asset_id: OWN_PHOTO, subject_name: '本人', consented_by_name: '本人', uses: ['video_avatar']}]
+            }));
+            const job = await jobs.add.query(addFrame(USER, {payload: paid({consent_id: consent.id})}));
+            assert.equal(job.status, 'queued');
+            assert.equal(job.avatar_consent_id, consent.id);
+            assert.equal(job.estimate.avatar_paid_generation, true);
         });
     });
 

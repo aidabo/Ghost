@@ -25,12 +25,14 @@ const VOICE_PROVIDERS = ['qwen'];
 // talking-video-flow-plan.md §5): `all` every sentence (the old behaviour and
 // the default for a request without the field), `first` the first sentence
 // only (the face is made only for it; after it no circle is shown, the voice
-// and the captions go on). A "sentence" is one entry of `lines` (the dialog
-// asks for one sentence per line, and the runner joins and times the
-// narration line by line), so `first` is the whole of lines[0], even if a
-// creator wrote two sentences on it; without a script it is the first
-// segment of the transcription. `none` (no face) is not taken yet: it needs the
-// presenter to be optional (plan §3.1), a later PR.
+// and the captions go on), `first_last` the first and the last sentence (one
+// sentence is not counted twice), `none` no face (the voice and the captions
+// still run the whole way; the presenter is omitted — sending one is refused).
+// A "sentence" is one entry of `lines` (the dialog asks for one sentence per
+// line, and the runner joins and times the narration line by line), so `first`
+// is the whole of lines[0], even if a creator wrote two sentences on it;
+// without a script `first` is the first segment of the transcription and
+// `first_last` the first and the last segment.
 const FACE_SCOPES = ['all', 'first', 'first_last', 'none'];
 const FIELDS = new Set(['video_asset_id', 'presenter', 'lines', 'voice', 'original_audio_volume', 'captions', 'trim_start', 'trim_end',
     'aspect', 'fit', 'source_duration_seconds', 'base_job_id', 'face_scope']);
@@ -81,10 +83,11 @@ const limits = () => {
         // Wan3's list price, 0.05 USD a second (plan §11 decision 3).
         faceSecondCostUsd: shared.prices.face_second_usd,
         maxVideoSeconds: shared.max_seconds.media_avatar,
-        // With the face on the first line only, the length is no longer
+        // With the face limited to the first line (`first`), the first and last
+        // lines (`first_last`) or no face (`none`), the length is no longer
         // bounded by the face seconds: the longest voice-only video (the
-        // technical cap unless one job's USD is tiny). The cost (the first
-        // line's face + the voice) is still checked against the per-job cap.
+        // technical cap unless one job's USD is tiny). The cost (the face of
+        // those lines + the voice) is still checked against the per-job cap.
         maxFirstScopeSeconds: shared.max_seconds.voice_only,
         shared
     };

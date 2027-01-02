@@ -276,6 +276,9 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.deepEqual([firstLast.estimate.face_scope, firstLast.estimate.face_seconds], ['first_last', 24]);
             assert.equal(firstLast.estimate.max_seconds, 120);
             assert.equal(all.total_usd, 3.562);
+            // A single line with first_last: the first and the last are the same line, counted once (same as first).
+            const singleLine = avatarPayload.validateMediaAvatarInput(avatarInput({lines: [{text: 'あ'.repeat(59)}], source_duration_seconds: 12, face_scope: 'first_last'}), {lang: 'ja'}).estimate;
+            assert.equal(singleLine.face_seconds, 12);
             // The length and the held seconds are those of the whole narration, whatever the scope.
             assert.equal(first.estimate.narration_seconds, all.narration_seconds);
             // A first line over 15 s takes 2 chunks (the runner splits it at its quietest point).

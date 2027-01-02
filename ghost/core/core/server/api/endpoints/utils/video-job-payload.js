@@ -571,6 +571,12 @@ const validateOralVideo = (payload, cfg) => {
         }
     } else if (!photoAssetId) {
         fail(`avatar.photo_asset_id is required when avatar.mode is ${avatar.mode}.`);
+    } else if (avatar.paid_generation === true && !consentId) {
+        // A paid face generation sends the presenter's photo to an AI service, so
+        // the person's consent record for that photo (avatar.consent_id) is
+        // required; the endpoint checks the record is the creator's and matches
+        // this photo (assertConsent).
+        fail('avatar.paid_generation needs avatar.consent_id (the person\'s consent for the photo).', 'VIDEO_JOB_CONSENT_REQUIRED');
     }
 
     const assetIds = [...new Set([...sceneAssetIds, ...videoAssetIds, voiceAssetId, photoAssetId].filter(Boolean))];

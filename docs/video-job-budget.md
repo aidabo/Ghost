@@ -222,8 +222,9 @@ i2v・t2v は off、上限は全部既定。入れる手順は front の `docs/o
 ### 口播 `oral-video`
 
 - `scenes[]` は `key`・`title` と画像または動画の asset id 1 つ。動画素材には `duration_seconds` が必要。字幕・語り `lines[]` は `scene_key`・`text`・scene 内の `start_seconds` / `end_seconds` を持ち、同じ scene 内で重複・逆行せず、素材の長さを越えない。
-- `voice.source` は `tts` または本人録音 `recording`。録音は `audio_asset_id` が必須。TTS は行ごとの声費用を計上し、録音には TTS 費用を計上しない。顔は `avatar.mode` の `none`（既定）／`all`／`first_last`。`paid_generation: true` が明示されるまでアバター生成費用は 0。lipsync は受け付けない。
-- 画像・音声は利用可能な asset を確認し、動画は本人が自分の場所へ上げた video asset に限る。asset の `project_id` がある場合は job の project と一致する必要がある。
+- `voice.source` は `tts` または本人録音 `recording`。録音は `audio_asset_id` が必須。TTS は行ごとの声費用を計上し、録音には TTS 費用を計上しない。顔は `avatar.mode` の `none`（既定）／`all`／`first_last`（口播の**シーン**単位で、最初と最後のシーン。`media_avatar` の `face_scope` が言う「文」とは単位が違う）。`paid_generation: true` が明示されるまでアバター生成費用は 0。lipsync は受け付けない。
+- 顔の有料生成 `paid_generation: true` には、写真の人物の同意レコード `avatar.consent_id` が必須（その写真についての本人同意。`assertConsent` が作成者のもの・写真が一致するかを確かめる）。無い場合は 422 `VIDEO_JOB_CONSENT_REQUIRED`。
+- 画像・音声は利用可能な asset を確認し、動画は本人が自分の場所へ上げた video asset に限る。asset の `project_id` がある場合は job の project と一致する必要がある。asset 1 つは 1 つの役割（image／video／audio）にだけ使い、gallery の `asset_type` と一致しなければならない。worker の `inputAssets` は口播の動画素材 `scenes[].video_asset_id` と録音 `voice.audio_asset_id` も返す。
 
 空の値（`VAR=`）は既定として読む（`Number('')` を 0 にしない）。なので compose には `${VAR:-}` の形で書いてよい:
 

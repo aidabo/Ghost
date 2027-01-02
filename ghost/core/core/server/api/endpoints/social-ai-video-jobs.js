@@ -523,10 +523,11 @@ const controller = {
                     isSystemAdmin
                 }, actor, validated.assetIds);
             } catch (error) {
-                // oral-video deliberately reports unusable media as invalid job
+                // oral-video reports a missing or unusable asset as invalid job
                 // input (422); older templates retain their existing 403/404.
-                if (validated.payload.template_id === 'oral-video' && error instanceof errors.NoPermissionError) {
-                    throw new errors.ValidationError({message: 'An oral-video asset is not available to this user.', code: 'VIDEO_JOB_ORAL_ASSET_NOT_USABLE'});
+                if (validated.payload.template_id === 'oral-video'
+                    && (error instanceof errors.NoPermissionError || error instanceof errors.NotFoundError)) {
+                    throw new errors.ValidationError({message: 'An oral-video asset is missing or not available to this user.', code: 'VIDEO_JOB_ORAL_ASSET_NOT_USABLE'});
                 }
                 throw error;
             }
@@ -548,19 +549,33 @@ const controller = {
                 throw new errors.ValidationError({message: 'The pictures of an explainer video must be images.', code: 'VIDEO_JOB_EXPLAINER_NOT_IMAGE'});
             }
             if (validated.payload.template_id === 'oral-video') {
-                const videoIds = new Set(validated.videoAssetIds);
-                const audioId = validated.payload.voice.source === 'recording' ? validated.payload.voice.audio_asset_id : null;
-                const photoId = validated.photoAssetId;
-                const imageIds = new Set(validated.payload.scenes.map(scene => scene.image_asset_id).filter(Boolean));
+                // Every asset must be used in one role (image, video or audio) that
+                // matches its gallery type. The same id in two different roles is
+                // refused even when one of them would fit.
+                const rolesByAsset = new Map();
+                const addRole = (assetId, role) => {
+                    if (!assetId) {
+                        return;
+                    }
+                    const roles = rolesByAsset.get(assetId) || new Set();
+                    roles.add(role);
+                    rolesByAsset.set(assetId, roles);
+                };
+                validated.payload.scenes.forEach((scene) => {
+                    addRole(scene.image_asset_id, 'image');
+                    addRole(scene.video_asset_id, 'video');
+                });
+                if (validated.payload.voice.source === 'recording') {
+                    addRole(validated.payload.voice.audio_asset_id, 'audio');
+                }
+                addRole(validated.photoAssetId, 'image');
                 const assetById = new Map(usableAssets.map(row => [row.id, row]));
                 for (const assetId of validated.assetIds) {
+                    const roles = [...(rolesByAsset.get(assetId) || [])];
                     const asset = assetById.get(assetId);
                     const assetType = String(asset?.asset_type || '').trim().toLowerCase();
-                    const expected = videoIds.has(assetId) ? 'video'
-                        : assetId === audioId ? 'audio'
-                            : imageIds.has(assetId) || assetId === photoId ? 'image' : null;
-                    if (!expected || assetType !== expected) {
-                        throw new errors.ValidationError({message: `Oral-video asset ${assetId} must be a ${expected || 'supported media asset'}.`, code: 'VIDEO_JOB_ORAL_ASSET_TYPE_INVALID'});
+                    if (roles.length !== 1 || assetType !== roles[0]) {
+                        throw new errors.ValidationError({message: `Oral-video asset ${assetId} must match its asset type and one role (image, video or audio).`, code: 'VIDEO_JOB_ORAL_ASSET_TYPE_INVALID'});
                     }
                     if (asset.project_id && asset.project_id !== ownership.projectId) {
                         throw new errors.ValidationError({message: 'An oral-video asset belongs to another project.', code: 'VIDEO_JOB_ORAL_ASSET_PROJECT_MISMATCH'});
@@ -912,6 +927,13 @@ const controller = {
                 ...(Array.isArray(payload.scenes) ? payload.scenes.map(scene => scene?.image_asset_id) : []),
                 payload.avatar?.photo_asset_id,
                 payload.clip?.video_asset_id,
+                // oral-video: video scenes and the creator's recorded voice
+                ...(payload.template_id === 'oral-video'
+                    ? [
+                        ...(Array.isArray(payload.scenes) ? payload.scenes.map(scene => scene?.video_asset_id) : []),
+                        payload.voice?.audio_asset_id
+                    ]
+                    : []),
                 // explainer pictures (scenes[].asset_id, steps[].asset_id): the same
                 // reading that add used to check access
                 ...(payload.template_id === explainer.TEMPLATE ? explainer.assetIdsOf(payload) : [])
