@@ -19,7 +19,7 @@ const ASSET_ID = /^[a-f0-9]{24}$/;
 // @param {string} actor
 // @param {string[]} assetIds
 // @returns {Promise<object[]>} the asset rows that were checked (id, user_id,
-//   group_id, storage_key, storage_url, asset_type, original_filename). A caller
+//   group_id, project_id, storage_key, storage_url, asset_type, original_filename). A caller
 //   that needs the asset's fields must use these rows, not read them again: a
 //   second read could see a group change made after the check.
 const assertAssetsUsable = async ({knex, SocialGroup, isSystemAdmin}, actor, assetIds) => {
@@ -35,7 +35,7 @@ const assertAssetsUsable = async ({knex, SocialGroup, isSystemAdmin}, actor, ass
             throw new errors.ValidationError({message: 'Asset ids must be gallery asset ids.'});
         }
     });
-    const rows = await knex('social_media_assets').whereIn('id', ids).select('id', 'user_id', 'group_id', 'storage_key', 'storage_url', 'asset_type', 'original_filename');
+    const rows = await knex('social_media_assets').whereIn('id', ids).select('id', 'user_id', 'group_id', 'project_id', 'storage_key', 'storage_url', 'asset_type', 'original_filename');
     const byId = new Map(rows.map(row => [row.id, row]));
     const missing = ids.filter(id => !byId.has(id));
     if (missing.length) {
@@ -79,7 +79,7 @@ const assertOwnVideo = async ({knex}, actor, assetId, field = 'clip.video_asset_
     if (!actor) {
         throw new errors.NoPermissionError({message: 'A user is required to use gallery assets.'});
     }
-    const row = await knex('social_media_assets').where({id: assetId}).first('id', 'user_id', 'group_id', 'owner_scope', 'asset_type', 'storage_url', 'original_filename');
+    const row = await knex('social_media_assets').where({id: assetId}).first('id', 'user_id', 'group_id', 'project_id', 'owner_scope', 'asset_type', 'storage_url', 'original_filename');
     if (!row) {
         throw new errors.NotFoundError({message: `Gallery asset not found: ${assetId}`});
     }

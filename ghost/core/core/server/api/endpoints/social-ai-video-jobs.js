@@ -514,12 +514,22 @@ const controller = {
                 throw new errors.ValidationError({message: 'user_id does not exist.'});
             }
             const ownership = await resolveOwnership(actor, payloadInput);
-            const usableAssets = await assertAssetsUsable({
-                knex: models.Base.knex,
-                // @ts-ignore
-                SocialGroup: models.SocialGroup,
-                isSystemAdmin
-            }, actor, validated.assetIds);
+            let usableAssets;
+            try {
+                usableAssets = await assertAssetsUsable({
+                    knex: models.Base.knex,
+                    // @ts-ignore
+                    SocialGroup: models.SocialGroup,
+                    isSystemAdmin
+                }, actor, validated.assetIds);
+            } catch (error) {
+                // oral-video deliberately reports unusable media as invalid job
+                // input (422); older templates retain their existing 403/404.
+                if (validated.payload.template_id === 'oral-video' && error instanceof errors.NoPermissionError) {
+                    throw new errors.ValidationError({message: 'An oral-video asset is not available to this user.', code: 'VIDEO_JOB_ORAL_ASSET_NOT_USABLE'});
+                }
+                throw error;
+            }
             // explainer background music: a tenant-wide BGM row with its information
             // filled in (front explainer-bgm-assets-plan §6). Anyone may use it.
             if (validated.payload.bgm_asset_id && !(await bgmTracks.loadUsableBgm(models.Base.knex, validated.payload.bgm_asset_id))) {
@@ -536,6 +546,36 @@ const controller = {
             // (front explainer-video-plan §3.3), so a video is refused here, not at render.
             if (validated.payload.template_id === 'explainer' && usableAssets.some(row => String(row.asset_type || '').trim().toLowerCase() !== 'image')) {
                 throw new errors.ValidationError({message: 'The pictures of an explainer video must be images.', code: 'VIDEO_JOB_EXPLAINER_NOT_IMAGE'});
+            }
+            if (validated.payload.template_id === 'oral-video') {
+                const videoIds = new Set(validated.videoAssetIds);
+                const audioId = validated.payload.voice.source === 'recording' ? validated.payload.voice.audio_asset_id : null;
+                const photoId = validated.photoAssetId;
+                const imageIds = new Set(validated.payload.scenes.map(scene => scene.image_asset_id).filter(Boolean));
+                const assetById = new Map(usableAssets.map(row => [row.id, row]));
+                for (const assetId of validated.assetIds) {
+                    const asset = assetById.get(assetId);
+                    const assetType = String(asset?.asset_type || '').trim().toLowerCase();
+                    const expected = videoIds.has(assetId) ? 'video'
+                        : assetId === audioId ? 'audio'
+                            : imageIds.has(assetId) || assetId === photoId ? 'image' : null;
+                    if (!expected || assetType !== expected) {
+                        throw new errors.ValidationError({message: `Oral-video asset ${assetId} must be a ${expected || 'supported media asset'}.`, code: 'VIDEO_JOB_ORAL_ASSET_TYPE_INVALID'});
+                    }
+                    if (asset.project_id && asset.project_id !== ownership.projectId) {
+                        throw new errors.ValidationError({message: 'An oral-video asset belongs to another project.', code: 'VIDEO_JOB_ORAL_ASSET_PROJECT_MISMATCH'});
+                    }
+                }
+                for (const videoAssetId of validated.videoAssetIds) {
+                    try {
+                        await assertOwnVideo({knex: models.Base.knex}, actor, videoAssetId, 'scenes[].video_asset_id');
+                    } catch (error) {
+                        if (error instanceof errors.NoPermissionError) {
+                            throw new errors.ValidationError({message: 'An oral-video video asset must be your own video.', code: 'VIDEO_JOB_ORAL_ASSET_NOT_USABLE'});
+                        }
+                        throw error;
+                    }
+                }
             }
             if (validated.clipAssetId) {
                 await assertOwnVideo({knex: models.Base.knex}, actor, validated.clipAssetId);

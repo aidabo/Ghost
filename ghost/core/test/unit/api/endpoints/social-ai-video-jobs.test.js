@@ -28,6 +28,8 @@ const OWN_VIDEO = 'ddddddddddddddddddddddd4';
 const OTHER_VIDEO = 'ddddddddddddddddddddddd5';
 // uploaded by USER, but into a group's area (shared), not USER's own area
 const GROUP_VIDEO = 'ddddddddddddddddddddddd6';
+const OWN_AUDIO = 'ddddddddddddddddddddddd7';
+const OTHER_PROJECT_PHOTO = 'ddddddddddddddddddddddd8';
 const MIB = 1024 * 1024;
 
 const staff = (user, data = {}, options = {}) => ({data, options: {...options, context: {user}}});
@@ -145,13 +147,15 @@ describe('Video jobs and avatar consents', function () {
         await database('social_ai_video_cost_months').del();
         await database('social_ai_avatar_consents').del();
         await database('social_media_assets').del();
-        const asset = (id, userId, groupId = null, assetType = 'image') => ({
+        const asset = (id, userId, groupId = null, assetType = 'image', projectId = null) => ({
             id, user_id: userId, group_id: groupId, owner_scope: groupId ? 'group' : 'user', storage_key: `gallery/${id}.jpg`,
             storage_key_hash: id, storage_url: `https://example.test/${id}.jpg`, asset_type: assetType,
+            project_id: projectId,
             created_at: '2026-01-01 00:00:00'
         });
         await database('social_media_assets').insert([
             asset(OWN_PHOTO, USER), asset(OTHER_PRIVATE, OTHER), asset(OTHER_IN_GROUP, OTHER, GROUP_OK),
+            asset(OWN_AUDIO, USER, null, 'audio'), asset(OTHER_PROJECT_PHOTO, USER, null, 'image', OWN_PROJECT_2),
             asset(OWN_VIDEO, USER, null, 'video'), asset(OTHER_VIDEO, OTHER, null, 'video'), asset(GROUP_VIDEO, USER, GROUP_OK, 'video')
         ]);
     });
@@ -1338,6 +1342,44 @@ describe('Video jobs and avatar consents', function () {
             const result = await jobs.inputAssets.query(worker(lease(claim), {id: job.id}));
             assert.deepEqual(result.assets.map(a => a.id).sort(), [OWN_PHOTO, OWN_VIDEO].sort());
             assert.equal(result.assets.find(a => a.id === OWN_VIDEO).asset_type, 'video');
+        });
+    });
+
+    describe('oral-video', function () {
+        const payload = (imageAssetId = OWN_PHOTO, extra = {}) => ({
+            template_id: 'oral-video',
+            template_version: 1,
+            lang: 'ja',
+            aspect: '9:16',
+            scenes: [{key: 's1', title: '冒頭', image_asset_id: imageAssetId}],
+            lines: [{key: 'l1', scene_key: 's1', text: '口播の本文です。', start_seconds: 0, end_seconds: 3}],
+            voice: {source: 'recording', audio_asset_id: OWN_AUDIO},
+            ...extra
+        });
+
+        it('adds a recorded oral-video job and estimates no avatar without an explicit paid flag', async function () {
+            const job = await jobs.add.query(addFrame(USER, {payload: payload()}));
+            assert.equal(job.status, 'queued');
+            assert.equal(job.estimate.avatar_mode, 'none');
+            assert.equal(job.estimate.avatar_paid_generation, false);
+            assert.equal(job.estimate.avatar_usd, 0);
+            assert.equal(job.estimate.voice_usd, 0);
+            assert.equal(job.estimate.video_seconds, 3);
+        });
+
+        it('rejects private, cross-project, and wrong media type assets before creating a job', async function () {
+            await rejects(jobs.add.query(addFrame(USER, {payload: payload(OTHER_PRIVATE)})), {code: 'VIDEO_JOB_ORAL_ASSET_NOT_USABLE'});
+            await rejects(jobs.add.query(addFrame(USER, {payload: payload(OTHER_PROJECT_PHOTO)})), {code: 'VIDEO_JOB_ORAL_ASSET_PROJECT_MISMATCH'});
+            await rejects(jobs.add.query(addFrame(USER, {payload: payload(OWN_VIDEO)})), {code: 'VIDEO_JOB_ORAL_ASSET_TYPE_INVALID'});
+            assert.equal(await database('social_ai_video_jobs').count('* as count').first().then(row => Number(row.count)), 0);
+        });
+
+        it('accepts an owned video scene and checks its asset through the own-video rule', async function () {
+            const oral = payload();
+            oral.scenes = [{key: 's1', title: '動画', video_asset_id: OWN_VIDEO, duration_seconds: 12}];
+            const job = await jobs.add.query(addFrame(USER, {payload: oral}));
+            assert.equal(job.estimate.video_seconds, 12);
+            assert.equal(job.estimate.avatar_usd, 0);
         });
     });
 

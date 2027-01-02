@@ -254,7 +254,7 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
                     && error.errorDetails.estimate_usd === 1.154 && error.errorDetails.max_job_usd === 0.1);
         });
 
-        it('face_scope: all by default (an older front), first counts the face of the first line only, others refused', function () {
+        it('face_scope: all by default, first and first_last limit face seconds, and none permits no presenter', function () {
             process.env.VIDEO_JOB_MAX_SECONDS = '120';
             process.env.VIDEO_JOB_MAX_CLIP_LINES = '40';
             // 6 lines of 59 chars ≈ 9.9 s (a 1-minute narration): every line is its own chunk.
@@ -272,6 +272,9 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             // first: 0.3 + 9.92 in 1 chunk → ceil(10.2 + 1.5) = 12 s of face; the voice is still made for all 6 lines.
             assert.deepEqual([first.estimate.face_scope, first.estimate.voice_lines, first.estimate.face_seconds], ['first', 6, 12]);
             assert.equal(first.estimate.total_usd, 0.612);
+            const firstLast = avatarPayload.validateMediaAvatarInput(input({face_scope: 'first_last'}), {lang: 'ja'});
+            assert.deepEqual([firstLast.estimate.face_scope, firstLast.estimate.face_seconds], ['first_last', 24]);
+            assert.equal(firstLast.estimate.max_seconds, 120);
             assert.equal(all.total_usd, 3.562);
             // The length and the held seconds are those of the whole narration, whatever the scope.
             assert.equal(first.estimate.narration_seconds, all.narration_seconds);
@@ -291,8 +294,14 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.ok(transcribed.face_seconds >= Math.ceil(14 + 1));
             // A video shorter than a chunk: the face is only as long as the video.
             assert.equal(avatarPayload.validateMediaAvatarInput(avatarInput({lines: [], face_scope: 'first', source_duration_seconds: 5}), {lang: 'ja'}).estimate.face_seconds, 7);
-            // none (no face) needs an optional presenter: not taken yet. An unknown value is refused.
-            ['none', 'half', 1].forEach((face_scope) => {
+            const none = avatarPayload.validateMediaAvatarInput(input({face_scope: 'none', presenter: undefined}), {lang: 'ja'});
+            assert.equal(none.avatar.presenter, null);
+            assert.equal(none.estimate.face_scope, 'none');
+            assert.equal(none.estimate.face_seconds, 0);
+            assert.equal(none.estimate.face_usd, 0);
+            assert.equal(none.estimate.total_usd, 0.012);
+            assert.throws(() => avatarPayload.validateMediaAvatarInput(input({face_scope: 'none', presenter: {profile_id: PROFILE_OK}}), {lang: 'ja'}), /must be omitted/);
+            ['half', 1].forEach((face_scope) => {
                 assert.throws(() => avatarPayload.validateMediaAvatarInput(input({face_scope}), {lang: 'ja'}), error => error.code === 'MEDIA_AVATAR_INVALID_INPUT');
             });
         });
@@ -492,6 +501,26 @@ describe('Media jobs: media_avatar (video-i2v-plan PR 6a-G)', function () {
             assert.equal(created.cost_estimate_micros, 612000);
             const old = (await jobs.add.query(addAvatar(USER, avatarInput()))).toJSON();
             assert.equal(JSON.parse(old.settings_json).avatar.face_scope, 'all');
+        });
+
+        it('creates a no-presenter media_avatar job without charging avatar generation', async function () {
+            const created = (await jobs.add.query(addAvatar(USER, avatarInput({face_scope: 'none', presenter: undefined})))).toJSON();
+            const savedAvatar = JSON.parse(created.settings_json).avatar;
+            assert.equal(savedAvatar.face_scope, 'none');
+            assert.equal(savedAvatar.presenter.profile_id, null);
+            assert.equal(savedAvatar.presenter.photo_asset_id, null);
+            assert.equal(savedAvatar.estimate.face_seconds, 0);
+            assert.equal(savedAvatar.estimate.face_usd, 0);
+            assert.equal(created.cost_estimate_micros, 2000);
+        });
+
+        it('stores the first_last scope and charges only the first and last sentence face', async function () {
+            const lines = Array.from({length: 6}, () => ({text: 'あ'.repeat(59)}));
+            const created = (await jobs.add.query(addAvatar(USER, avatarInput({lines, source_duration_seconds: 62, face_scope: 'first_last'})))).toJSON();
+            const savedAvatar = JSON.parse(created.settings_json).avatar;
+            assert.equal(savedAvatar.face_scope, 'first_last');
+            assert.equal(savedAvatar.estimate.face_seconds, 24);
+            assert.equal(created.cost_estimate_micros, 1212000);
         });
 
         it('takes the video from the creator\'s own gallery asset, not from the request\'s file_url', async function () {

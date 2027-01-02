@@ -802,7 +802,9 @@ const controller = {
             }
             const videoAssetId = validated.videoAssetId || await findOwnVideoByUrl({knex, owner, url: payload.input_asset_url});
             const video = await assertOwnVideo({knex}, owner, videoAssetId, 'avatar.video_asset_id');
-            const presenter = await resolvePresenter({knex, actor: owner, validated});
+            const presenter = validated.avatar.face_scope === 'none'
+                ? {profile_id: null, photo_asset_id: null, people_consent: false, voice_name: null}
+                : await resolvePresenter({knex, actor: owner, validated});
             await assertBaseJob({knex, actor: owner, baseJobId: validated.baseJobId});
             const avatar = {
                 ...validated.avatar,

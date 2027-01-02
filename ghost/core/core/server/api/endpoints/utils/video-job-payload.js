@@ -33,6 +33,17 @@ const CAPTIONS = ['none', 'narration'];
 const VOICE_LEAD_SECONDS = 0.3;
 const MIB = 1024 * 1024;
 
+// oral-video: timed narration/caption lines over user-owned photos or video.
+// Presenter generation is an optional separately billed step, so its charge is
+// counted only when `avatar.paid_generation` is explicitly true.
+const ORAL_TEMPLATE = 'oral-video';
+const ORAL_FIELDS = new Set(['template_id', 'template_version', 'lang', 'aspect', 'scenes', 'lines', 'voice', 'avatar']);
+const ORAL_SCENE_FIELDS = new Set(['key', 'title', 'image_asset_id', 'video_asset_id', 'duration_seconds']);
+const ORAL_LINE_FIELDS = new Set(['key', 'scene_key', 'text', 'start_seconds', 'end_seconds']);
+const ORAL_VOICE_FIELDS = new Set(['source', 'provider', 'voice', 'tempo', 'audio_asset_id']);
+const ORAL_AVATAR_FIELDS = new Set(['mode', 'photo_asset_id', 'consent_id', 'paid_generation', 'lipsync']);
+const ORAL_AVATAR_MODES = ['none', 'all', 'first_last'];
+
 // An unset OR empty variable (`VIDEO_JOB_MAX_COST_USD=` in an env file) means the
 // default: Number('') is 0, which would turn every limit into 0.
 const envNumber = (name, fallback) => {
@@ -56,7 +67,7 @@ const limits = () => {
 };
 
 const baseLimits = () => ({
-    templateIds: String(process.env.VIDEO_JOB_TEMPLATE_IDS || 'intro,memories,clip-presenter,photo-story')
+    templateIds: String(process.env.VIDEO_JOB_TEMPLATE_IDS || 'intro,memories,clip-presenter,photo-story,oral-video')
         .split(',').map(id => id.trim()).filter(Boolean),
     maxScenes: envNumber('VIDEO_JOB_MAX_SCENES', 30),
     // All lines of a job; at least the clip / avatar line cap (video-limits.js
@@ -183,6 +194,64 @@ const wholeSeconds = seconds => Math.ceil(Math.round(seconds * 10) / 10);
 
 const isClipPayload = payload => isObject(payload) && payload.template_id === CLIP_TEMPLATE && isObject(payload.clip);
 const isStoryPayload = payload => isObject(payload) && payload.template_id === STORY_TEMPLATE;
+const isOralPayload = payload => isObject(payload) && payload.template_id === ORAL_TEMPLATE;
+
+const oralSceneSeconds = (payload) => {
+    const linesByScene = new Map();
+    (Array.isArray(payload.lines) ? payload.lines : []).forEach((line) => {
+        const ends = linesByScene.get(line.scene_key) || [];
+        ends.push(line.end_seconds);
+        linesByScene.set(line.scene_key, ends);
+    });
+    return payload.scenes.map((scene) => {
+        const lineEnd = Math.max(0, ...(linesByScene.get(scene.key) || []));
+        return Math.max(scene.duration_seconds || 0, lineEnd, MIN_SCENE_SECONDS);
+    });
+};
+
+const oralAvatarSeconds = (payload, sceneSeconds) => {
+    const mode = payload.avatar?.mode || 'none';
+    if (mode === 'none') {
+        return 0;
+    }
+    const visible = mode === 'all'
+        ? sceneSeconds
+        : sceneSeconds.length
+            ? [sceneSeconds[0], ...(sceneSeconds.length > 1 ? [sceneSeconds[sceneSeconds.length - 1]] : [])]
+            : [];
+    return visible.reduce((sum, seconds) => sum + seconds, 0);
+};
+
+const oralEstimate = (payload, price, shared) => {
+    const sceneSeconds = oralSceneSeconds(payload);
+    const videoSecondsEstimate = wholeSeconds(sceneSeconds.reduce((sum, seconds) => sum + seconds, 0));
+    const avatar = isObject(payload.avatar) ? payload.avatar : {mode: 'none'};
+    const paid = avatar.paid_generation === true;
+    const faceSeconds = paid ? wholeSeconds(oralAvatarSeconds(payload, sceneSeconds)) : 0;
+    const voiceLines = payload.lines.length;
+    const voiceUsd = payload.voice.source === 'tts' ? voiceLines * price.voice_line_usd : 0;
+    const avatarUsd = faceSeconds * price.face_second_usd;
+    const maxSeconds = Number.isFinite(shared.max_seconds)
+        ? shared.max_seconds
+        : paid && avatar.mode === 'all' ? shared.max_seconds.media_avatar : shared.max_seconds.voice_only;
+    return {
+        voice_lines: voiceLines,
+        i2v_clips: 0,
+        i2v_seconds: 0,
+        t2v_clips: 0,
+        t2v_seconds: 0,
+        video_seconds: videoSecondsEstimate,
+        avatar_mode: avatar.mode || 'none',
+        avatar_paid_generation: paid,
+        avatar_face_seconds: faceSeconds,
+        voice_usd: Math.round(voiceUsd * 10000) / 10000,
+        avatar_usd: Math.round(avatarUsd * 10000) / 10000,
+        cost_usd: Math.round((voiceUsd + avatarUsd) * 10000) / 10000,
+        max_cost_usd: shared.max_cost_usd,
+        max_seconds: maxSeconds,
+        prices: price
+    };
+};
 
 // photo-story's layout (plan §4): K = max(1, N-1) links, each
 // d = clamp(ceil((S + 0.6) / K), 2, 15) seconds where S is the narration's
@@ -265,6 +334,9 @@ const explainerSeconds = (payload, scene, own, rate) => {
  * @param {object} payload
  */
 const videoSeconds = (payload) => {
+    if (isOralPayload(payload)) {
+        return wholeSeconds(oralSceneSeconds(payload).reduce((sum, seconds) => sum + seconds, 0));
+    }
     if (isClipPayload(payload)) {
         return wholeSeconds(clipVideoSeconds(payload));
     }
@@ -330,9 +402,11 @@ const resolutionOfPayload = payload => videoLimitsUtil.resolutionOf(isObject(pay
  * and photo / text to video by their resolution, anything else (voice only) up
  * to the technical cap.
  */
-const maxSecondsOf = (payload, shared) => (isStoryPayload(payload) || hasKind(payload)
-    ? shared.max_seconds.i2v[resolutionOfPayload(payload)]
-    : shared.max_seconds.voice_only);
+const maxSecondsOf = (payload, shared) => (isOralPayload(payload)
+    ? (payload.avatar?.paid_generation === true && payload.avatar?.mode === 'all' ? shared.max_seconds.media_avatar : shared.max_seconds.voice_only)
+    : (isStoryPayload(payload) || hasKind(payload)
+        ? shared.max_seconds.i2v[resolutionOfPayload(payload)]
+        : shared.max_seconds.voice_only));
 
 // The copy of the limits Ghost wrote on the job when it was accepted (plan
 // §6). A request never sets it: validateVideoJobPayload drops one sent in.
@@ -346,6 +420,15 @@ const estimate = (payload) => {
     const copy = copyOf(payload);
     const shared = copy ? null : videoLimitsUtil.videoLimits();
     const price = copy ? copy.prices : shared.prices;
+    if (isOralPayload(payload)) {
+        const oralShared = copy || shared;
+        const result = oralEstimate(payload, price, oralShared);
+        if (copy) {
+            result.max_cost_usd = copy.max_cost_usd;
+            result.max_seconds = copy.max_seconds;
+        }
+        return result;
+    }
     const lines = isObject(payload) && Array.isArray(payload.lines) ? payload.lines.length : 0;
     const gen = isObject(payload) && Array.isArray(payload.scenes) ? genSeconds(payload) : genSeconds(null);
     const resolution = resolutionOfPayload(payload);
@@ -359,6 +442,150 @@ const estimate = (payload) => {
         max_cost_usd: copy ? copy.max_cost_usd : shared.max_cost_usd,
         max_seconds: copy ? copy.max_seconds : maxSecondsOf(payload, shared),
         prices: price
+    };
+};
+
+// Strict schema for oral-video. Times are local to each scene; each line must
+// follow the previous line in that scene and fit within an explicit video
+// duration when one is supplied. Image scene durations may be inferred from
+// captions, with a 3-second minimum.
+const validateOralVideo = (payload, cfg) => {
+    onlyOralFields(payload, ORAL_FIELDS, '');
+    if (payload.aspect !== undefined && !ASPECTS.includes(payload.aspect)) {
+        fail(`aspect must be one of ${ASPECTS.join(', ')}.`);
+    }
+    if (!Array.isArray(payload.scenes) || payload.scenes.length < 1 || payload.scenes.length > cfg.maxScenes) {
+        fail(`scenes must have 1-${cfg.maxScenes} entries.`, 'VIDEO_JOB_TOO_LARGE');
+    }
+    const sceneKeys = uniqueKeys(payload.scenes, 'scenes');
+    const sceneAssetIds = [];
+    const videoAssetIds = [];
+    const declaredDurations = new Map();
+    payload.scenes.forEach((scene, index) => {
+        onlyOralFields(scene, ORAL_SCENE_FIELDS, `scenes[${index}].`);
+        if (typeof scene.title !== 'string' || !scene.title.trim() || scene.title.length > 200) {
+            fail(`scenes[${index}].title must be 1-200 characters.`);
+        }
+        const imageId = optionalAssetId(scene.image_asset_id, `scenes[${index}].image_asset_id`);
+        const videoId = optionalAssetId(scene.video_asset_id, `scenes[${index}].video_asset_id`);
+        if (Boolean(imageId) === Boolean(videoId)) {
+            fail(`scenes[${index}] must name exactly one image_asset_id or video_asset_id.`);
+        }
+        const duration = scene.duration_seconds;
+        if (duration !== undefined && (!nonNegativeNumber(duration) || duration <= 0)) {
+            fail(`scenes[${index}].duration_seconds must be a positive number.`);
+        }
+        if (videoId && duration === undefined) {
+            fail(`scenes[${index}].duration_seconds is required for a video asset.`);
+        }
+        if (duration !== undefined && duration > cfg.shared.max_seconds.voice_only) {
+            fail(`scenes[${index}].duration_seconds exceeds the video length limit.`, 'VIDEO_JOB_TOO_LONG');
+        }
+        declaredDurations.set(scene.key, duration ?? null);
+        if (imageId) {
+            sceneAssetIds.push(imageId);
+        }
+        if (videoId) {
+            videoAssetIds.push(videoId);
+        }
+    });
+
+    if (!Array.isArray(payload.lines) || payload.lines.length < 1 || payload.lines.length > cfg.maxLines) {
+        fail(`lines must have 1-${cfg.maxLines} entries.`, 'VIDEO_JOB_TOO_LARGE');
+    }
+    uniqueKeys(payload.lines, 'lines');
+    const lastEndByScene = new Map();
+    payload.lines.forEach((line, index) => {
+        onlyOralFields(line, ORAL_LINE_FIELDS, `lines[${index}].`);
+        if (typeof line.scene_key !== 'string' || !sceneKeys.has(line.scene_key)) {
+            fail(`lines[${index}].scene_key must name a scene.`);
+        }
+        if (typeof line.text !== 'string' || !line.text.trim() || line.text.length > cfg.maxLineChars) {
+            fail(`lines[${index}].text must be 1-${cfg.maxLineChars} characters.`, 'VIDEO_JOB_LINE_TOO_LONG');
+        }
+        if (!nonNegativeNumber(line.start_seconds) || !nonNegativeNumber(line.end_seconds) || line.end_seconds <= line.start_seconds) {
+            fail(`lines[${index}] must have finite start_seconds and end_seconds with end after start.`);
+        }
+        if (line.end_seconds > cfg.shared.max_seconds.voice_only) {
+            fail(`lines[${index}].end_seconds exceeds the video length limit.`, 'VIDEO_JOB_TOO_LONG');
+        }
+        const previousEnd = lastEndByScene.get(line.scene_key) || 0;
+        if (line.start_seconds < previousEnd) {
+            fail(`lines[${index}] subtitle times overlap or move backwards within scene ${line.scene_key}.`);
+        }
+        const declared = declaredDurations.get(line.scene_key);
+        if (declared !== null && line.end_seconds > declared) {
+            fail(`lines[${index}].end_seconds exceeds its scene duration.`);
+        }
+        lastEndByScene.set(line.scene_key, line.end_seconds);
+    });
+
+    if (!isObject(payload.voice)) {
+        fail('voice must be an object.');
+    }
+    onlyOralFields(payload.voice, ORAL_VOICE_FIELDS, 'voice.');
+    if (!['tts', 'recording'].includes(payload.voice.source)) {
+        fail('voice.source must be tts or recording.');
+    }
+    const voiceAssetId = optionalAssetId(payload.voice.audio_asset_id, 'voice.audio_asset_id');
+    if (payload.voice.source === 'recording') {
+        if (!voiceAssetId) {
+            fail('voice.audio_asset_id is required for a recording.');
+        }
+        if (payload.voice.provider !== undefined || payload.voice.voice !== undefined || payload.voice.tempo !== undefined) {
+            fail('A recording cannot include TTS provider, voice, or tempo settings.');
+        }
+    } else {
+        if (voiceAssetId) {
+            fail('voice.audio_asset_id is only allowed for a recording.');
+        }
+        validateVoice(payload);
+        payload.voice.provider = payload.voice.provider || 'qwen';
+    }
+
+    let avatar = payload.avatar;
+    if (avatar === undefined || avatar === null) {
+        avatar = {mode: 'none'};
+        payload.avatar = avatar;
+    }
+    if (!isObject(avatar)) {
+        fail('avatar must be an object.');
+    }
+    onlyOralFields(avatar, ORAL_AVATAR_FIELDS, 'avatar.');
+    avatar.mode = avatar.mode || 'none';
+    optionalChoice(avatar.mode, 'avatar.mode', ORAL_AVATAR_MODES);
+    if (avatar.lipsync !== undefined && typeof avatar.lipsync !== 'boolean') {
+        fail('avatar.lipsync must be true or false.');
+    }
+    if (avatar.lipsync === true) {
+        fail('Lip-sync is not available for oral-video.', 'VIDEO_JOB_LIPSYNC_REMOVED');
+    }
+    if (avatar.paid_generation !== undefined && typeof avatar.paid_generation !== 'boolean') {
+        fail('avatar.paid_generation must be true or false.');
+    }
+    const photoAssetId = optionalAssetId(avatar.photo_asset_id, 'avatar.photo_asset_id');
+    const consentId = optionalAssetId(avatar.consent_id, 'avatar.consent_id');
+    if (avatar.mode === 'none') {
+        if (photoAssetId || consentId || avatar.paid_generation === true) {
+            fail('avatar.mode none cannot include a presenter or request paid generation.');
+        }
+    } else if (!photoAssetId) {
+        fail(`avatar.photo_asset_id is required when avatar.mode is ${avatar.mode}.`);
+    }
+
+    const assetIds = [...new Set([...sceneAssetIds, ...videoAssetIds, voiceAssetId, photoAssetId].filter(Boolean))];
+    const estimateResult = estimate(payload);
+    assertCost(cfg, estimateResult);
+    assertLengthAndCost(payload, cfg, estimateResult);
+    return {
+        payload,
+        consentId,
+        photoAssetId,
+        baseJobId: null,
+        assetIds,
+        videoAssetIds,
+        clipAssetId: null,
+        estimate: withCopy(payload, cfg, estimateResult)
     };
 };
 
@@ -471,6 +698,14 @@ const onlyFields = (value, allowed, field) => {
     Object.keys(value).forEach((name) => {
         if (!allowed.has(name)) {
             fail(`${field}${name} is not allowed for ${STORY_TEMPLATE}.`);
+        }
+    });
+};
+
+const onlyOralFields = (value, allowed, field) => {
+    Object.keys(value).forEach((name) => {
+        if (!allowed.has(name)) {
+            fail(`${field}${name} is not allowed for ${ORAL_TEMPLATE}.`);
         }
     });
 };
@@ -686,6 +921,9 @@ const validateVideoJobPayload = (payload) => {
     const explainerAssetIds = payload.template_id === explainer.TEMPLATE ? explainer.validateExplainer(payload).assetIds : [];
     if (payload.template_id === STORY_TEMPLATE) {
         return validatePhotoStory(payload, cfg);
+    }
+    if (payload.template_id === ORAL_TEMPLATE) {
+        return validateOralVideo(payload, cfg);
     }
 
     if (!Array.isArray(payload.scenes) || payload.scenes.length < 1 || payload.scenes.length > cfg.maxScenes) {
