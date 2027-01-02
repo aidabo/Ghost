@@ -2,7 +2,7 @@
   "workflow_id": "plan-oral-video-job-20270102-ghost",
   "requirement_id": "oral-video-job-20270102",
   "plan_id": "plan-oral-video-job-20270102-ghost",
-  "stage": "plan_draft",
+  "stage": "implementation_assign",
   "owner": null,
   "artifacts": {
     "summary": "summary.md",
@@ -20,8 +20,8 @@
     "oral-video-payload-ghost",
     "oral-video-store-ghost"
   ],
-  "next_action": "plan/task草案を完成させる",
-  "next_actor": "agent",
-  "limit_hours": 24,
+  "next_action": "空きagentへassign",
+  "next_actor": "bot",
+  "limit_hours": 1,
   "human_gate": "plan approve"
 }

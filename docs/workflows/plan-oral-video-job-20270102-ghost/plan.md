@@ -2,8 +2,8 @@
 
 - plan_id: `plan-oral-video-job-20270102-ghost`
 - requirement_id: `oral-video-job-20270102`
-- status: `draft`
-- review: `not_started`
+- status: `approved`
+- review: `approved`
 
 ## 目的
 

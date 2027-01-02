@@ -1,7 +1,7 @@
 # Workflow summary: workspaceで口播動画を一体型jobとして制作・保存する（Ghost）
 
 - requirement: `oral-video-job-20270102` (clarified)
-- plan: `plan-oral-video-job-20270102-ghost` (draft)
+- plan: `plan-oral-video-job-20270102-ghost` (approved)
 
 ## 仕様
 
@@ -28,8 +28,8 @@
 
 ### 現在のreview状態
 
-- status: `not_started`
-- docs PR: docs PR未作成
+- status: `approved`
+- docs PR: https://github.com/aidabo/Ghost/pull/232
 
 ### 制約
 
