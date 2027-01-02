@@ -1,0 +1,23 @@
+{
+  "workflow_id": "plan-oral-video-job-20270102-ghost",
+  "requirement_id": "oral-video-job-20270102",
+  "plan_id": "plan-oral-video-job-20270102-ghost",
+  "stage": "plan_draft",
+  "owner": null,
+  "artifacts": {
+    "summary": "summary.md",
+    "plan": "plan.md",
+    "task_plan": "task-plan.md",
+    "verification_matrix": "verification-matrix.md",
+    "reviews": []
+  },
+  "docs_pr": null,
+  "implementation_tasks": [
+    "oral-video-payload-ghost",
+    "oral-video-store-ghost"
+  ],
+  "next_action": "plan/task草案を完成させる",
+  "next_actor": "agent",
+  "limit_hours": 24,
+  "human_gate": "plan approve"
+}
