@@ -222,7 +222,7 @@ i2v・t2v は off、上限は全部既定。入れる手順は front の `docs/o
 ### 口播 `oral-video`
 
 - `scenes[]` は `key`・`title` と画像または動画の asset id 1 つ。動画素材には `duration_seconds` が必要。字幕・語り `lines[]` は `scene_key`・`text`・scene 内の `start_seconds` / `end_seconds` を持ち、同じ scene 内で重複・逆行せず、素材の長さを越えない。
-- `voice.source` は `tts` または本人録音 `recording`。録音は `audio_asset_id` が必須。TTS は行ごとの声費用を計上し、録音には TTS 費用を計上しない。顔は `avatar.mode` の `none`（既定）／`all`／`first_last`。oral-video の `first_last` は最初と最後の**シーン**、media_avatar の `face_scope: first_last` は最初と最後の**原稿の行**を指す。`paid_generation: true` が明示されるまでアバター生成費用は 0。明示時は `consent_id` が必須で、作成者本人の有効・未取消の同意であり、`avatar.photo_asset_id` と同じ写真を指す必要がある。満たさない場合は 422 `VIDEO_JOB_CONSENT_REQUIRED`。lipsync は受け付けない。
+- `voice.source` は `tts` または本人録音 `recording`。録音は `audio_asset_id` が必須。TTS は行ごとの声費用を計上し、録音には TTS 費用を計上しない。顔は `avatar.mode` の `none`（既定）／`all`／`first_last`。oral-video の `first_last` は最初と最後の**シーン**、media_avatar の `face_scope: first_last` は最初と最後の**原稿の行**を指す。`paid_generation: true` が明示されるまでアバター生成費用は 0。明示時は `consent_id` が必須。同意は取り消されておらず、`avatar.photo_asset_id` と同じ写真を指す必要がある（同意が無い・取り消されている・別の写真を指す場合は 422 `VIDEO_JOB_CONSENT_REQUIRED`）。作成者以外の人の同意レコードは 403（システム管理者は例外として使える）。lipsync は受け付けない。
 - 画像・音声は利用可能な asset を確認し、動画は本人が自分の場所へ上げた video asset に限る。asset の `project_id` がある場合は job の project と一致する必要がある。
 - 同じ画像 asset は複数の画像用途に使える。画像・動画・録音音声の種類が食い違う用途への兼用は 422 `VIDEO_JOB_ORAL_ASSET_ROLE_CONFLICT`。
 - 配布順: worker が `oral-video` を描画し、scene の動画と録音音声を `inputAssets` から取得できる版を先に配布する。その後に Ghost を配布する。Ghost は既定で受け付けるため、worker 対応前の Ghost 配布は行わない。
